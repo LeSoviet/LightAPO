@@ -1,0 +1,3837 @@
+#include <windows.h>
+#include <commctrl.h>
+#include <objidl.h>
+#include <shellapi.h>
+
+#include <algorithm>
+namespace Gdiplus { using std::min; using std::max; }
+#include <gdiplus.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "config_format.h"
+#include "meter_shared.h"
+#include "rtk_audio.h"
+
+#ifdef _MSC_VER
+#pragma comment(lib, "gdiplus.lib")
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "user32.lib")
+#endif
+
+enum {
+    TIMER_SAVE = 1,
+    TIMER_METER = 2,
+    TIMER_TRAY_CLICK = 3,
+    WM_TRAY_CALLBACK = WM_APP + 10,
+    TRAY_ID_ENABLED = 2001,
+    TRAY_ID_QUIT = 2002,
+    TRAY_ID_PROFILE_BASE = 3000,
+    PROFILE_ID_BASE = 1000,
+    PROFILE_ID_SAVE = 9001,
+    PROFILE_ID_SAVE_AS = 9002,
+    PROFILE_ID_RENAME = 9003,
+    PROFILE_ID_DELETE = 9004,
+    HISTORY_ID_BASE = 7000,
+    SETTINGS_ID_STARTUP = 6001,
+    SETTINGS_ID_CLOSE_TRAY = 6002,
+    SETTINGS_ID_TOPMOST = 6003,
+    SETTINGS_ID_START_MIN = 6004,
+    SETTINGS_ID_REMEMBER_POS = 6005,
+    SETTINGS_ID_REALTEK_POPUP = 6006,
+    SETTINGS_ID_MPO = 6007,
+    FORMAT_ID_BASE = 8000,
+    JACK_ROLE_ID_BASE = 8100
+};
+
+// Layout in logical pixels (96 DPI). Everything is scaled by g_scale when drawn.
+static const int kClientW = 960;
+static const int kClientH = 576;
+
+static const int kCardX = 16;
+static const int kCardW = 928;
+static const int kHeaderCardY = 6;
+static const int kHeaderCardH = 58;
+static const int kTitleCardW = 360;
+static const int kPresetCardX = kCardX + kTitleCardW + 12;
+static const int kPresetCardW = kCardW - kTitleCardW - 12;
+static const int kTopCardY = 68;
+static const int kTopCardH = 116;
+static const int kBandCardY = 192;
+static const int kBandCardH = 276;
+static const int kMeterCardY = 476;
+static const int kMeterCardH = 84;
+
+static const int kTopLabelX = 36;
+static const int kTrackX = 144;
+static const int kTrackW = 692;
+static const int kPreampY = 92;
+static const int kBassGainY = 126;
+static const int kBassFreqY = 160;
+static const int kValueX = 852;
+static const int kProfileL = 404;
+static const int kProfileT = 19;
+static const int kProfileR = 614;
+static const int kProfileB = 51;
+static const int kSaveL = 622;
+static const int kSaveT = 19;
+static const int kSaveR = 692;
+static const int kSaveB = 51;
+static const int kIgnoreL = 700;
+static const int kIgnoreT = 19;
+static const int kIgnoreR = 782;
+static const int kIgnoreB = 51;
+static const int kSettingsL = 790;
+static const int kSettingsT = 19;
+static const int kSettingsR = 928;
+static const int kSettingsB = 51;
+
+static const int kBackL = 832;
+static const int kBackT = 19;
+static const int kBackR = 928;
+static const int kBackB = 51;
+static const int kDriverCardY = 72;
+static const int kDriverCardH = 76;
+static const int kMicNavL = 616;
+static const int kMicNavT = 94;
+static const int kMicNavR = 760;
+static const int kMicNavB = 130;
+static const int kConnNavL = 772;
+static const int kConnNavT = 94;
+static const int kConnNavR = 916;
+static const int kConnNavB = 130;
+static const int kSetCardY = 156;
+static const int kSetCardH = 398;
+static const int kSetRowX = 28;
+static const int kSetRowY = 160;
+static const int kSetRowW = 904;
+static const int kSetRowH = 56;
+static const int kSetRowCount = 7;
+
+// Microphone page layout.
+static const int kMicVolCardY = 72;
+static const int kMicVolCardH = 128;
+static const int kMicVolTrackL = 44;
+static const int kMicVolTrackR = 820;
+static const int kMicVolY = 126;
+static const int kMicMuteL = 842;
+static const int kMicMuteT = 114;
+static const int kMicMuteR = 916;
+static const int kMicMuteB = 140;
+static const int kMicBoostL = 220;
+static const int kMicBoostT = 150;
+static const int kMicBoostR = 360;
+static const int kMicBoostB = 186;
+static const int kMicFxCardY = 212;
+static const int kMicFxCardH = 172;
+static const int kMicNsRowT = 246;
+static const int kMicAecRowT = 298;
+static const int kMicRowH = 52;
+static const int kMicToggleX = 880;
+static const int kMicFmtCardY = 396;
+static const int kMicFmtCardH = 122;
+static const int kMicFmtFieldL = 44;
+static const int kMicFmtFieldT = 456;
+static const int kMicFmtFieldR = 360;
+static const int kMicFmtFieldB = 490;
+static const int kMicFmtResetL = 372;
+static const int kMicFmtResetR = 452;
+
+// Connectors page layout.
+static const int kConnPopupCardY = 72;
+static const int kConnPopupCardH = 82;
+static const int kConnRetaskCardY = 162;
+static const int kConnRetaskCardH = 184;
+static const int kConnJackY = 226;
+static const int kConnJackH = 32;
+static const int kConnJackStep = 34;
+static const int kConnJackBackL = 36;
+static const int kConnJackBackR = 460;
+static const int kConnJackFrontL = 472;
+static const int kConnJackFrontR = 920;
+static const int kConnRecCardY = 354;
+static const int kConnRecCardH = 142;
+static const int kConnRecTieT = 392;
+static const int kConnRecSepT = 438;
+static const int kConnRecH = 44;
+
+static const int kBandLeft = 72;
+static const int kBandRight = 932;
+static const int kValuesY = 204;
+static const int kFaderTop = 236;
+static const int kFaderBottom = 428;
+static const int kFreqLabelY = 442;
+
+static const int kMeterBarL = 180;
+static const int kMeterBarY1 = 500;
+static const int kMeterBarY2 = 520;
+static const int kMeterBarW = 500;
+static const int kMeterBarH = 6;
+
+static LightEqConfig g_cfg;
+static char g_status[256] = "";
+static ULONGLONG g_status_until = 0;
+
+static HFONT g_font;
+static HFONT g_small_font;
+static HFONT g_title_font;
+static HFONT g_header_font;
+
+static float g_scale = 1.0f;
+static ULONG_PTR g_gdiplus_token = 0;
+
+struct Theme {
+    COLORREF bg, card, card_border;
+    COLORREF text, text2;
+    COLORREF accent, on_accent;
+    COLORREF control, control_hover, control_pressed, control_border;
+    COLORREF thumb, track, grid, column_hover;
+    COLORREF green, yellow, red;
+};
+static Theme g_theme;
+static bool g_dark = false;
+
+static HANDLE g_meter_file = INVALID_HANDLE_VALUE;
+static HANDLE g_meter_map = nullptr;
+static LightEqMeterShared* g_meter = nullptr;
+static float g_disp_l = 0.0f;
+static float g_disp_r = 0.0f;
+
+enum DragKind {
+    DRAG_NONE = 0,
+    DRAG_PREAMP,
+    DRAG_BASS_GAIN,
+    DRAG_BASS_FREQ,
+    DRAG_BAND
+};
+
+static int g_drag_kind = DRAG_NONE;
+static int g_drag_band = -1;
+static bool g_profile_hover = false;
+static bool g_profile_pressed = false;
+static bool g_save_hover = false;
+static bool g_save_pressed = false;
+static bool g_ignore_hover = false;
+static bool g_ignore_pressed = false;
+static bool g_settings_hover = false;
+static bool g_settings_pressed = false;
+static bool g_minimize_on_close = true;
+static bool g_always_on_top = false;
+static bool g_start_minimized = false;
+static bool g_remember_pos = false;
+static bool g_realtek_detected = false;
+static bool g_realtek_popup_disabled = false;
+static std::string g_driver_name;
+static std::string g_driver_version;
+static int g_view = 0; // 0 = main, 1 = settings, 2 = microphone, 3 = connectors
+static bool g_mic_nav_hover = false;
+static bool g_mic_nav_pressed = false;
+static bool g_conn_nav_hover = false;
+static bool g_conn_nav_pressed = false;
+static bool g_mic_available = false;
+static float g_mic_volume = 1.0f;
+static bool g_mic_muted = false;
+static bool g_mic_boost_ok = false;
+static float g_mic_boost_db = 0.0f;
+static float g_mic_boost_min = 0.0f;
+static float g_mic_boost_max = 30.0f;
+static float g_mic_boost_step = 10.0f;
+static bool g_mic_ns = false;
+static bool g_mic_ns_ok = false;
+static bool g_mic_aec = false;
+static bool g_mic_aec_ok = false;
+static RtkCaptureFormat g_mic_format;
+static bool g_mic_format_ok = false;
+static std::vector<RtkCaptureFormat> g_mic_formats;
+static bool g_conn_popup_disabled = false;
+static bool g_conn_rec_separate = false;
+static std::vector<RtkJackPin> g_conn_pins;
+static bool g_back_hover = false;
+static bool g_back_pressed = false;
+enum MicControl {
+    MIC_CTL_NONE = 0,
+    MIC_CTL_VOLUME = 1,
+    MIC_CTL_MUTE = 2,
+    MIC_CTL_BOOST_UP = 3,
+    MIC_CTL_BOOST_DOWN = 4,
+    MIC_CTL_NS = 5,
+    MIC_CTL_AEC = 6,
+    MIC_CTL_FORMAT = 7,
+    MIC_CTL_RESET = 8
+};
+
+enum ConnectorControl {
+    CONN_CTL_NONE = 0,
+    CONN_CTL_POPUP = 1,
+    CONN_CTL_REC_TIE = 2,
+    CONN_CTL_REC_SEP = 3,
+    CONN_CTL_JACK_BASE = 100
+};
+
+static int g_mic_hover = MIC_CTL_NONE;
+static int g_mic_pressed = MIC_CTL_NONE;
+static int g_conn_hover = CONN_CTL_NONE;
+static int g_conn_pressed = CONN_CTL_NONE;
+static bool g_mic_dragging_volume = false;
+static int g_hover_setting = -1;
+static int g_pressed_setting = -1;
+static bool g_unsaved = false;
+static int g_hover_kind = DRAG_NONE;
+static int g_hover_band = -1;
+static int g_wheel_accum = 0;
+static bool g_save_pending = false;
+
+static const wchar_t* kProfilesDir = L"C:\\ProgramData\\LightEQ\\profiles";
+static const wchar_t* kActiveProfilePath = L"C:\\ProgramData\\LightEQ\\active_profile.txt";
+static std::vector<std::string> g_profiles;
+static std::string g_profile;
+
+static HICON g_icon_big = nullptr;
+static HICON g_icon_small = nullptr;
+static NOTIFYICONDATAA g_nid;
+static bool g_tray_added = false;
+static UINT g_msg_taskbar_created = 0;
+static DWORD g_last_tray_dblclick = 0;
+static bool g_really_quit = false;
+
+static const double kPreampMin = -30.0, kPreampMax = 30.0, kPreampStep = 0.25;
+static const double kBassGainMin = -20.0, kBassGainMax = 20.0, kBassGainStep = 0.25;
+static const double kBassFreqMin = 20.0, kBassFreqMax = 200.0, kBassFreqStep = 1.0;
+static const double kBandMin = -30.0, kBandMax = 30.0, kBandStep = 0.5;
+
+static double clamp_d(double v, double lo, double hi)
+{
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+static double snap_d(double v, double step)
+{
+    return std::round(v / step) * step;
+}
+
+static void set_status(const char* text)
+{
+    strncpy_s(g_status, text, _TRUNCATE);
+    g_status_until = GetTickCount64() + 2000;
+}
+
+static std::string freq_label(double f)
+{
+    char buf[32];
+    if (f >= 1000.0)
+        snprintf(buf, sizeof(buf), "%.3gk", f / 1000.0);
+    else
+        snprintf(buf, sizeof(buf), "%.3g", f);
+    return buf;
+}
+
+static std::string gain_label(double g)
+{
+    char buf[32];
+    if (std::fabs(g - std::round(g)) < 0.05)
+        snprintf(buf, sizeof(buf), "%.0f", g);
+    else
+        snprintf(buf, sizeof(buf), "%.1f", g);
+    return buf;
+}
+
+static float band_center_x(int i)
+{
+    int count = (int)g_cfg.bands.size();
+    if (count <= 0) return (float)kBandLeft;
+    float col_w = (float)(kBandRight - kBandLeft) / (float)count;
+    return (float)kBandLeft + (i + 0.5f) * col_w;
+}
+
+static float band_col_width()
+{
+    int count = (int)g_cfg.bands.size();
+    if (count <= 0) return 0.0f;
+    return (float)(kBandRight - kBandLeft) / (float)count;
+}
+
+static float band_y_for_gain(double gain)
+{
+    double t = (kBandMax - gain) / (kBandMax - kBandMin);
+    return (float)(kFaderTop + t * (kFaderBottom - kFaderTop));
+}
+
+static double band_gain_for_y(int y)
+{
+    double t = (double)(y - kFaderTop) / (double)(kFaderBottom - kFaderTop);
+    double gain = kBandMax - t * (kBandMax - kBandMin);
+    return snap_d(clamp_d(gain, kBandMin, kBandMax), kBandStep);
+}
+
+static int nearest_band(int x)
+{
+    int count = (int)g_cfg.bands.size();
+    if (count <= 0) return -1;
+    float col_w = band_col_width();
+    int idx = (int)std::floor((x - kBandLeft) / col_w);
+    if (idx < 0) idx = 0;
+    if (idx >= count) idx = count - 1;
+    return idx;
+}
+
+static bool point_in(int x, int y, int l, int t, int r, int b)
+{
+    return x >= l && x <= r && y >= t && y <= b;
+}
+
+static bool point_in_profile(int x, int y)
+{
+    return point_in(x, y, kProfileL, kProfileT, kProfileR, kProfileB);
+}
+
+static bool point_in_save(int x, int y)
+{
+    return g_unsaved && point_in(x, y, kSaveL, kSaveT, kSaveR, kSaveB);
+}
+
+static bool point_in_ignore(int x, int y)
+{
+    return g_unsaved && point_in(x, y, kIgnoreL, kIgnoreT, kIgnoreR, kIgnoreB);
+}
+
+static bool point_in_settings(int x, int y)
+{
+    return point_in(x, y, kSettingsL, kSettingsT, kSettingsR, kSettingsB);
+}
+
+static bool point_in_back(int x, int y)
+{
+    return point_in(x, y, kBackL, kBackT, kBackR, kBackB);
+}
+
+static int setting_row_at(int x, int y)
+{
+    if (x < kSetRowX || x > kSetRowX + kSetRowW)
+        return -1;
+    int row = (y - kSetRowY) / kSetRowH;
+    if (row < 0 || row >= kSetRowCount)
+        return -1;
+    return row;
+}
+
+static bool mic_boost_up_hit(int x, int y)
+{
+    return point_in(x, y, kMicBoostR - 28, kMicBoostT, kMicBoostR, (kMicBoostT + kMicBoostB) / 2);
+}
+
+static bool mic_boost_down_hit(int x, int y)
+{
+    return point_in(x, y, kMicBoostR - 28, (kMicBoostT + kMicBoostB) / 2, kMicBoostR, kMicBoostB);
+}
+
+static int mic_control_at(int x, int y)
+{
+    if (point_in(x, y, kMicVolTrackL - 12, kMicVolY - 18, kMicVolTrackR + 12, kMicVolY + 18))
+        return MIC_CTL_VOLUME;
+    if (point_in(x, y, kMicMuteL, kMicMuteT, kMicMuteR, kMicMuteB))
+        return MIC_CTL_MUTE;
+    if (mic_boost_up_hit(x, y))
+        return MIC_CTL_BOOST_UP;
+    if (mic_boost_down_hit(x, y))
+        return MIC_CTL_BOOST_DOWN;
+    if (point_in(x, y, 28, kMicNsRowT, 932, kMicNsRowT + kMicRowH))
+        return MIC_CTL_NS;
+    if (point_in(x, y, 28, kMicAecRowT, 932, kMicAecRowT + kMicRowH))
+        return MIC_CTL_AEC;
+    if (point_in(x, y, kMicFmtFieldL, kMicFmtFieldT, kMicFmtFieldR, kMicFmtFieldB))
+        return MIC_CTL_FORMAT;
+    if (point_in(x, y, kMicFmtResetL, kMicFmtFieldT, kMicFmtResetR, kMicFmtFieldB))
+        return MIC_CTL_RESET;
+    return MIC_CTL_NONE;
+}
+
+static bool connector_jack_rect(int index, int* l, int* t, int* r, int* b)
+{
+    if (index < 0 || index >= (int)g_conn_pins.size())
+        return false;
+    int back_row = 0, front_row = 0;
+    for (int i = 0; i <= index; i++) {
+        int row = 0;
+        if (g_conn_pins[i].front)
+            row = front_row++;
+        else
+            row = back_row++;
+        if (i == index) {
+            bool front = g_conn_pins[i].front;
+            *l = front ? kConnJackFrontL : kConnJackBackL;
+            *r = front ? kConnJackFrontR : kConnJackBackR;
+            *t = kConnJackY + row * kConnJackStep;
+            *b = *t + kConnJackH;
+            return true;
+        }
+    }
+    return false;
+}
+
+static int connector_control_at(int x, int y)
+{
+    if (point_in(x, y, 28, kConnPopupCardY + 2, 932, kConnPopupCardY + kConnPopupCardH - 2))
+        return CONN_CTL_POPUP;
+    if (point_in(x, y, 28, kConnRecTieT, 932, kConnRecTieT + kConnRecH))
+        return CONN_CTL_REC_TIE;
+    if (point_in(x, y, 28, kConnRecSepT, 932, kConnRecSepT + kConnRecH))
+        return CONN_CTL_REC_SEP;
+    for (int i = 0; i < (int)g_conn_pins.size(); i++) {
+        int l, t, r, b;
+        if (connector_jack_rect(i, &l, &t, &r, &b) && point_in(x, y, l, t, r, b))
+            return CONN_CTL_JACK_BASE + i;
+    }
+    return CONN_CTL_NONE;
+}
+
+static void reset_page_interaction()
+{
+    g_mic_hover = MIC_CTL_NONE;
+    g_mic_pressed = MIC_CTL_NONE;
+    g_conn_hover = CONN_CTL_NONE;
+    g_conn_pressed = CONN_CTL_NONE;
+    g_mic_dragging_volume = false;
+    g_back_hover = false;
+    g_back_pressed = false;
+}
+
+static int px(float v);
+static bool write_engine_config();
+
+static bool open_meter_shared()
+{
+    if (g_meter)
+        return true;
+    g_meter_file = CreateFileW(lighteq_meter_path(),
+                               GENERIC_READ | GENERIC_WRITE,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (g_meter_file == INVALID_HANDLE_VALUE)
+        return false;
+    g_meter_map = CreateFileMappingW(g_meter_file, nullptr, PAGE_READWRITE, 0,
+                                     sizeof(LightEqMeterShared), nullptr);
+    if (!g_meter_map) {
+        CloseHandle(g_meter_file);
+        g_meter_file = INVALID_HANDLE_VALUE;
+        return false;
+    }
+    g_meter = reinterpret_cast<LightEqMeterShared*>(
+        MapViewOfFile(g_meter_map, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0,
+                      sizeof(LightEqMeterShared)));
+    if (!g_meter) {
+        CloseHandle(g_meter_map);
+        CloseHandle(g_meter_file);
+        g_meter_map = nullptr;
+        g_meter_file = INVALID_HANDLE_VALUE;
+        return false;
+    }
+    return true;
+}
+
+static void close_meter_shared()
+{
+    if (g_meter) {
+        UnmapViewOfFile(g_meter);
+        g_meter = nullptr;
+    }
+    if (g_meter_map) {
+        CloseHandle(g_meter_map);
+        g_meter_map = nullptr;
+    }
+    if (g_meter_file != INVALID_HANDLE_VALUE) {
+        CloseHandle(g_meter_file);
+        g_meter_file = INVALID_HANDLE_VALUE;
+    }
+}
+
+static bool save_atomic(const LightEqConfig& cfg)
+{
+    CreateDirectoryW(L"C:\\ProgramData\\LightEQ", nullptr);
+    const wchar_t* final_path = lighteq_config_path();
+    wchar_t tmp_path[MAX_PATH];
+    wcscpy_s(tmp_path, final_path);
+    wchar_t* dot = wcsrchr(tmp_path, L'.');
+    if (dot && wcslen(dot) <= 8)
+        wcscpy_s(dot, 8, L".tmp");
+    else
+        wcscat_s(tmp_path, L".tmp");
+    if (!save_lighteq_config(tmp_path, cfg))
+        return false;
+    return MoveFileExW(tmp_path, final_path,
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+}
+
+static bool profile_path_for(const std::string& name, wchar_t* out)
+{
+    wchar_t wname[MAX_PATH];
+    if (MultiByteToWideChar(CP_ACP, 0, name.c_str(), -1, wname, MAX_PATH) <= 0)
+        return false;
+    return swprintf_s(out, MAX_PATH, L"%s\\%s.txt", kProfilesDir, wname) > 0;
+}
+
+static bool profile_exists(const std::string& name)
+{
+    wchar_t path[MAX_PATH];
+    if (!profile_path_for(name, path))
+        return false;
+    return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+static bool load_profile_file(const std::string& name, LightEqConfig* out)
+{
+    wchar_t path[MAX_PATH];
+    if (!profile_path_for(name, path))
+        return false;
+    return load_lighteq_config(path, out);
+}
+
+static bool save_profile_file(const std::string& name, const LightEqConfig& cfg)
+{
+    wchar_t final_path[MAX_PATH];
+    if (!profile_path_for(name, final_path))
+        return false;
+    wchar_t tmp_path[MAX_PATH];
+    wcscpy_s(tmp_path, final_path);
+    wcscat_s(tmp_path, L".tmp");
+    if (!save_lighteq_config(tmp_path, cfg))
+        return false;
+    return MoveFileExW(tmp_path, final_path,
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+}
+
+static void save_active_profile_name()
+{
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, kActiveProfilePath, L"wb") == 0 && f) {
+        fwrite(g_profile.c_str(), 1, g_profile.size(), f);
+        fwrite("\n", 1, 1, f);
+        fclose(f);
+    }
+}
+
+static std::string read_active_profile_name()
+{
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, kActiveProfilePath, L"rb") != 0 || !f)
+        return "";
+    char buf[256] = {};
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    std::string s(buf, n);
+    while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ' || s.back() == '\t'))
+        s.pop_back();
+    size_t start = 0;
+    while (start < s.size() && (s[start] == ' ' || s[start] == '\t'))
+        start++;
+    return s.substr(start);
+}
+
+static void scan_profile_dir()
+{
+    CreateDirectoryW(L"C:\\ProgramData\\LightEQ", nullptr);
+    CreateDirectoryW(kProfilesDir, nullptr);
+    if (!profile_exists("Default"))
+        save_profile_file("Default", default_lighteq_config());
+
+    g_profiles.clear();
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA("C:\\ProgramData\\LightEQ\\profiles\\*.txt", &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                continue;
+            std::string n = fd.cFileName;
+            if (n.size() > 4 && _stricmp(n.c_str() + n.size() - 4, ".txt") == 0)
+                g_profiles.push_back(n.substr(0, n.size() - 4));
+        } while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    std::sort(g_profiles.begin(), g_profiles.end(),
+              [](const std::string& a, const std::string& b) { return _stricmp(a.c_str(), b.c_str()) < 0; });
+    auto def_it = std::find(g_profiles.begin(), g_profiles.end(), "Default");
+    if (def_it != g_profiles.end()) {
+        std::rotate(g_profiles.begin(), def_it, def_it + 1);
+    } else {
+        g_profiles.insert(g_profiles.begin(), "Default");
+    }
+}
+
+static void init_profiles()
+{
+    scan_profile_dir();
+    std::string active = read_active_profile_name();
+    if (!active.empty() && profile_exists(active)) {
+        g_profile = active;
+    } else if (profile_exists("GPRO Enero2025")) {
+        g_profile = "GPRO Enero2025";
+    } else {
+        g_profile = "Default";
+    }
+}
+
+static void select_profile(HWND hwnd, const std::string& name)
+{
+    LightEqConfig cfg;
+    if (!load_profile_file(name, &cfg)) {
+        set_status("Could not load profile");
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    KillTimer(hwnd, TIMER_SAVE);
+    g_save_pending = false;
+    bool was_enabled = g_cfg.enabled;
+    g_cfg = cfg;
+    g_cfg.enabled = was_enabled;
+    g_profile = name;
+    g_unsaved = false;
+    save_active_profile_name();
+    if (write_engine_config()) {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "Profile: %s", name.c_str());
+        set_status(buf);
+    } else {
+        set_status("Could not write config.txt");
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static std::vector<std::string> g_history_files;
+
+static void history_dir_w(const std::string& profile, wchar_t* out, int cch)
+{
+    wchar_t wprofile[MAX_PATH];
+    MultiByteToWideChar(CP_ACP, 0, profile.c_str(), -1, wprofile, MAX_PATH);
+    swprintf_s(out, cch, L"C:\\ProgramData\\LightEQ\\history\\%s", wprofile);
+}
+
+static void snapshot_profile(const std::string& profile)
+{
+    wchar_t src[MAX_PATH];
+    if (!profile_path_for(profile, src) || GetFileAttributesW(src) == INVALID_FILE_ATTRIBUTES)
+        return;
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, src, L"rb") != 0 || !f)
+        return;
+    std::string data;
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
+        data.append(buf, n);
+    fclose(f);
+
+    CreateDirectoryW(L"C:\\ProgramData\\LightEQ\\history", nullptr);
+    wchar_t dir[MAX_PATH];
+    history_dir_w(profile, dir, MAX_PATH);
+    CreateDirectoryW(dir, nullptr);
+
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    wchar_t base[MAX_PATH];
+    swprintf_s(base, MAX_PATH, L"%s\\%04d%02d%02d-%02d%02d%02d",
+               dir, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    wchar_t dst[MAX_PATH];
+    swprintf_s(dst, MAX_PATH, L"%s.txt", base);
+    for (int i = 1; GetFileAttributesW(dst) != INVALID_FILE_ATTRIBUTES && i < 100; i++)
+        swprintf_s(dst, MAX_PATH, L"%s-%d.txt", base, i);
+
+    FILE* o = nullptr;
+    if (_wfopen_s(&o, dst, L"wb") == 0 && o) {
+        fwrite(data.data(), 1, data.size(), o);
+        fclose(o);
+    }
+}
+
+static void list_history_files(const std::string& profile)
+{
+    g_history_files.clear();
+    wchar_t dir[MAX_PATH];
+    history_dir_w(profile, dir, MAX_PATH);
+    wchar_t pattern[MAX_PATH];
+    swprintf_s(pattern, MAX_PATH, L"%s\\*.txt", dir);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    std::vector<std::wstring> names;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+            names.push_back(fd.cFileName);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    std::sort(names.begin(), names.end(),
+              [](const std::wstring& a, const std::wstring& b) {
+                  return _wcsicmp(a.c_str(), b.c_str()) > 0;
+              });
+    for (const auto& wn : names) {
+        wchar_t full[MAX_PATH];
+        swprintf_s(full, MAX_PATH, L"%s\\%s", dir, wn.c_str());
+        char path[MAX_PATH];
+        WideCharToMultiByte(CP_ACP, 0, full, -1, path, MAX_PATH, nullptr, nullptr);
+        g_history_files.push_back(path);
+    }
+}
+
+static std::string history_date_key(const std::string& path)
+{
+    size_t slash = path.find_last_of("\\/");
+    std::string fn = (slash == std::string::npos) ? path : path.substr(slash + 1);
+    if (fn.size() >= 8) {
+        bool digits = true;
+        for (int i = 0; i < 8; i++) {
+            if (fn[i] < '0' || fn[i] > '9') {
+                digits = false;
+                break;
+            }
+        }
+        if (digits)
+            return fn.substr(0, 8);
+    }
+    if (fn.size() > 4 && _stricmp(fn.c_str() + fn.size() - 4, ".txt") == 0)
+        fn = fn.substr(0, fn.size() - 4);
+    return fn;
+}
+
+static std::string history_label(const std::string& profile, const std::string& date_key,
+                                 int ordinal, int same_day_count)
+{
+    std::string date = date_key;
+    if (date_key.size() == 8) {
+        for (int i = 0; i < 8; i++) {
+            if (date_key[i] < '0' || date_key[i] > '9') {
+                date = date_key;
+                break;
+            }
+        }
+        if (date.size() == 8 && date_key[0] >= '0' && date_key[0] <= '9')
+            date = date_key.substr(0, 4) + "-" + date_key.substr(4, 2) + "-" + date_key.substr(6, 2);
+    }
+    std::string label = profile + " - " + date;
+    if (same_day_count > 1) {
+        char suffix[16];
+        snprintf(suffix, sizeof(suffix), " *%d", ordinal);
+        label += suffix;
+    }
+    return label;
+}
+
+static void apply_history_file(HWND hwnd, const std::string& path)
+{
+    wchar_t wpath[MAX_PATH];
+    MultiByteToWideChar(CP_ACP, 0, path.c_str(), -1, wpath, MAX_PATH);
+    LightEqConfig cfg;
+    if (!load_lighteq_config(wpath, &cfg)) {
+        set_status("Could not load history");
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    bool enabled = g_cfg.enabled;
+    g_cfg = cfg;
+    g_cfg.enabled = enabled;
+    g_unsaved = true;
+    KillTimer(hwnd, TIMER_SAVE);
+    g_save_pending = false;
+    if (write_engine_config())
+        set_status("History loaded - Save to keep");
+    else
+        set_status("Could not write config.txt");
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+struct PromptState {
+    const char* label;
+    const char* initial;
+    const char* ok_text;
+    const char* cancel_text;
+    bool input;
+    bool alert;
+    HWND hwnd;
+    HWND edit;
+    HBRUSH edit_brush;
+    bool ok;
+    bool hover_ok;
+    bool hover_cancel;
+    bool pressed_ok;
+    bool pressed_cancel;
+    std::string result;
+};
+
+static void paint_prompt(HDC dc, PromptState* st);
+static void apply_title_bar(HWND hwnd);
+
+static bool prompt_point_in(int x, int y, int l, int t, int r, int b)
+{
+    return x >= l && x <= r && y >= t && y <= b;
+}
+
+static void finish_prompt(HWND dlg, PromptState* st, bool ok)
+{
+    if (!st) {
+        DestroyWindow(dlg);
+        return;
+    }
+    if (ok && st->input && st->edit) {
+        char buf[256] = {};
+        GetWindowTextA(st->edit, buf, sizeof(buf));
+        st->result = buf;
+    }
+    st->ok = ok;
+    DestroyWindow(dlg);
+}
+
+static LRESULT CALLBACK prompt_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    PromptState* st = reinterpret_cast<PromptState*>(GetWindowLongPtrA(hwnd, GWLP_USERDATA));
+    switch (msg) {
+    case WM_CREATE: {
+        CREATESTRUCTA* cs = reinterpret_cast<CREATESTRUCTA*>(lp);
+        st = reinterpret_cast<PromptState*>(cs->lpCreateParams);
+        st->hwnd = hwnd;
+        SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)st);
+        if (st->input) {
+            HINSTANCE inst = cs->hInstance;
+            HWND edit = CreateWindowExA(0, "EDIT", st->initial,
+                                        WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                                        px(32), px(52), px(346), px(22), hwnd,
+                                        (HMENU)(INT_PTR)1001, inst, nullptr);
+            SendMessageA(edit, WM_SETFONT, (WPARAM)g_font, TRUE);
+            st->edit = edit;
+        }
+        return 0;
+    }
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT client;
+        GetClientRect(hwnd, &client);
+        HDC mem = CreateCompatibleDC(hdc);
+        HBITMAP bmp = CreateCompatibleBitmap(hdc, client.right, client.bottom);
+        HGDIOBJ old = SelectObject(mem, bmp);
+        paint_prompt(mem, st);
+        BitBlt(hdc, 0, 0, client.right, client.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_CTLCOLOREDIT: {
+        if (st) {
+            HDC dc = (HDC)wp;
+            SetBkColor(dc, g_theme.control);
+            SetTextColor(dc, g_theme.text);
+            return (LRESULT)(st->edit_brush ? st->edit_brush : GetStockObject(WHITE_BRUSH));
+        }
+        break;
+    }
+    case WM_MOUSEMOVE: {
+        if (!st)
+            break;
+        int x = (int)std::lround((short)LOWORD(lp) / g_scale);
+        int y = (int)std::lround((short)HIWORD(lp) / g_scale);
+        int ok_l = st->alert ? 168 : 206;
+        int ok_r = st->alert ? 252 : 290;
+        bool ho = prompt_point_in(x, y, ok_l, 98, ok_r, 128);
+        bool hc = !st->alert && prompt_point_in(x, y, 300, 98, 384, 128);
+        if (ho != st->hover_ok || hc != st->hover_cancel) {
+            st->hover_ok = ho;
+            st->hover_cancel = hc;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        if (st) {
+            st->hover_ok = st->hover_cancel = false;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    case WM_LBUTTONDOWN: {
+        if (!st)
+            break;
+        int x = (int)std::lround((short)LOWORD(lp) / g_scale);
+        int y = (int)std::lround((short)HIWORD(lp) / g_scale);
+        int ok_l = st->alert ? 168 : 206;
+        int ok_r = st->alert ? 252 : 290;
+        if (prompt_point_in(x, y, ok_l, 98, ok_r, 128)) {
+            st->pressed_ok = true;
+            SetCapture(hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (!st->alert && prompt_point_in(x, y, 300, 98, 384, 128)) {
+            st->pressed_cancel = true;
+            SetCapture(hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    }
+    case WM_LBUTTONUP: {
+        if (!st)
+            break;
+        int x = (int)std::lround((short)LOWORD(lp) / g_scale);
+        int y = (int)std::lround((short)HIWORD(lp) / g_scale);
+        int ok_l = st->alert ? 168 : 206;
+        int ok_r = st->alert ? 252 : 290;
+        bool ok_click = st->pressed_ok && prompt_point_in(x, y, ok_l, 98, ok_r, 128);
+        bool cancel_click = !st->alert && st->pressed_cancel &&
+                            prompt_point_in(x, y, 300, 98, 384, 128);
+        st->pressed_ok = st->pressed_cancel = false;
+        if (GetCapture() == hwnd)
+            ReleaseCapture();
+        if (ok_click) {
+            finish_prompt(hwnd, st, true);
+            return 0;
+        }
+        if (cancel_click) {
+            finish_prompt(hwnd, st, false);
+            return 0;
+        }
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    }
+    case WM_CAPTURECHANGED:
+        if (st) {
+            st->pressed_ok = st->pressed_cancel = false;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    case WM_COMMAND:
+        if (!st)
+            break;
+        if (LOWORD(wp) == IDOK) {
+            finish_prompt(hwnd, st, true);
+            return 0;
+        }
+        if (LOWORD(wp) == IDCANCEL) {
+            finish_prompt(hwnd, st, false);
+            return 0;
+        }
+        break;
+    case WM_CLOSE:
+        finish_prompt(hwnd, st, false);
+        return 0;
+    }
+    return DefWindowProcA(hwnd, msg, wp, lp);
+}
+
+static bool run_prompt(HWND owner, const char* title, const char* label, const char* initial,
+                       bool input, const char* ok_text, bool alert, std::string* out)
+{
+    static bool registered = false;
+    HINSTANCE inst = (HINSTANCE)GetWindowLongPtrA(owner, GWLP_HINSTANCE);
+    if (!registered) {
+        WNDCLASSA wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.lpfnWndProc = prompt_proc;
+        wc.hInstance = inst;
+        wc.hIcon = g_icon_big ? g_icon_big : LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
+        wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
+        wc.hbrBackground = nullptr;
+        wc.lpszClassName = "LightAPOPrompt";
+        if (!RegisterClassA(&wc))
+            return false;
+        registered = true;
+    }
+
+    PromptState st = {};
+    st.label = label;
+    st.initial = initial ? initial : "";
+    st.ok_text = ok_text ? ok_text : "OK";
+    st.cancel_text = alert ? "" : "Cancel";
+    st.input = input;
+    st.alert = alert;
+    st.ok = false;
+    if (input)
+        st.edit_brush = CreateSolidBrush(g_theme.control);
+
+    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    RECT rc = { 0, 0, px(420), px(150) };
+    AdjustWindowRect(&rc, style, FALSE);
+    int w = rc.right - rc.left;
+    int h = rc.bottom - rc.top;
+    int x, y;
+    RECT wr;
+    if (owner && IsWindowVisible(owner) && GetWindowRect(owner, &wr)) {
+        x = wr.left + (wr.right - wr.left - w) / 2;
+        y = wr.top + (wr.bottom - wr.top - h) / 2;
+    } else {
+        RECT work;
+        SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0);
+        x = work.left + (work.right - work.left - w) / 2;
+        y = work.top + (work.bottom - work.top - h) / 2;
+    }
+
+    HWND dlg = CreateWindowExA(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, "LightAPOPrompt", title,
+                               style, x, y, w, h, owner, nullptr, inst, &st);
+    if (!dlg) {
+        if (st.edit_brush)
+            DeleteObject(st.edit_brush);
+        return false;
+    }
+    if (g_icon_big)
+        SendMessageA(dlg, WM_SETICON, ICON_BIG, (LPARAM)g_icon_big);
+    if (g_icon_small)
+        SendMessageA(dlg, WM_SETICON, ICON_SMALL, (LPARAM)g_icon_small);
+    apply_title_bar(dlg);
+
+    ShowWindow(dlg, SW_SHOW);
+    SetForegroundWindow(dlg);
+    if (st.edit) {
+        SetFocus(st.edit);
+        SendMessageA(st.edit, EM_SETSEL, 0, -1);
+    }
+
+    bool owner_enabled = owner && IsWindowEnabled(owner);
+    if (owner && owner_enabled)
+        EnableWindow(owner, FALSE);
+
+    MSG msg;
+    while (IsWindow(dlg) && GetMessageA(&msg, nullptr, 0, 0) > 0) {
+        if (msg.message == WM_KEYDOWN && (msg.hwnd == dlg || IsChild(dlg, msg.hwnd))) {
+            if (msg.wParam == VK_RETURN) {
+                SendMessageA(dlg, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), 0);
+                continue;
+            }
+            if (msg.wParam == VK_ESCAPE) {
+                SendMessageA(dlg, WM_COMMAND, MAKEWPARAM(st.alert ? IDOK : IDCANCEL, BN_CLICKED), 0);
+                continue;
+            }
+        }
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+    if (owner && owner_enabled && IsWindow(owner))
+        EnableWindow(owner, TRUE);
+    if (owner && IsWindow(owner) && IsWindowVisible(owner)) {
+        ShowWindow(owner, SW_SHOW);
+        SetForegroundWindow(owner);
+    }
+    if (st.edit_brush)
+        DeleteObject(st.edit_brush);
+    if (!st.ok)
+        return false;
+    if (out)
+        *out = st.result;
+    return true;
+}
+
+static bool prompt_text(HWND owner, const char* title, const char* label, const char* initial,
+                        std::string* out)
+{
+    return run_prompt(owner, title, label, initial, true, "OK", false, out);
+}
+
+static bool prompt_confirm(HWND owner, const char* title, const char* message, const char* ok_text)
+{
+    return run_prompt(owner, title, message, "", false, ok_text, false, nullptr);
+}
+
+static bool prompt_alert(HWND owner, const char* title, const char* message)
+{
+    return run_prompt(owner, title, message, "", false, "OK", true, nullptr);
+}
+
+static std::string trim_copy(const std::string& s)
+{
+    size_t a = 0, b = s.size();
+    while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n'))
+        a++;
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n'))
+        b--;
+    return s.substr(a, b - a);
+}
+
+static bool valid_preset_name(const std::string& raw, std::string* cleaned, const char** err)
+{
+    std::string n = trim_copy(raw);
+    if (n.empty()) {
+        *err = "Preset name cannot be empty";
+        return false;
+    }
+    if (n.size() > 64) {
+        *err = "Preset name is too long";
+        return false;
+    }
+    if (n == "." || n == ".." || n.back() == '.') {
+        *err = "Invalid preset name";
+        return false;
+    }
+    static const char* bad = "<>:\"/\\|?*";
+    for (unsigned char c : n) {
+        if (c < 32 || strchr(bad, (int)c)) {
+            *err = "Preset name contains invalid characters";
+            return false;
+        }
+    }
+    *cleaned = n;
+    return true;
+}
+
+static void action_save_preset(HWND hwnd)
+{
+    if (g_profile.empty())
+        return;
+    KillTimer(hwnd, TIMER_SAVE);
+    g_save_pending = false;
+    if (g_unsaved)
+        snapshot_profile(g_profile);
+    bool ok = write_engine_config();
+    if (ok && !save_profile_file(g_profile, g_cfg))
+        ok = false;
+    if (ok)
+        g_unsaved = false;
+    set_status(ok ? "Preset saved" : "Could not save preset");
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void action_save_as(HWND hwnd)
+{
+    std::string initial = (g_profile.empty() || g_profile == "Default") ? "New preset" : g_profile;
+    std::string raw;
+    if (!prompt_text(hwnd, "Save preset", "Preset name:", initial.c_str(), &raw))
+        return;
+    std::string name;
+    const char* err = "Invalid preset name";
+    if (!valid_preset_name(raw, &name, &err)) {
+        set_status(err);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    if (profile_exists(name)) {
+        if (name == "Default") {
+            set_status("Preset already exists");
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return;
+        }
+        char q[320];
+        snprintf(q, sizeof(q), "Preset \"%s\" already exists. Overwrite?", name.c_str());
+        if (!prompt_confirm(hwnd, "Overwrite preset", q, "Overwrite"))
+            return;
+    }
+    KillTimer(hwnd, TIMER_SAVE);
+    g_save_pending = false;
+    if (profile_exists(name))
+        snapshot_profile(name);
+    if (!save_profile_file(name, g_cfg)) {
+        set_status("Could not save preset");
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    g_profile = name;
+    g_unsaved = false;
+    scan_profile_dir();
+    save_active_profile_name();
+    write_engine_config();
+    char buf[200];
+    snprintf(buf, sizeof(buf), "Preset saved: %s", name.c_str());
+    set_status(buf);
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void action_rename_preset(HWND hwnd)
+{
+    if (g_profile == "Default") {
+        set_status("Default preset cannot be renamed");
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    std::string raw;
+    if (!prompt_text(hwnd, "Rename preset", "New preset name:", g_profile.c_str(), &raw))
+        return;
+    std::string name;
+    const char* err = "Invalid preset name";
+    if (!valid_preset_name(raw, &name, &err)) {
+        set_status(err);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    if (name == g_profile)
+        return;
+    if (_stricmp(name.c_str(), "Default") == 0 || profile_exists(name)) {
+        set_status("Preset already exists");
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    wchar_t old_path[MAX_PATH], new_path[MAX_PATH];
+    if (!profile_path_for(g_profile, old_path) || !profile_path_for(name, new_path) ||
+        !MoveFileExW(old_path, new_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        set_status("Could not rename preset");
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    g_profile = name;
+    scan_profile_dir();
+    save_active_profile_name();
+    char buf[200];
+    snprintf(buf, sizeof(buf), "Preset renamed: %s", name.c_str());
+    set_status(buf);
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void action_delete_preset(HWND hwnd)
+{
+    if (g_profile == "Default") {
+        set_status("Default preset cannot be deleted");
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    std::string del = g_profile;
+    char q[320];
+    snprintf(q, sizeof(q), "Delete preset \"%s\"?", del.c_str());
+    if (!prompt_confirm(hwnd, "Delete preset", q, "Delete"))
+        return;
+    snapshot_profile(del);
+    wchar_t path[MAX_PATH];
+    if (!profile_path_for(del, path) || !DeleteFileW(path)) {
+        set_status("Could not delete preset");
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    scan_profile_dir();
+    g_profile = profile_exists("Default") ? "Default"
+               : (g_profiles.empty() ? "Default" : g_profiles[0]);
+    g_unsaved = false;
+    LightEqConfig cfg;
+    bool was_enabled = g_cfg.enabled;
+    if (load_profile_file(g_profile, &cfg)) {
+        g_cfg = cfg;
+        g_cfg.enabled = was_enabled;
+    } else {
+        g_cfg = default_lighteq_config();
+        g_cfg.enabled = was_enabled;
+    }
+    KillTimer(hwnd, TIMER_SAVE);
+    g_save_pending = false;
+    save_active_profile_name();
+    write_engine_config();
+    char buf[200];
+    snprintf(buf, sizeof(buf), "Preset deleted: %s", del.c_str());
+    set_status(buf);
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void handle_profile_cmd(HWND hwnd, int cmd)
+{
+    if (cmd >= PROFILE_ID_BASE && cmd < PROFILE_ID_BASE + (int)g_profiles.size()) {
+        std::string name = g_profiles[cmd - PROFILE_ID_BASE];
+        select_profile(hwnd, name);
+    } else if (cmd == PROFILE_ID_SAVE) {
+        action_save_preset(hwnd);
+    } else if (cmd == PROFILE_ID_SAVE_AS) {
+        action_save_as(hwnd);
+    } else if (cmd == PROFILE_ID_RENAME) {
+        action_rename_preset(hwnd);
+    } else if (cmd == PROFILE_ID_DELETE) {
+        action_delete_preset(hwnd);
+    } else if (cmd >= HISTORY_ID_BASE && cmd < HISTORY_ID_BASE + (int)g_history_files.size()) {
+        apply_history_file(hwnd, g_history_files[cmd - HISTORY_ID_BASE]);
+    }
+}
+
+static void show_profile_menu(HWND hwnd)
+{
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
+        return;
+    for (size_t i = 0; i < g_profiles.size(); i++) {
+        UINT flags = MF_STRING | (g_profiles[i] == g_profile ? MF_CHECKED : 0);
+        AppendMenuA(menu, flags, PROFILE_ID_BASE + (int)i, g_profiles[i].c_str());
+    }
+    list_history_files(g_profile);
+    HMENU hist_menu = CreatePopupMenu();
+    if (hist_menu) {
+        if (g_history_files.empty()) {
+            AppendMenuA(hist_menu, MF_STRING | MF_GRAYED, 0, "(no history)");
+        } else {
+            int max_entries = (int)g_history_files.size();
+            if (max_entries > 20)
+                max_entries = 20;
+            std::string entry_date_key[20];
+            for (int i = 0; i < max_entries; i++)
+                entry_date_key[i] = history_date_key(g_history_files[i]);
+            for (int i = 0; i < max_entries; i++) {
+                int ordinal = 1, same_day = 0;
+                for (int j = 0; j < max_entries; j++) {
+                    if (entry_date_key[j] == entry_date_key[i]) {
+                        same_day++;
+                        if (j < i)
+                            ordinal++;
+                    }
+                }
+                std::string label = history_label(g_profile, entry_date_key[i], ordinal, same_day);
+                AppendMenuA(hist_menu, MF_STRING, HISTORY_ID_BASE + i, label.c_str());
+            }
+        }
+        AppendMenuA(menu, MF_POPUP, (UINT_PTR)hist_menu, "History");
+    }
+    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuA(menu, MF_STRING, PROFILE_ID_SAVE, "Save preset");
+    AppendMenuA(menu, MF_STRING, PROFILE_ID_SAVE_AS, "Save as new preset...");
+    UINT ro = (g_profile == "Default") ? MF_GRAYED : 0;
+    AppendMenuA(menu, MF_STRING | ro, PROFILE_ID_RENAME, "Rename preset...");
+    AppendMenuA(menu, MF_STRING | ro, PROFILE_ID_DELETE, "Delete preset");
+
+    POINT pt;
+    pt.x = px((float)kProfileL);
+    pt.y = px((float)(kProfileB + 2));
+    ClientToScreen(hwnd, &pt);
+    SetForegroundWindow(hwnd);
+    int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                                    pt.x, pt.y, hwnd, nullptr);
+    DestroyMenu(menu);
+    PostMessageA(hwnd, WM_NULL, 0, 0);
+    handle_profile_cmd(hwnd, cmd);
+}
+
+static DWORD reg_get_dword(const wchar_t* name, DWORD def)
+{
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\LightAPO", 0, KEY_READ, &key) != ERROR_SUCCESS)
+        return def;
+    DWORD value = def, size = sizeof(value), type = 0;
+    if (RegQueryValueExW(key, name, nullptr, &type, (BYTE*)&value, &size) != ERROR_SUCCESS ||
+        type != REG_DWORD)
+        value = def;
+    RegCloseKey(key);
+    return value;
+}
+
+static void reg_set_dword(const wchar_t* name, DWORD value)
+{
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\LightAPO", 0, nullptr, 0,
+                        KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS)
+        return;
+    RegSetValueExW(key, name, 0, REG_DWORD, (const BYTE*)&value, sizeof(value));
+    RegCloseKey(key);
+}
+
+static bool is_startup_enabled()
+{
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                      0, KEY_READ, &key) != ERROR_SUCCESS)
+        return false;
+    wchar_t buf[1024];
+    DWORD size = sizeof(buf), type = 0;
+    bool enabled = false;
+    if (RegQueryValueExW(key, L"LightAPO", nullptr, &type, (BYTE*)buf, &size) == ERROR_SUCCESS &&
+        type == REG_SZ) {
+        size_t chars = size / sizeof(wchar_t);
+        if (chars >= 1024)
+            buf[1023] = L'\0';
+        else
+            buf[chars] = L'\0';
+        wchar_t exe[MAX_PATH];
+        if (GetModuleFileNameW(nullptr, exe, MAX_PATH) != 0) {
+            std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --minimized";
+            enabled = _wcsicmp(buf, cmd.c_str()) == 0;
+        }
+    }
+    RegCloseKey(key);
+    return enabled;
+}
+
+static void set_startup_enabled(HWND hwnd, bool enable)
+{
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                        0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS) {
+        set_status("Could not update startup setting");
+        return;
+    }
+    if (enable) {
+        wchar_t exe[MAX_PATH];
+        if (GetModuleFileNameW(nullptr, exe, MAX_PATH) == 0) {
+            RegCloseKey(key);
+            set_status("Could not update startup setting");
+            return;
+        }
+        std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --minimized";
+        LONG rc = RegSetValueExW(key, L"LightAPO", 0, REG_SZ,
+                                 (const BYTE*)cmd.c_str(),
+                                 (DWORD)((cmd.size() + 1) * sizeof(wchar_t)));
+        RegCloseKey(key);
+        set_status(rc == ERROR_SUCCESS ? "Start with Windows enabled" : "Could not update startup setting");
+    } else {
+        LONG rc = RegDeleteValueW(key, L"LightAPO");
+        RegCloseKey(key);
+        set_status(rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND
+                       ? "Start with Windows disabled" : "Could not update startup setting");
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void save_window_position(HWND hwnd)
+{
+    RECT rc;
+    if (!GetWindowRect(hwnd, &rc))
+        return;
+    reg_set_dword(L"WindowX", (DWORD)(LONG)rc.left);
+    reg_set_dword(L"WindowY", (DWORD)(LONG)rc.top);
+}
+
+static void load_settings()
+{
+    g_minimize_on_close = reg_get_dword(L"MinimizeOnClose", 1) != 0;
+    g_always_on_top = reg_get_dword(L"AlwaysOnTop", 0) != 0;
+    g_start_minimized = reg_get_dword(L"StartMinimized", 0) != 0;
+    g_remember_pos = reg_get_dword(L"RememberWindowPosition", 0) != 0;
+}
+
+static void refresh_settings_cache()
+{
+    g_minimize_on_close = reg_get_dword(L"MinimizeOnClose", 1) != 0;
+    g_always_on_top = reg_get_dword(L"AlwaysOnTop", 0) != 0;
+    g_start_minimized = reg_get_dword(L"StartMinimized", 0) != 0;
+    g_remember_pos = reg_get_dword(L"RememberWindowPosition", 0) != 0;
+    g_realtek_popup_disabled = g_realtek_detected && rtk_popup_disabled();
+}
+
+static void load_audio_driver_info()
+{
+    g_realtek_detected = false;
+    g_driver_name.clear();
+    g_driver_version.clear();
+    HKEY cls = nullptr;
+    const wchar_t* cls_path =
+        L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e96c-e325-11ce-bfc1-08002be10318}";
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, cls_path, 0, KEY_READ, &cls) != ERROR_SUCCESS)
+        return;
+    for (DWORD i = 0;; i++) {
+        wchar_t sub[64];
+        DWORD len = 64;
+        if (RegEnumKeyExW(cls, i, sub, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+            break;
+        HKEY dev = nullptr;
+        if (RegOpenKeyExW(cls, sub, 0, KEY_READ, &dev) != ERROR_SUCCESS)
+            continue;
+        wchar_t desc[256] = {};
+        DWORD size = sizeof(desc), type = 0;
+        bool match = false;
+        if (RegQueryValueExW(dev, L"DriverDesc", nullptr, &type, (BYTE*)desc, &size) == ERROR_SUCCESS &&
+            type == REG_SZ) {
+            if (wcsstr(desc, L"Realtek") || wcsstr(desc, L"REALTEK") || wcsstr(desc, L"realtek"))
+                match = true;
+        }
+        if (match) {
+            g_realtek_detected = true;
+            char narrow[256];
+            WideCharToMultiByte(CP_ACP, 0, desc, -1, narrow, sizeof(narrow), nullptr, nullptr);
+            g_driver_name = narrow;
+            wchar_t ver[128] = {};
+            size = sizeof(ver);
+            type = 0;
+            if (RegQueryValueExW(dev, L"DriverVersion", nullptr, &type, (BYTE*)ver, &size) == ERROR_SUCCESS &&
+                type == REG_SZ) {
+                WideCharToMultiByte(CP_ACP, 0, ver, -1, narrow, sizeof(narrow), nullptr, nullptr);
+                g_driver_version = narrow;
+            }
+            RegCloseKey(dev);
+            break;
+        }
+        RegCloseKey(dev);
+    }
+    RegCloseKey(cls);
+}
+
+static bool realtek_popup_disabled()
+{
+    return rtk_popup_disabled();
+}
+
+static void set_realtek_popup_disabled(bool disable)
+{
+    if (rtk_set_popup_disabled(disable)) {
+        g_realtek_popup_disabled = disable;
+        set_status(disable ? "Front panel popup disabled" : "Front panel popup enabled");
+    } else {
+        set_status("Could not update Realtek setting");
+    }
+}
+
+static bool mpo_disabled()
+{
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\Dwm", 0,
+                      KEY_READ, &key) != ERROR_SUCCESS)
+        return false;
+    DWORD value = 0, size = sizeof(value), type = 0;
+    bool disabled = RegQueryValueExW(key, L"OverlayTestMode", nullptr, &type,
+                                     (BYTE*)&value, &size) == ERROR_SUCCESS &&
+                    type == REG_DWORD && value == 5;
+    RegCloseKey(key);
+    return disabled;
+}
+
+static bool run_elevated_reg(const wchar_t* args)
+{
+    wchar_t reg_exe[MAX_PATH];
+    if (GetSystemDirectoryW(reg_exe, MAX_PATH) == 0)
+        return false;
+    wcscat_s(reg_exe, MAX_PATH, L"\\reg.exe");
+
+    SHELLEXECUTEINFOW sei = {};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+    sei.lpVerb = L"runas";
+    sei.lpFile = reg_exe;
+    sei.lpParameters = args;
+    sei.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&sei))
+        return false;
+    if (sei.hProcess) {
+        WaitForSingleObject(sei.hProcess, 5000);
+        CloseHandle(sei.hProcess);
+    }
+    return true;
+}
+
+static bool set_mpo_disabled(bool disable)
+{
+    wchar_t args[512];
+    if (disable) {
+        swprintf_s(args, L"add \"HKLM\\SOFTWARE\\Microsoft\\Windows\\Dwm\" /v OverlayTestMode "
+                         L"/t REG_DWORD /d 5 /f");
+    } else {
+        swprintf_s(args, L"delete \"HKLM\\SOFTWARE\\Microsoft\\Windows\\Dwm\" /v OverlayTestMode /f");
+    }
+    if (!run_elevated_reg(args))
+        return false;
+    return disable ? mpo_disabled() : !mpo_disabled();
+}
+
+static bool setting_is_on(int id)
+{
+    switch (id) {
+    case SETTINGS_ID_REALTEK_POPUP: return g_realtek_detected && rtk_popup_disabled();
+    case SETTINGS_ID_MPO: return mpo_disabled();
+    case SETTINGS_ID_STARTUP: return is_startup_enabled();
+    case SETTINGS_ID_CLOSE_TRAY: return reg_get_dword(L"MinimizeOnClose", 1) != 0;
+    case SETTINGS_ID_TOPMOST: return reg_get_dword(L"AlwaysOnTop", 0) != 0;
+    case SETTINGS_ID_START_MIN: return reg_get_dword(L"StartMinimized", 0) != 0;
+    case SETTINGS_ID_REMEMBER_POS: return reg_get_dword(L"RememberWindowPosition", 0) != 0;
+    }
+    return false;
+}
+
+static void toggle_setting(HWND hwnd, int id)
+{
+    if (id == SETTINGS_ID_REALTEK_POPUP) {
+        if (!g_realtek_detected) {
+            set_status("Realtek audio driver not detected");
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return;
+        }
+        set_realtek_popup_disabled(!rtk_popup_disabled());
+    } else if (id == SETTINGS_ID_MPO) {
+        bool target = !mpo_disabled();
+        if (set_mpo_disabled(target)) {
+            prompt_alert(hwnd, "Restart required",
+                         target ? "MPO disabled.\n\nRestart Windows to apply the change."
+                                : "MPO restored.\n\nRestart Windows to apply the change.");
+            set_status(target ? "MPO disabled - restart required"
+                              : "MPO restored - restart required");
+        } else {
+            set_status("Could not update MPO setting (administrator permission required)");
+        }
+    } else if (id == SETTINGS_ID_STARTUP) {
+        set_startup_enabled(hwnd, !is_startup_enabled());
+    } else if (id == SETTINGS_ID_CLOSE_TRAY) {
+        g_minimize_on_close = reg_get_dword(L"MinimizeOnClose", 1) == 0;
+        reg_set_dword(L"MinimizeOnClose", g_minimize_on_close ? 1 : 0);
+        set_status(g_minimize_on_close ? "Close to tray enabled" : "Close will quit");
+    } else if (id == SETTINGS_ID_TOPMOST) {
+        g_always_on_top = reg_get_dword(L"AlwaysOnTop", 0) == 0;
+        reg_set_dword(L"AlwaysOnTop", g_always_on_top ? 1 : 0);
+        SetWindowPos(hwnd, g_always_on_top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        set_status(g_always_on_top ? "Always on top enabled" : "Always on top disabled");
+    } else if (id == SETTINGS_ID_START_MIN) {
+        g_start_minimized = reg_get_dword(L"StartMinimized", 0) == 0;
+        reg_set_dword(L"StartMinimized", g_start_minimized ? 1 : 0);
+        set_status(g_start_minimized ? "Start minimized enabled" : "Start minimized disabled");
+    } else if (id == SETTINGS_ID_REMEMBER_POS) {
+        g_remember_pos = reg_get_dword(L"RememberWindowPosition", 0) == 0;
+        reg_set_dword(L"RememberWindowPosition", g_remember_pos ? 1 : 0);
+        if (g_remember_pos)
+            save_window_position(hwnd);
+        set_status(g_remember_pos ? "Remember window position enabled"
+                                  : "Remember window position disabled");
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static std::string mic_format_label(const RtkCaptureFormat& f)
+{
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%dHz %dBits", f.sample_rate, f.bits);
+    return buf;
+}
+
+static bool mic_format_same(const RtkCaptureFormat& a, const RtkCaptureFormat& b)
+{
+    return a.sample_rate == b.sample_rate && a.bits == b.bits && a.channels == b.channels;
+}
+
+static void refresh_microphone_state()
+{
+    g_mic_available = rtk_audio_init() && !rtk_mic_endpoint_id().empty();
+    if (!g_mic_available)
+        return;
+    float scalar = 1.0f;
+    bool muted = false;
+    if (rtk_mic_read_volume(&scalar, &muted)) {
+        g_mic_volume = scalar;
+        g_mic_muted = muted;
+    }
+    float db = 0.0f, mn = 0.0f, mx = 0.0f, st = 0.0f;
+    g_mic_boost_ok = rtk_mic_read_boost(&db, &mn, &mx, &st);
+    if (g_mic_boost_ok) {
+        g_mic_boost_db = db;
+        g_mic_boost_min = mn;
+        g_mic_boost_max = mx;
+        g_mic_boost_step = st > 0.0f ? st : 1.0f;
+    }
+    g_mic_ns_ok = rtk_mic_read_ns(&g_mic_ns);
+    g_mic_aec_ok = rtk_mic_read_aec(&g_mic_aec);
+    g_mic_format_ok = rtk_mic_get_format(&g_mic_format);
+    rtk_mic_list_formats(&g_mic_formats);
+    if (g_mic_format_ok) {
+        bool found = false;
+        for (auto& f : g_mic_formats) {
+            if (mic_format_same(f, g_mic_format)) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            g_mic_formats.push_back(g_mic_format);
+            std::sort(g_mic_formats.begin(), g_mic_formats.end(),
+                      [](const RtkCaptureFormat& a, const RtkCaptureFormat& b) {
+                          if (a.sample_rate != b.sample_rate)
+                              return a.sample_rate < b.sample_rate;
+                          return a.bits < b.bits;
+                      });
+        }
+    }
+}
+
+static void refresh_connectors_state()
+{
+    g_conn_popup_disabled = rtk_popup_disabled();
+    g_realtek_popup_disabled = g_conn_popup_disabled;
+    g_conn_rec_separate = false;
+    rtk_get_recording_separate(&g_conn_rec_separate);
+    g_conn_pins.clear();
+    rtk_get_jack_pins(&g_conn_pins);
+}
+
+static void set_mic_format_by_index(HWND hwnd, int index)
+{
+    if (index < 0 || index >= (int)g_mic_formats.size())
+        return;
+    RtkCaptureFormat target = g_mic_formats[index];
+    if (rtk_mic_set_format(target)) {
+        refresh_microphone_state();
+        std::string msg = "Default format: " + mic_format_label(target);
+        set_status(msg.c_str());
+    } else {
+        set_status("Could not change default format");
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void show_mic_format_menu(HWND hwnd)
+{
+    if (!g_mic_format_ok || g_mic_formats.empty()) {
+        set_status("Microphone format unavailable");
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
+        return;
+    for (size_t i = 0; i < g_mic_formats.size(); i++) {
+        std::string label = mic_format_label(g_mic_formats[i]);
+        UINT flags = MF_STRING;
+        if (g_mic_format_ok && mic_format_same(g_mic_formats[i], g_mic_format))
+            flags |= MF_CHECKED;
+        AppendMenuA(menu, flags, FORMAT_ID_BASE + (int)i, label.c_str());
+    }
+    POINT pt;
+    pt.x = px((float)kMicFmtFieldL);
+    pt.y = px((float)(kMicFmtFieldB + 2));
+    ClientToScreen(hwnd, &pt);
+    SetForegroundWindow(hwnd);
+    int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                                    pt.x, pt.y, hwnd, nullptr);
+    DestroyMenu(menu);
+    PostMessageA(hwnd, WM_NULL, 0, 0);
+    if (cmd >= FORMAT_ID_BASE && cmd < FORMAT_ID_BASE + (int)g_mic_formats.size())
+        set_mic_format_by_index(hwnd, cmd - FORMAT_ID_BASE);
+}
+
+static void adjust_mic_boost(HWND hwnd, float delta)
+{
+    if (!g_mic_boost_ok)
+        return;
+    float target = (float)clamp_d(g_mic_boost_db + delta, g_mic_boost_min, g_mic_boost_max);
+    if (std::fabs(target - g_mic_boost_db) < 0.01f)
+        return;
+    if (rtk_mic_set_boost(target)) {
+        refresh_microphone_state();
+        char buf[64];
+        if (g_mic_boost_db >= 0.0f)
+            snprintf(buf, sizeof(buf), "Microphone boost: +%.0f dB", g_mic_boost_db);
+        else
+            snprintf(buf, sizeof(buf), "Microphone boost: %.0f dB", g_mic_boost_db);
+        set_status(buf);
+    } else {
+        set_status("Could not update microphone boost");
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void toggle_mic_ns(HWND hwnd)
+{
+    if (!g_mic_ns_ok)
+        return;
+    bool target = !g_mic_ns;
+    if (rtk_mic_set_ns(target)) {
+        refresh_microphone_state();
+        set_status(target ? "Noise suppression enabled" : "Noise suppression disabled");
+    } else {
+        set_status("Could not update noise suppression");
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void toggle_mic_aec(HWND hwnd)
+{
+    if (!g_mic_aec_ok)
+        return;
+    bool target = !g_mic_aec;
+    if (rtk_mic_set_aec(target)) {
+        refresh_microphone_state();
+        set_status(target ? "Acoustic echo cancellation enabled"
+                          : "Acoustic echo cancellation disabled");
+    } else {
+        set_status("Could not update acoustic echo cancellation");
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void reset_mic_format(HWND hwnd)
+{
+    if (rtk_mic_reset_format()) {
+        refresh_microphone_state();
+        set_status("Default format reset");
+    } else {
+        set_status("Could not reset default format");
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void toggle_connector_popup(HWND hwnd)
+{
+    bool target = !rtk_popup_disabled();
+    if (rtk_set_popup_disabled(target)) {
+        g_conn_popup_disabled = target;
+        g_realtek_popup_disabled = target;
+        set_status(target ? "Front panel popup disabled" : "Front panel popup enabled");
+    } else {
+        set_status("Could not update Realtek setting");
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void set_recording_separate(HWND hwnd, bool separate)
+{
+    if (rtk_set_recording_separate(separate)) {
+        g_conn_rec_separate = separate;
+        set_status(separate ? "Input jacks separated" : "Input jacks tied up");
+    } else {
+        set_status("Could not update recording device mode");
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void show_jack_role_menu(HWND hwnd, int pin_index)
+{
+    if (pin_index < 0 || pin_index >= (int)g_conn_pins.size())
+        return;
+    unsigned widget = g_conn_pins[pin_index].widget;
+    unsigned current = g_conn_pins[pin_index].role;
+    unsigned mask = g_conn_pins[pin_index].supported_mask;
+    static const unsigned kRoles[] = { 0, 1, 2, 4, 5, 6, 7 };
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
+        return;
+    int added = 0;
+    for (unsigned role : kRoles) {
+        if ((mask & (1u << role)) == 0 && role != current)
+            continue;
+        UINT flags = MF_STRING | (role == current ? MF_CHECKED : 0);
+        AppendMenuA(menu, flags, JACK_ROLE_ID_BASE + (int)role, rtk_role_name(role));
+        added++;
+    }
+    if (added == 0) {
+        DestroyMenu(menu);
+        return;
+    }
+    int l = 0, t = 0, r = 0, b = 0;
+    connector_jack_rect(pin_index, &l, &t, &r, &b);
+    POINT pt;
+    pt.x = px((float)l);
+    pt.y = px((float)(b + 2));
+    ClientToScreen(hwnd, &pt);
+    SetForegroundWindow(hwnd);
+    int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                                    pt.x, pt.y, hwnd, nullptr);
+    DestroyMenu(menu);
+    PostMessageA(hwnd, WM_NULL, 0, 0);
+    if (cmd >= JACK_ROLE_ID_BASE && cmd < JACK_ROLE_ID_BASE + 8) {
+        unsigned role = (unsigned)(cmd - JACK_ROLE_ID_BASE);
+        if (rtk_retask_jack(widget, role)) {
+            refresh_connectors_state();
+            char buf[128];
+            snprintf(buf, sizeof(buf), "Connector set to %s", rtk_role_name(role));
+            set_status(buf);
+        } else {
+            set_status("Could not retask connector");
+        }
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+}
+
+static void update_mic_volume_from_x(HWND hwnd, int x)
+{
+    if (!g_mic_available)
+        return;
+    float t = (float)(x - kMicVolTrackL) / (float)(kMicVolTrackR - kMicVolTrackL);
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    if (std::fabs(t - g_mic_volume) < 0.002f)
+        return;
+    if (rtk_mic_set_volume(t)) {
+        g_mic_volume = t;
+        char buf[64];
+        snprintf(buf, sizeof(buf), "Microphone volume: %.0f%%", t * 100.0f);
+        set_status(buf);
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+}
+
+static void toggle_eq(HWND hwnd)
+{
+    g_cfg.enabled = !g_cfg.enabled;
+    KillTimer(hwnd, TIMER_SAVE);
+    g_save_pending = false;
+    if (write_engine_config()) {
+        set_status(g_cfg.enabled ? "EQ enabled" : "EQ disabled");
+    } else {
+        set_status("Could not write config.txt");
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void show_tray_menu(HWND hwnd)
+{
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
+        return;
+    AppendMenuA(menu, MF_STRING | (g_cfg.enabled ? MF_CHECKED : 0), TRAY_ID_ENABLED, "EQ Enabled");
+
+    HMENU preset_menu = CreatePopupMenu();
+    if (preset_menu) {
+        for (size_t i = 0; i < g_profiles.size(); i++) {
+            UINT flags = MF_STRING | (g_profiles[i] == g_profile ? MF_CHECKED : 0);
+            AppendMenuA(preset_menu, flags, PROFILE_ID_BASE + (int)i, g_profiles[i].c_str());
+        }
+        AppendMenuA(menu, MF_POPUP, (UINT_PTR)preset_menu, "Preset");
+    }
+    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuA(menu, MF_STRING, TRAY_ID_QUIT, "Quit");
+
+    POINT pt;
+    GetCursorPos(&pt);
+    RECT work;
+    int x = pt.x;
+    int y = pt.y;
+    UINT flags = TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY;
+    if (SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0)) {
+        if (x < work.left + 4) x = work.left + 4;
+        if (x > work.right - 4) x = work.right - 4;
+        y = work.bottom - 4;
+        flags |= TPM_BOTTOMALIGN | TPM_RIGHTALIGN;
+    }
+    SetForegroundWindow(hwnd);
+    int cmd = (int)TrackPopupMenuEx(menu, flags, x, y, hwnd, nullptr);
+    DestroyMenu(menu);
+    PostMessageA(hwnd, WM_NULL, 0, 0);
+
+    if (cmd == TRAY_ID_ENABLED) {
+        toggle_eq(hwnd);
+    } else if (cmd == TRAY_ID_QUIT) {
+        g_really_quit = true;
+        DestroyWindow(hwnd);
+    } else if (cmd >= PROFILE_ID_BASE && cmd < PROFILE_ID_BASE + (int)g_profiles.size()) {
+        std::string name = g_profiles[cmd - PROFILE_ID_BASE];
+        select_profile(hwnd, name);
+    }
+}
+
+static void add_tray_icon(HWND hwnd)
+{
+    memset(&g_nid, 0, sizeof(g_nid));
+    g_nid.cbSize = sizeof(g_nid);
+    g_nid.hWnd = hwnd;
+    g_nid.uID = 1;
+    g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    g_nid.uCallbackMessage = WM_TRAY_CALLBACK;
+    g_nid.hIcon = g_icon_small ? g_icon_small : LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
+    lstrcpynA(g_nid.szTip, "LightAPO", sizeof(g_nid.szTip));
+    if (Shell_NotifyIconA(NIM_ADD, &g_nid))
+        g_tray_added = true;
+}
+
+static void remove_tray_icon()
+{
+    if (g_tray_added) {
+        Shell_NotifyIconA(NIM_DELETE, &g_nid);
+        g_tray_added = false;
+    }
+}
+
+static bool write_engine_config()
+{
+    LightEqConfig out = g_cfg;
+    if (!out.enabled) {
+        out = default_lighteq_config();
+        out.enabled = false;
+    }
+    return save_atomic(out);
+}
+
+static void schedule_save(HWND hwnd)
+{
+    g_save_pending = true;
+    SetTimer(hwnd, TIMER_SAVE, 180, nullptr);
+}
+
+static int px(float v)
+{
+    return (int)std::lround(v * g_scale);
+}
+
+static void invalidate_logical(HWND hwnd, int l, int t, int r, int b)
+{
+    RECT rc = { px((float)l), px((float)t), px((float)r), px((float)b) };
+    InvalidateRect(hwnd, &rc, FALSE);
+}
+
+static void invalidate_meter(HWND hwnd)
+{
+    RECT r = { 0, px((float)kMeterCardY - 4), px((float)kClientW), px((float)kClientH) };
+    InvalidateRect(hwnd, &r, FALSE);
+}
+
+static void update_from_mouse(HWND hwnd, int x, int y)
+{
+    g_unsaved = true;
+    if (g_drag_kind == DRAG_PREAMP) {
+        double t = clamp_d((double)(x - kTrackX) / (double)kTrackW, 0.0, 1.0);
+        g_cfg.preamp_db = snap_d(kPreampMin + t * (kPreampMax - kPreampMin), kPreampStep);
+        char buf[96];
+        snprintf(buf, sizeof(buf), "Preamp: %.2f dB", g_cfg.preamp_db);
+        set_status(buf);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        schedule_save(hwnd);
+    } else if (g_drag_kind == DRAG_BASS_GAIN) {
+        double t = clamp_d((double)(x - kTrackX) / (double)kTrackW, 0.0, 1.0);
+        g_cfg.lowshelf_gain_db = snap_d(kBassGainMin + t * (kBassGainMax - kBassGainMin), kBassGainStep);
+        char buf[96];
+        snprintf(buf, sizeof(buf), "Bass gain: %.2f dB", g_cfg.lowshelf_gain_db);
+        set_status(buf);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        schedule_save(hwnd);
+    } else if (g_drag_kind == DRAG_BASS_FREQ) {
+        double t = clamp_d((double)(x - kTrackX) / (double)kTrackW, 0.0, 1.0);
+        g_cfg.lowshelf_fc = snap_d(kBassFreqMin + t * (kBassFreqMax - kBassFreqMin), kBassFreqStep);
+        char buf[96];
+        snprintf(buf, sizeof(buf), "Bass freq: %.0f Hz", g_cfg.lowshelf_fc);
+        set_status(buf);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        schedule_save(hwnd);
+    } else if (g_drag_kind == DRAG_BAND && g_drag_band >= 0 &&
+               g_drag_band < (int)g_cfg.bands.size()) {
+        double gain = band_gain_for_y(y);
+        g_cfg.bands[g_drag_band].gain = gain;
+        char buf[128];
+        snprintf(buf, sizeof(buf), "%.0f Hz: %.1f dB", g_cfg.bands[g_drag_band].freq, gain);
+        set_status(buf);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        schedule_save(hwnd);
+    }
+}
+
+static Gdiplus::Color gp(COLORREF c, BYTE a = 255)
+{
+    return Gdiplus::Color(a, GetRValue(c), GetGValue(c), GetBValue(c));
+}
+
+static void rounded_path(Gdiplus::GraphicsPath& path, float x, float y, float w, float h, float radius)
+{
+    float d = radius * 2.0f;
+    if (d > w) d = w;
+    if (d > h) d = h;
+    if (d <= 0.0f) {
+        path.AddRectangle(Gdiplus::RectF(x, y, w, h));
+        return;
+    }
+    path.AddArc(x, y, d, d, 180.0f, 90.0f);
+    path.AddArc(x + w - d, y, d, d, 270.0f, 90.0f);
+    path.AddArc(x + w - d, y + h - d, d, d, 0.0f, 90.0f);
+    path.AddArc(x, y + h - d, d, d, 90.0f, 90.0f);
+    path.CloseFigure();
+}
+
+// Anti-aliased rounded rectangle in logical coordinates.
+static void fill_round(HDC dc, float l, float t, float r, float b, float radius,
+                       COLORREF fill, const COLORREF* border = nullptr)
+{
+    if (r <= l || b <= t)
+        return;
+    Gdiplus::Graphics g(dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    g.ScaleTransform(g_scale, g_scale);
+
+    Gdiplus::GraphicsPath path;
+    rounded_path(path, l, t, r - l, b - t, radius);
+    Gdiplus::SolidBrush brush(gp(fill));
+    g.FillPath(&brush, &path);
+
+    if (border) {
+        Gdiplus::GraphicsPath edge;
+        rounded_path(edge, l + 0.5f, t + 0.5f, r - l - 1.0f, b - t - 1.0f, radius);
+        Gdiplus::Pen pen(gp(*border), 1.0f);
+        g.DrawPath(&pen, &edge);
+    }
+}
+
+static void fill_circle(HDC dc, float cx, float cy, float radius, COLORREF fill,
+                        const COLORREF* border = nullptr)
+{
+    fill_round(dc, cx - radius, cy - radius, cx + radius, cy + radius, radius, fill, border);
+}
+
+static void draw_text(HDC dc, const std::string& s, int x, int y, int w, int h, UINT fmt,
+                      HFONT font, COLORREF color)
+{
+    HFONT old = (HFONT)SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, color);
+    RECT r = { px((float)x), px((float)y), px((float)(x + w)), px((float)(y + h)) };
+    DrawTextA(dc, s.c_str(), -1, &r, fmt | DT_NOPREFIX | DT_NOCLIP);
+    SelectObject(dc, old);
+}
+
+// WinUI-style slider thumb. The inner dot grows on hover and shrinks while pressed.
+static void draw_thumb(HDC dc, float cx, float cy, float radius, bool hover, bool pressed)
+{
+    fill_circle(dc, cx, cy, radius, g_theme.thumb, &g_theme.control_border);
+    float k = pressed ? 0.45f : (hover ? 0.72f : 0.58f);
+    fill_circle(dc, cx, cy, radius * k, g_theme.accent);
+}
+
+static void draw_top_slider(HDC dc, const char* label, double value, double lo, double hi,
+                            int center_y, const char* value_text, int kind)
+{
+    draw_text(dc, label, kTopLabelX, center_y - 10, 100, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+              g_font, g_theme.text);
+
+    float cy = (float)center_y;
+    fill_round(dc, (float)kTrackX, cy - 2, (float)(kTrackX + kTrackW), cy + 2, 2, g_theme.track);
+
+    float hx = (float)(kTrackX + clamp_d((value - lo) / (hi - lo), 0.0, 1.0) * kTrackW);
+    fill_round(dc, (float)kTrackX, cy - 2, hx, cy + 2, 2, g_theme.accent);
+
+    draw_thumb(dc, hx, cy, 10.0f, g_hover_kind == kind, g_drag_kind == kind);
+
+    draw_text(dc, value_text, kValueX, center_y - 10, 76, 20, DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+              g_font, g_theme.text);
+}
+
+static void draw_settings_button(HDC dc)
+{
+    COLORREF fill = g_settings_pressed && g_settings_hover ? g_theme.control_pressed
+                    : g_settings_hover ? g_theme.control_hover : g_theme.control;
+    fill_round(dc, (float)kSettingsL, (float)kSettingsT, (float)kSettingsR, (float)kSettingsB, 4,
+               fill, &g_theme.control_border);
+    draw_text(dc, "Settings", kSettingsL, kSettingsT, kSettingsR - kSettingsL,
+              kSettingsB - kSettingsT, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+              g_font, g_theme.text);
+}
+
+static void draw_profile_button(HDC dc)
+{
+    COLORREF fill = g_profile_pressed && g_profile_hover ? g_theme.control_pressed
+                    : g_profile_hover ? g_theme.control_hover : g_theme.control;
+    fill_round(dc, (float)kProfileL, (float)kProfileT, (float)kProfileR, (float)kProfileB, 4,
+               fill, &g_theme.control_border);
+    std::string label = g_profile + (g_unsaved ? " *" : "");
+    draw_text(dc, label, kProfileL + 10, kProfileT, kProfileR - kProfileL - 34,
+              kProfileB - kProfileT, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+              g_font, g_theme.text);
+
+    int cx = px((float)(kProfileR - 16));
+    int cy = px((float)((kProfileT + kProfileB) / 2));
+    HPEN pen = CreatePen(PS_SOLID, 1, g_theme.text2);
+    HPEN old = (HPEN)SelectObject(dc, pen);
+    MoveToEx(dc, cx - px(4), cy - px(2), nullptr);
+    LineTo(dc, cx, cy + px(2));
+    LineTo(dc, cx + px(4), cy - px(2));
+    SelectObject(dc, old);
+    DeleteObject(pen);
+}
+
+static COLORREF shade_color(COLORREF c, float f)
+{
+    int r = (int)(GetRValue(c) * f);
+    int g = (int)(GetGValue(c) * f);
+    int b = (int)(GetBValue(c) * f);
+    if (r > 255) r = 255;
+    if (g > 255) g = 255;
+    if (b > 255) b = 255;
+    return RGB(r, g, b);
+}
+
+static void draw_action_button(HDC dc, int l, int t, int r, int b, const char* text,
+                               COLORREF base, bool hover, bool pressed)
+{
+    COLORREF fill = pressed && hover ? shade_color(base, 0.82f)
+                    : hover ? shade_color(base, 1.10f) : base;
+    COLORREF border = shade_color(base, 0.78f);
+    fill_round(dc, (float)l, (float)t, (float)r, (float)b, 4, fill, &border);
+    COLORREF text_color = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    draw_text(dc, text, l, t, r - l, b - t, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+              g_font, text_color);
+}
+
+static void draw_save_button(HDC dc)
+{
+    if (!g_unsaved)
+        return;
+    draw_action_button(dc, kSaveL, kSaveT, kSaveR, kSaveB, "Save?", g_theme.green,
+                       g_save_hover, g_save_pressed);
+}
+
+static void draw_ignore_button(HDC dc)
+{
+    if (!g_unsaved)
+        return;
+    draw_action_button(dc, kIgnoreL, kIgnoreT, kIgnoreR, kIgnoreB, "Ignore", g_theme.red,
+                       g_ignore_hover, g_ignore_pressed);
+}
+
+
+
+static void paint_prompt_button(HDC dc, int l, int t, int r, int b, const char* text,
+                                bool hover, bool pressed)
+{
+    COLORREF fill = pressed ? g_theme.control_pressed
+                    : hover ? g_theme.control_hover : g_theme.control;
+    fill_round(dc, (float)l, (float)t, (float)r, (float)b, 4, fill, &g_theme.control_border);
+    draw_text(dc, text, l, t, r - l, b - t, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+              g_font, g_theme.text);
+}
+
+static void paint_prompt(HDC dc, PromptState* st)
+{
+    fill_round(dc, 0, 0, 420, 150, 0, g_theme.bg);
+    fill_round(dc, 10, 10, 410, 140, 8, g_theme.card, &g_theme.card_border);
+    if (!st)
+        return;
+    if (st->input) {
+        draw_text(dc, st->label, 26, 22, 358, 18, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                  g_small_font, g_theme.text2);
+        fill_round(dc, 26, 46, 384, 80, 4, g_theme.control, &g_theme.control_border);
+    } else {
+        RECT calc = { 0, 0, px(358), 0 };
+        HFONT old = (HFONT)SelectObject(dc, g_font);
+        DrawTextA(dc, st->label, -1, &calc, DT_CENTER | DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
+        SelectObject(dc, old);
+        int th = (int)std::lround((calc.bottom - calc.top) / g_scale);
+        if (th < 18)
+            th = 18;
+        int y = 16 + (76 - th) / 2;
+        draw_text(dc, st->label, 26, y, 358, th + 4, DT_CENTER | DT_WORDBREAK,
+                  g_font, g_theme.text);
+    }
+    if (st->alert) {
+        paint_prompt_button(dc, 168, 98, 252, 128, st->ok_text, st->hover_ok, st->pressed_ok);
+    } else {
+        paint_prompt_button(dc, 206, 98, 290, 128, st->ok_text, st->hover_ok, st->pressed_ok);
+        paint_prompt_button(dc, 300, 98, 384, 128, st->cancel_text, st->hover_cancel,
+                            st->pressed_cancel);
+    }
+}
+
+static void draw_band_card(HDC dc)
+{
+    static const int marks[] = { 30, 15, 0, -15, -30 };
+    for (int i = 0; i < 5; i++) {
+        int y = (int)std::lround(band_y_for_gain((double)marks[i]));
+        char buf[16];
+        snprintf(buf, sizeof(buf), marks[i] > 0 ? "+%d" : "%d", marks[i]);
+        draw_text(dc, buf, kCardX + 10, y - 8, 30, 16, DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+                  g_small_font, g_theme.text2);
+        fill_round(dc, (float)kBandLeft, (float)y, (float)kBandRight, (float)y + 1, 0,
+                   marks[i] == 0 ? g_theme.control_border : g_theme.grid);
+    }
+    draw_text(dc, "dB", kCardX + 10, kValuesY, 30, 16, DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+              g_small_font, g_theme.text2);
+    draw_text(dc, "Hz", kCardX + 10, kFreqLabelY, 30, 16, DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+              g_small_font, g_theme.text2);
+
+    int count = (int)g_cfg.bands.size();
+    if (count <= 0)
+        return;
+    float col_w = band_col_width();
+    float radius = col_w / 2.0f - 4.0f;
+    if (radius > 9.0f) radius = 9.0f;
+    if (radius < 4.0f) radius = 4.0f;
+    float y0 = band_y_for_gain(0.0);
+    int active = g_drag_kind == DRAG_BAND ? g_drag_band
+                 : (g_hover_kind == DRAG_BAND ? g_hover_band : -1);
+    int label_w = (int)col_w + 6;
+
+    for (int i = 0; i < count; i++) {
+        float cx = band_center_x(i);
+        int icx = (int)std::lround(cx);
+        float cy = band_y_for_gain(clamp_d(g_cfg.bands[i].gain, kBandMin, kBandMax));
+        bool is_active = i == active;
+
+        if (is_active)
+            fill_round(dc, cx - col_w / 2, (float)kValuesY - 4, cx + col_w / 2,
+                       (float)kFreqLabelY + 20, 6, g_theme.column_hover);
+
+        fill_round(dc, cx - 2, (float)kFaderTop, cx + 2, (float)kFaderBottom, 2, g_theme.track);
+        fill_round(dc, cx - 2, cy < y0 ? cy : y0, cx + 2, cy < y0 ? y0 : cy, 2, g_theme.accent);
+        draw_thumb(dc, cx, cy, radius, is_active, is_active && g_drag_kind == DRAG_BAND);
+
+        std::string g = gain_label(g_cfg.bands[i].gain);
+        if (g_cfg.bands[i].gain >= 0.05)
+            g = "+" + g;
+        draw_text(dc, g, icx - label_w / 2, kValuesY, label_w, 16,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_small_font,
+                  is_active ? g_theme.accent : g_theme.text);
+        draw_text(dc, freq_label(g_cfg.bands[i].freq), icx - label_w / 2, kFreqLabelY, label_w, 16,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_small_font,
+                  is_active ? g_theme.accent : g_theme.text2);
+    }
+}
+
+static void draw_meter(HDC dc)
+{
+    draw_text(dc, "Peak meter", kTopLabelX, kMeterCardY + 20, 100, 20,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_title_font, g_theme.text);
+
+    float peaks[2] = { g_disp_l, g_disp_r };
+    float max_peaks[2] = { 0.0f, 0.0f };
+    bool clip = false;
+    if (g_meter) {
+        LONG ct = InterlockedCompareExchange(&g_meter->clip_tick, 0, 0);
+        if (ct != 0) {
+            LONG diff = (LONG)(GetTickCount() - (DWORD)ct);
+            if (diff >= 0 && diff < 1500)
+                clip = true;
+        }
+        max_peaks[0] = leqm_bits_to_float(InterlockedCompareExchange(&g_meter->max_l_bits, 0, 0));
+        max_peaks[1] = leqm_bits_to_float(InterlockedCompareExchange(&g_meter->max_r_bits, 0, 0));
+    }
+
+    const int live_x = kMeterBarL + kMeterBarW + 24;
+    const int max_x = live_x + 82;
+    draw_text(dc, "Live", live_x, kMeterCardY + 3, 60, 14,
+              DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    draw_text(dc, "Max", max_x, kMeterCardY + 3, 60, 14,
+              DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+
+    for (int r = 0; r < 2; r++) {
+        int by = r == 0 ? kMeterBarY1 : kMeterBarY2;
+        draw_text(dc, r == 0 ? "L" : "R", kMeterBarL - 28, by - 6, 18, 18,
+                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+
+        fill_round(dc, (float)kMeterBarL, (float)by, (float)(kMeterBarL + kMeterBarW),
+                   (float)(by + kMeterBarH), 3, g_theme.track);
+
+        float peak = peaks[r];
+        float frac = peak > 1.0f ? 1.0f : peak;
+        float w = frac * kMeterBarW;
+        if (w > 4) {
+            float db = peak > 1e-6f ? 20.0f * std::log10(peak) : -200.0f;
+            COLORREF color = peak >= 1.0f ? g_theme.red
+                             : (db > -3.0f ? g_theme.yellow : g_theme.green);
+            fill_round(dc, (float)kMeterBarL, (float)by, kMeterBarL + w,
+                       (float)(by + kMeterBarH), 3, color);
+        }
+
+        char live_buf[64];
+        if (peak <= 1e-5f)
+            snprintf(live_buf, sizeof(live_buf), "-inf dB");
+        else {
+            float db = 20.0f * std::log10(peak);
+            snprintf(live_buf, sizeof(live_buf), db >= 0.0f ? "+%.1f dB" : "%.1f dB", db);
+        }
+        draw_text(dc, live_buf, live_x, by - 6, 60, 18,
+                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font,
+                  peak >= 1.0f ? g_theme.red : g_theme.text);
+
+        char max_buf[64];
+        float max_peak = max_peaks[r];
+        if (max_peak <= 1e-5f)
+            snprintf(max_buf, sizeof(max_buf), "-inf dB");
+        else {
+            float db = 20.0f * std::log10(max_peak);
+            snprintf(max_buf, sizeof(max_buf), db >= 0.0f ? "+%.1f dB" : "%.1f dB", db);
+        }
+        draw_text(dc, max_buf, max_x, by - 6, 60, 18,
+                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font,
+                  max_peak >= 1.0f ? g_theme.red : g_theme.accent);
+    }
+
+    // The bar is linear in amplitude, so these dB marks sit at 25%, 50% and 100%.
+    draw_text(dc, "-12", kMeterBarL + kMeterBarW / 4 - 20, 536, 40, 16,
+              DT_CENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    draw_text(dc, "-6", kMeterBarL + kMeterBarW / 2 - 20, 536, 40, 16,
+              DT_CENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    draw_text(dc, "0 dB", kMeterBarL + kMeterBarW - 40, 536, 40, 16,
+              DT_RIGHT | DT_SINGLELINE, g_small_font, g_theme.text2);
+
+    fill_round(dc, 880, 504, 928, 532, 4, clip ? g_theme.red : g_theme.control,
+               clip ? nullptr : &g_theme.control_border);
+    draw_text(dc, "CLIP", 880, 504, 48, 28, DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_small_font,
+              clip ? (g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255)) : g_theme.text2);
+}
+
+static void draw_card(HDC dc, int y, int h)
+{
+    fill_round(dc, (float)kCardX, (float)y, (float)(kCardX + kCardW), (float)(y + h), 8,
+               g_theme.card, &g_theme.card_border);
+}
+
+static void draw_card_rect(HDC dc, int x, int y, int w, int h)
+{
+    fill_round(dc, (float)x, (float)y, (float)(x + w), (float)(y + h), 8,
+               g_theme.card, &g_theme.card_border);
+}
+
+static const int kSettingIds[kSetRowCount] = {
+    SETTINGS_ID_REALTEK_POPUP,
+    SETTINGS_ID_MPO,
+    SETTINGS_ID_STARTUP,
+    SETTINGS_ID_CLOSE_TRAY,
+    SETTINGS_ID_TOPMOST,
+    SETTINGS_ID_START_MIN,
+    SETTINGS_ID_REMEMBER_POS
+};
+
+static const char* kSettingLabels[kSetRowCount] = {
+    "Disable front panel popup dialog",
+    "Disable MPO (Multi-Plane Overlay)",
+    "Start with Windows (minimized)",
+    "Minimize to tray on close",
+    "Always on top",
+    "Start minimized to tray",
+    "Remember window position"
+};
+
+static const char* kSettingDescs[kSetRowCount] = {
+    "Realtek audio: keep front and rear outputs active without the jack popup.",
+    "Sets Dwm OverlayTestMode = 5. Restart Windows to apply.",
+    "Launch LightAPO to the system tray when you sign in.",
+    "Closing the window keeps LightAPO running in the tray.",
+    "Keep the LightAPO window above other windows.",
+    "Open LightAPO hidden in the tray on every launch.",
+    "Restore the last window position when LightAPO opens."
+};
+
+static void draw_switch(HDC dc, int x, int y, bool on, bool disabled)
+{
+    COLORREF track = disabled ? g_theme.track : (on ? g_theme.accent : g_theme.track);
+    COLORREF border = disabled ? g_theme.control_border
+                               : (on ? g_theme.accent : g_theme.control_border);
+    fill_round(dc, (float)x, (float)y, (float)(x + 40), (float)(y + 20), 10, track, &border);
+    float cx = (on && !disabled) ? (float)(x + 30) : (float)(x + 10);
+    float cy = (float)(y + 10);
+    fill_round(dc, cx - 6, cy - 6, cx + 6, cy + 6, 6, RGB(255, 255, 255), nullptr);
+}
+
+static void draw_plain_button(HDC dc, int l, int t, int r, int b, const char* text,
+                              bool hover, bool pressed, bool disabled)
+{
+    COLORREF fill = disabled ? g_theme.control
+                    : (pressed && hover ? g_theme.control_pressed
+                       : hover ? g_theme.control_hover : g_theme.control);
+    fill_round(dc, (float)l, (float)t, (float)r, (float)b, 4, fill, &g_theme.control_border);
+    draw_text(dc, text, l, t, r - l, b - t, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+              g_font, disabled ? g_theme.text2 : g_theme.text);
+}
+
+static void draw_chevron(HDC dc, int cx, int cy, bool up)
+{
+    int d = up ? 2 : -2;
+    int dy1 = px((float)(cy + d * 2));
+    int dy2 = px((float)(cy - d * 2));
+    HPEN pen = CreatePen(PS_SOLID, 1, g_theme.text2);
+    HPEN old = (HPEN)SelectObject(dc, pen);
+    MoveToEx(dc, px((float)(cx - 4)), dy1, nullptr);
+    LineTo(dc, px((float)cx), dy2);
+    LineTo(dc, px((float)(cx + 4)), dy1);
+    SelectObject(dc, old);
+    DeleteObject(pen);
+}
+
+static void paint_page_header(HDC dc, const char* title)
+{
+    draw_card_rect(dc, kCardX, kHeaderCardY, kCardW, kHeaderCardH);
+    draw_text(dc, title, kCardX + 16, 10, kBackL - (kCardX + 16) - 8, 32,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_header_font, g_theme.text);
+    draw_text(dc, g_status, kCardX + 16, 42, kBackL - (kCardX + 16) - 8, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+
+    COLORREF back_fill = g_back_pressed && g_back_hover ? g_theme.control_pressed
+                         : g_back_hover ? g_theme.control_hover : g_theme.control;
+    fill_round(dc, (float)kBackL, (float)kBackT, (float)kBackR, (float)kBackB, 4,
+               back_fill, &g_theme.control_border);
+    draw_text(dc, "Back", kBackL, kBackT, kBackR - kBackL, kBackB - kBackT,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+}
+
+static void paint_settings(HDC dc)
+{
+    paint_page_header(dc, "Settings");
+
+    // Audio driver info card with shortcuts to the Realtek pages.
+    draw_card_rect(dc, kCardX, kDriverCardY, kCardW, kDriverCardH);
+    draw_text(dc, "Audio driver", 44, kDriverCardY + 8, 300, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    if (g_realtek_detected) {
+        draw_text(dc, g_driver_name, 44, kDriverCardY + 24, 548, 22,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font, g_theme.text);
+        draw_text(dc, "Version " + g_driver_version, 44, kDriverCardY + 48, 548, 16,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    } else {
+        draw_text(dc, "No Realtek audio driver detected", 44, kDriverCardY + 30, 548, 22,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text2);
+    }
+    draw_plain_button(dc, kMicNavL, kMicNavT, kMicNavR, kMicNavB, "Microphone",
+                      g_mic_nav_hover, g_mic_nav_pressed, false);
+    draw_plain_button(dc, kConnNavL, kConnNavT, kConnNavR, kConnNavB, "Connectors",
+                      g_conn_nav_hover, g_conn_nav_pressed, false);
+
+    draw_card_rect(dc, kCardX, kSetCardY, kCardW, kSetCardH);
+    for (int i = 0; i < kSetRowCount; i++) {
+        int ry = kSetRowY + i * kSetRowH;
+        int id = kSettingIds[i];
+        bool on = setting_is_on(id);
+        bool disabled = (id == SETTINGS_ID_REALTEK_POPUP && !g_realtek_detected);
+        if (g_hover_setting == i || g_pressed_setting == i) {
+            fill_round(dc, (float)kSetRowX, (float)(ry + 2),
+                       (float)(kSetRowX + kSetRowW), (float)(ry + kSetRowH - 2),
+                       6, g_theme.control_hover);
+        }
+        COLORREF label_color = disabled ? g_theme.text2 : g_theme.text;
+        const char* desc = kSettingDescs[i];
+        if (disabled)
+            desc = "Realtek audio driver not detected.";
+        draw_text(dc, kSettingLabels[i], 44, ry + 7, 800, 20,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, label_color);
+        draw_text(dc, desc, 44, ry + 27, 800, 18,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+
+        draw_switch(dc, 880, ry + 18, on, disabled);
+
+        if (i < kSetRowCount - 1) {
+            fill_round(dc, 44, (float)(ry + kSetRowH - 1), 920, (float)(ry + kSetRowH),
+                       0, g_theme.card_border);
+        }
+    }
+}
+
+static void paint_microphone(HDC dc)
+{
+    paint_page_header(dc, "Microphone");
+    if (!g_mic_available) {
+        draw_card_rect(dc, kCardX, kDriverCardY, kCardW, 180);
+        draw_text(dc, "No Realtek microphone detected", 44, kDriverCardY + 30, 840, 24,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text2);
+        return;
+    }
+
+    // Main volume, mute and microphone boost.
+    draw_card_rect(dc, kCardX, kMicVolCardY, kCardW, kMicVolCardH);
+    draw_text(dc, "Main Volume", 44, kMicVolCardY + 10, 300, 20,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%.0f%%", g_mic_volume * 100.0f);
+    draw_text(dc, buf, 700, kMicVolCardY + 10, 120, 20,
+              DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+
+    float cy = (float)kMicVolY;
+    fill_round(dc, (float)kMicVolTrackL, cy - 2, (float)kMicVolTrackR, cy + 2, 2, g_theme.track);
+    float hx = (float)(kMicVolTrackL + clamp_d(g_mic_volume, 0.0, 1.0) * (kMicVolTrackR - kMicVolTrackL));
+    fill_round(dc, (float)kMicVolTrackL, cy - 2, hx, cy + 2, 2, g_theme.accent);
+    draw_thumb(dc, hx, cy, 9.0f, g_mic_hover == MIC_CTL_VOLUME || g_mic_dragging_volume,
+               g_mic_pressed == MIC_CTL_VOLUME || g_mic_dragging_volume);
+
+    if (g_mic_hover == MIC_CTL_MUTE || g_mic_pressed == MIC_CTL_MUTE) {
+        fill_round(dc, (float)(kMicMuteL - 6), (float)(kMicVolY - 15),
+                   (float)(kMicMuteR), (float)(kMicVolY + 15), 4, g_theme.control_hover);
+    }
+    int cbx = kMicMuteL, cby = kMicVolY - 9;
+    fill_round(dc, (float)cbx, (float)cby, (float)(cbx + 18), (float)(cby + 18), 3,
+               g_mic_muted ? g_theme.accent : g_theme.control,
+               g_mic_muted ? &g_theme.accent : &g_theme.control_border);
+    if (g_mic_muted) {
+        HPEN pen = CreatePen(PS_SOLID, 2, RGB(255, 255, 255));
+        HPEN old = (HPEN)SelectObject(dc, pen);
+        MoveToEx(dc, px((float)(cbx + 4)), px((float)(cby + 9)), nullptr);
+        LineTo(dc, px((float)(cbx + 8)), px((float)(cby + 13)));
+        LineTo(dc, px((float)(cbx + 15)), px((float)(cby + 5)));
+        SelectObject(dc, old);
+        DeleteObject(pen);
+    }
+    draw_text(dc, "Mute", kMicMuteL + 26, kMicVolY - 12, 60, 24,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+
+    draw_text(dc, "Microphone Boost", 44, kMicBoostT + 8, 170, 20,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+    fill_round(dc, (float)kMicBoostL, (float)kMicBoostT, (float)kMicBoostR, (float)kMicBoostB, 4,
+               g_theme.control, &g_theme.control_border);
+    if (g_mic_boost_ok) {
+        if (g_mic_boost_db >= 0.0f)
+            snprintf(buf, sizeof(buf), "+%.0f dB", g_mic_boost_db);
+        else
+            snprintf(buf, sizeof(buf), "%.0f dB", g_mic_boost_db);
+    } else {
+        snprintf(buf, sizeof(buf), "-- dB");
+    }
+    int btn_x = kMicBoostR - 28;
+    draw_text(dc, buf, kMicBoostL + 6, kMicBoostT, btn_x - kMicBoostL - 12,
+              kMicBoostB - kMicBoostT, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+              g_font, g_mic_boost_ok ? g_theme.text : g_theme.text2);
+    fill_round(dc, (float)btn_x, (float)(kMicBoostT + 3), (float)(btn_x + 1),
+               (float)(kMicBoostB - 3), 0, g_theme.card_border);
+    int up_h = (kMicBoostB - kMicBoostT) / 2;
+    if (g_mic_hover == MIC_CTL_BOOST_UP || g_mic_pressed == MIC_CTL_BOOST_UP)
+        fill_round(dc, (float)(btn_x + 2), (float)(kMicBoostT + 2), (float)(kMicBoostR - 2),
+                   (float)(kMicBoostT + up_h), 3, g_theme.control_hover);
+    if (g_mic_hover == MIC_CTL_BOOST_DOWN || g_mic_pressed == MIC_CTL_BOOST_DOWN)
+        fill_round(dc, (float)(btn_x + 2), (float)(kMicBoostT + up_h), (float)(kMicBoostR - 2),
+                   (float)(kMicBoostB - 2), 3, g_theme.control_hover);
+    draw_chevron(dc, btn_x + 14, kMicBoostT + up_h / 2, true);
+    draw_chevron(dc, btn_x + 14, kMicBoostT + up_h + up_h / 2, false);
+
+    // Microphone effects.
+    draw_card_rect(dc, kCardX, kMicFxCardY, kCardW, kMicFxCardH);
+    draw_text(dc, "Microphone Effects", 44, kMicFxCardY + 10, 400, 22,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+
+    struct EffectRow { int top; const char* label; const char* desc; bool on; bool available; int ctl; };
+    EffectRow rows[2] = {
+        { kMicNsRowT, "Noise suppression",
+          "Reduces ambient stationary noise while recording.", g_mic_ns, g_mic_ns_ok, MIC_CTL_NS },
+        { kMicAecRowT, "Acoustic Echo Cancellation (AEC)",
+          "Removes speaker echo picked up by the microphone.", g_mic_aec, g_mic_aec_ok, MIC_CTL_AEC }
+    };
+    for (int i = 0; i < 2; i++) {
+        const EffectRow& row = rows[i];
+        if (g_mic_hover == row.ctl || g_mic_pressed == row.ctl) {
+            fill_round(dc, 28, (float)(row.top + 2), 932, (float)(row.top + kMicRowH - 2),
+                       6, g_theme.control_hover);
+        }
+        draw_text(dc, row.label, 44, row.top + 4, 800, 20,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font,
+                  row.available ? g_theme.text : g_theme.text2);
+        draw_text(dc, row.desc, 44, row.top + 24, 800, 18,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+        draw_switch(dc, kMicToggleX, row.top + 12, row.on, !row.available);
+    }
+    draw_text(dc, "The function will become valid starting from the next recording.", 44,
+              kMicAecRowT + 52, 800, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+
+    // Default format.
+    draw_card_rect(dc, kCardX, kMicFmtCardY, kCardW, kMicFmtCardH);
+    draw_text(dc, "Default Format", 44, kMicFmtCardY + 10, 400, 22,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+    draw_text(dc, "Select the sample rate and bit depth to be used when running in shared mode.",
+              44, kMicFmtCardY + 34, 840, 18,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    bool fmt_hover = (g_mic_hover == MIC_CTL_FORMAT || g_mic_hover == MIC_CTL_RESET) && g_mic_format_ok;
+    (void)fmt_hover;
+    bool f_hover = g_mic_hover == MIC_CTL_FORMAT && g_mic_format_ok;
+    bool f_pressed = g_mic_pressed == MIC_CTL_FORMAT && g_mic_format_ok;
+    COLORREF f_fill = !g_mic_format_ok ? g_theme.control
+                      : (f_pressed && f_hover ? g_theme.control_pressed
+                         : f_hover ? g_theme.control_hover : g_theme.control);
+    fill_round(dc, (float)kMicFmtFieldL, (float)kMicFmtFieldT, (float)kMicFmtFieldR,
+               (float)kMicFmtFieldB, 4, f_fill, &g_theme.control_border);
+    std::string fmt_label = g_mic_format_ok ? mic_format_label(g_mic_format) : "--";
+    draw_text(dc, fmt_label, kMicFmtFieldL + 12, kMicFmtFieldT,
+              kMicFmtFieldR - kMicFmtFieldL - 42, kMicFmtFieldB - kMicFmtFieldT,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font,
+              g_mic_format_ok ? g_theme.text : g_theme.text2);
+    draw_chevron(dc, kMicFmtFieldR - 18, (kMicFmtFieldT + kMicFmtFieldB) / 2, false);
+    draw_plain_button(dc, kMicFmtResetL, kMicFmtFieldT, kMicFmtResetR, kMicFmtFieldB,
+                      "Reset", g_mic_hover == MIC_CTL_RESET, g_mic_pressed == MIC_CTL_RESET,
+                      !g_mic_format_ok);
+}
+
+static COLORREF connector_role_color(const RtkJackPin& pin)
+{
+    (void)pin;
+    switch (pin.role) {
+    case 0: return RGB(34, 184, 255);
+    case 1: return RGB(255, 92, 168);
+    case 2:
+    case 4: return RGB(34, 232, 122);
+    case 5: return RGB(80, 90, 116);
+    case 6: return RGB(255, 152, 32);
+    case 7: return RGB(155, 168, 192);
+    default: return RGB(127, 139, 176);
+    }
+}
+
+static void paint_connectors(HDC dc)
+{
+    paint_page_header(dc, "Connectors");
+
+    // Connector settings toggle.
+    draw_card_rect(dc, kCardX, kConnPopupCardY, kCardW, kConnPopupCardH);
+    if (g_conn_hover == CONN_CTL_POPUP || g_conn_pressed == CONN_CTL_POPUP) {
+        fill_round(dc, (float)kSetRowX, (float)(kConnPopupCardY + 2),
+                   (float)(kSetRowX + kSetRowW), (float)(kConnPopupCardY + kConnPopupCardH - 2),
+                   6, g_theme.control_hover);
+    }
+    draw_text(dc, "Connector Settings", 44, kConnPopupCardY + 8, 300, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    draw_text(dc, "Disable front panel popup dialog", 44, kConnPopupCardY + 26, 760, 20,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+    draw_text(dc, "Keep front and rear outputs active without the jack popup.", 44,
+              kConnPopupCardY + 48, 760, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    draw_switch(dc, 880, kConnPopupCardY + 30, g_conn_popup_disabled, !g_realtek_detected);
+
+    // Connector retasking.
+    draw_card_rect(dc, kCardX, kConnRetaskCardY, kCardW, kConnRetaskCardH);
+    draw_text(dc, "Connector Retasking", 44, kConnRetaskCardY + 8, 400, 22,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+    draw_text(dc, "Back Panel", 44, kConnRetaskCardY + 36, 300, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    draw_text(dc, "Front Panel", 480, kConnRetaskCardY + 36, 300, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    if (g_conn_pins.empty()) {
+        draw_text(dc, "No retaskable connectors detected", 44, kConnRetaskCardY + 72, 840, 20,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text2);
+    }
+    for (int i = 0; i < (int)g_conn_pins.size(); i++) {
+        int l = 0, t = 0, r = 0, b = 0;
+        if (!connector_jack_rect(i, &l, &t, &r, &b))
+            continue;
+        int ctl = CONN_CTL_JACK_BASE + i;
+        if (g_conn_hover == ctl || g_conn_pressed == ctl)
+            fill_round(dc, (float)l, (float)t, (float)r, (float)b, 4, g_theme.control_hover);
+        int cy = (t + b) / 2;
+        fill_circle(dc, (float)(l + 18), (float)cy, 6.0f, connector_role_color(g_conn_pins[i]),
+                    &g_theme.control_border);
+        draw_text(dc, rtk_role_name(g_conn_pins[i].role), l + 34, t, r - l - 60, b - t,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+        draw_chevron(dc, r - 18, cy, false);
+    }
+
+    // Recording device mode.
+    draw_card_rect(dc, kCardX, kConnRecCardY, kCardW, kConnRecCardH);
+    draw_text(dc, "Recording Device", 44, kConnRecCardY + 10, 400, 22,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+    struct RecOption { int top; bool selected; int ctl; const char* label; };
+    RecOption opts[2] = {
+        { kConnRecTieT, !g_conn_rec_separate, CONN_CTL_REC_TIE,
+          "Tie up same type of input jacks, i.e. line-in or microphone, as an input device." },
+        { kConnRecSepT, g_conn_rec_separate, CONN_CTL_REC_SEP,
+          "Separate all input jacks as independent input devices." }
+    };
+    for (int i = 0; i < 2; i++) {
+        const RecOption& opt = opts[i];
+        if (g_conn_hover == opt.ctl || g_conn_pressed == opt.ctl) {
+            fill_round(dc, 28, (float)(opt.top + 2), 932, (float)(opt.top + kConnRecH - 2),
+                       6, g_theme.control_hover);
+        }
+        int cy = opt.top + kConnRecH / 2;
+        int cx = 60;
+        COLORREF border = opt.selected ? g_theme.accent : g_theme.control_border;
+        fill_circle(dc, (float)cx, (float)cy, 8.0f, g_theme.control, &border);
+        if (opt.selected)
+            fill_circle(dc, (float)cx, (float)cy, 4.0f, g_theme.accent, nullptr);
+        draw_text(dc, opt.label, 82, opt.top, 830, kConnRecH,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+    }
+}
+
+static void paint_all(HDC dc)
+{
+    RECT all = { 0, 0, px((float)kClientW), px((float)kClientH) };
+    HBRUSH bg = CreateSolidBrush(g_theme.bg);
+    FillRect(dc, &all, bg);
+    DeleteObject(bg);
+
+    if (g_view == 1) {
+        paint_settings(dc);
+        return;
+    }
+    if (g_view == 2) {
+        paint_microphone(dc);
+        return;
+    }
+    if (g_view == 3) {
+        paint_connectors(dc);
+        return;
+    }
+
+    draw_card_rect(dc, kCardX, kHeaderCardY, kTitleCardW, kHeaderCardH);
+    draw_card_rect(dc, kPresetCardX, kHeaderCardY, kPresetCardW, kHeaderCardH);
+    draw_text(dc, "LightAPO", kCardX + 16, 10, kTitleCardW - 32, 32,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_header_font, g_theme.text);
+    draw_text(dc, g_status, kCardX + 16, 42, kTitleCardW - 32, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    draw_profile_button(dc);
+    draw_save_button(dc);
+    draw_ignore_button(dc);
+    draw_settings_button(dc);
+
+    draw_card(dc, kTopCardY, kTopCardH);
+    draw_card(dc, kBandCardY, kBandCardH);
+    draw_card(dc, kMeterCardY, kMeterCardH);
+
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%.2f dB", g_cfg.preamp_db);
+    draw_top_slider(dc, "Preamp", g_cfg.preamp_db, kPreampMin, kPreampMax, kPreampY, buf,
+                    DRAG_PREAMP);
+
+    snprintf(buf, sizeof(buf), "%.2f dB", g_cfg.lowshelf_gain_db);
+    draw_top_slider(dc, "Bass gain", g_cfg.lowshelf_gain_db, kBassGainMin, kBassGainMax,
+                    kBassGainY, buf, DRAG_BASS_GAIN);
+
+    snprintf(buf, sizeof(buf), "%.0f Hz", g_cfg.lowshelf_fc);
+    draw_top_slider(dc, "Bass freq", g_cfg.lowshelf_fc, kBassFreqMin, kBassFreqMax, kBassFreqY,
+                    buf, DRAG_BASS_FREQ);
+
+    draw_band_card(dc);
+    draw_meter(dc);
+}
+
+// ---- Windows theme, accent color and DPI ------------------------------------
+
+static void load_theme()
+{
+    DWORD light = 1, size = sizeof(light);
+    RegGetValueW(HKEY_CURRENT_USER,
+                 L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                 L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
+    g_dark = light == 0;
+
+    if (g_dark) {
+        g_theme = { RGB(32, 32, 32), RGB(43, 43, 43), RGB(29, 29, 29),
+                    RGB(255, 255, 255), RGB(200, 200, 200),
+                    RGB(96, 205, 255), RGB(0, 0, 0),
+                    RGB(55, 55, 55), RGB(61, 61, 61), RGB(50, 50, 50), RGB(72, 72, 72),
+                    RGB(69, 69, 69), RGB(84, 84, 84), RGB(58, 58, 58), RGB(56, 56, 56),
+                    RGB(108, 203, 95), RGB(252, 225, 0), RGB(255, 153, 164) };
+    } else {
+        g_theme = { RGB(243, 243, 243), RGB(251, 251, 251), RGB(229, 229, 229),
+                    RGB(26, 26, 26), RGB(96, 96, 96),
+                    RGB(0, 95, 184), RGB(255, 255, 255),
+                    RGB(255, 255, 255), RGB(246, 246, 246), RGB(240, 240, 240), RGB(210, 210, 210),
+                    RGB(255, 255, 255), RGB(196, 196, 196), RGB(234, 234, 234), RGB(240, 240, 240),
+                    RGB(15, 123, 15), RGB(157, 93, 0), RGB(196, 43, 28) };
+    }
+
+    // User accent color. Windows uses "Light 2" on dark and "Dark 1" on light.
+    BYTE palette[32];
+    DWORD bytes = sizeof(palette);
+    if (RegGetValueW(HKEY_CURRENT_USER,
+                     L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
+                     L"AccentPalette", RRF_RT_REG_BINARY, nullptr, palette, &bytes) == ERROR_SUCCESS &&
+        bytes == sizeof(palette)) {
+        const BYTE* c = palette + (g_dark ? 1 : 4) * 4;
+        g_theme.accent = RGB(c[0], c[1], c[2]);
+    }
+}
+
+// Title bar matching the window. Loaded at run time; ignored on older Windows.
+static void apply_title_bar(HWND hwnd)
+{
+    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    if (!dwm)
+        return;
+    typedef HRESULT (WINAPI *SetAttr)(HWND, DWORD, LPCVOID, DWORD);
+    SetAttr set_attr = reinterpret_cast<SetAttr>(
+        reinterpret_cast<void*>(GetProcAddress(dwm, "DwmSetWindowAttribute")));
+    if (set_attr) {
+        BOOL dark = g_dark ? TRUE : FALSE;
+        set_attr(hwnd, 20, &dark, sizeof(dark));                   // immersive dark mode
+        set_attr(hwnd, 35, &g_theme.bg, sizeof(g_theme.bg));       // caption color
+        set_attr(hwnd, 36, &g_theme.text, sizeof(g_theme.text));   // caption text
+    }
+    FreeLibrary(dwm);
+}
+
+static void* user32_proc(const char* name)
+{
+    return reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), name));
+}
+
+static void enable_dpi_awareness()
+{
+    typedef BOOL (WINAPI *Fn)(HANDLE);
+    Fn fn = reinterpret_cast<Fn>(user32_proc("SetProcessDpiAwarenessContext"));
+    if (!fn || !fn(reinterpret_cast<HANDLE>(-4)))   // per monitor v2
+        SetProcessDPIAware();
+}
+
+static UINT window_dpi(HWND hwnd)
+{
+    typedef UINT (WINAPI *Fn)(HWND);
+    Fn fn = reinterpret_cast<Fn>(user32_proc("GetDpiForWindow"));
+    if (fn)
+        return fn(hwnd);
+    HDC dc = GetDC(hwnd);
+    UINT dpi = (UINT)GetDeviceCaps(dc, LOGPIXELSX);
+    ReleaseDC(hwnd, dc);
+    return dpi;
+}
+
+static SIZE window_size_for_client(DWORD style, UINT dpi)
+{
+    RECT rc = { 0, 0, px((float)kClientW), px((float)kClientH) };
+    typedef BOOL (WINAPI *Fn)(LPRECT, DWORD, BOOL, DWORD, UINT);
+    Fn fn = reinterpret_cast<Fn>(user32_proc("AdjustWindowRectExForDpi"));
+    if (fn)
+        fn(&rc, style, FALSE, 0, dpi);
+    else
+        AdjustWindowRect(&rc, style, FALSE);
+    SIZE s = { rc.right - rc.left, rc.bottom - rc.top };
+    return s;
+}
+
+// Use the monitor's DPI, but never make the window larger than the work area.
+static float fit_scale(UINT dpi, const RECT& work)
+{
+    float s = dpi / 96.0f;
+    float max_w = (float)(work.right - work.left) / (float)(kClientW + 16);
+    float max_h = (float)(work.bottom - work.top) / (float)(kClientH + 40);
+    if (s > max_w) s = max_w;
+    if (s > max_h) s = max_h;
+    return s;
+}
+
+static HFONT make_font(int size, int weight, const char* face, const char* fallback)
+{
+    HFONT font = CreateFontA(-px((float)size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
+                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                             DEFAULT_PITCH, face);
+    // Windows 10 has no Segoe UI Variable: check what was really selected.
+    HDC dc = GetDC(nullptr);
+    HGDIOBJ old = SelectObject(dc, font);
+    char actual[LF_FACESIZE] = {};
+    GetTextFaceA(dc, LF_FACESIZE, actual);
+    SelectObject(dc, old);
+    ReleaseDC(nullptr, dc);
+    if (lstrcmpiA(actual, face) != 0) {
+        DeleteObject(font);
+        font = CreateFontA(-px((float)size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
+                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                           DEFAULT_PITCH, fallback);
+    }
+    return font;
+}
+
+static void create_gdi_objects()
+{
+    g_font = make_font(14, FW_NORMAL, "Segoe UI Variable Text", "Segoe UI");
+    g_small_font = make_font(11, FW_NORMAL, "Segoe UI Variable Small", "Segoe UI");
+    g_title_font = make_font(14, FW_SEMIBOLD, "Segoe UI Variable Text", "Segoe UI");
+    g_header_font = make_font(26, FW_SEMIBOLD, "Segoe UI Variable Display", "Segoe UI");
+}
+
+static void destroy_gdi_objects()
+{
+    if (g_font) DeleteObject(g_font);
+    if (g_small_font) DeleteObject(g_small_font);
+    if (g_title_font) DeleteObject(g_title_font);
+    if (g_header_font) DeleteObject(g_header_font);
+    g_font = g_small_font = g_title_font = g_header_font = nullptr;
+}
+
+static void update_hover(HWND hwnd, int x, int y)
+{
+    int kind = DRAG_NONE, band = -1;
+    if (point_in(x, y, kTrackX - 12, kPreampY - 16, kTrackX + kTrackW + 12, kPreampY + 16))
+        kind = DRAG_PREAMP;
+    else if (point_in(x, y, kTrackX - 12, kBassGainY - 16, kTrackX + kTrackW + 12, kBassGainY + 16))
+        kind = DRAG_BASS_GAIN;
+    else if (point_in(x, y, kTrackX - 12, kBassFreqY - 16, kTrackX + kTrackW + 12, kBassFreqY + 16))
+        kind = DRAG_BASS_FREQ;
+    else if (point_in(x, y, kBandLeft, kFaderTop - 8, kBandRight, kFaderBottom + 8)) {
+        kind = DRAG_BAND;
+        band = nearest_band(x);
+    }
+    bool profile = point_in_profile(x, y);
+    bool save = point_in_save(x, y);
+    bool ignore = point_in_ignore(x, y);
+    bool settings = point_in_settings(x, y);
+    if (kind != g_hover_kind || band != g_hover_band ||
+        profile != g_profile_hover || save != g_save_hover || ignore != g_ignore_hover ||
+        settings != g_settings_hover) {
+        g_hover_kind = kind;
+        g_hover_band = band;
+        g_profile_hover = profile;
+        g_save_hover = save;
+        g_ignore_hover = ignore;
+        g_settings_hover = settings;
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+}
+
+static int logical_x(int physical)
+{
+    return (int)std::lround(physical / g_scale);
+}
+
+static void hit_test_and_begin_drag(HWND hwnd, int x, int y)
+{
+    if (point_in_settings(x, y)) {
+        g_settings_pressed = true;
+        g_settings_hover = true;
+        SetCapture(hwnd);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    if (point_in_profile(x, y)) {
+        g_profile_pressed = true;
+        g_profile_hover = true;
+        SetCapture(hwnd);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    if (point_in_save(x, y)) {
+        g_save_pressed = true;
+        g_save_hover = true;
+        SetCapture(hwnd);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    if (point_in_ignore(x, y)) {
+        g_ignore_pressed = true;
+        g_ignore_hover = true;
+        SetCapture(hwnd);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+
+    if (point_in(x, y, kTrackX - 12, kPreampY - 16, kTrackX + kTrackW + 12, kPreampY + 16)) {
+        g_drag_kind = DRAG_PREAMP;
+        SetCapture(hwnd);
+        update_from_mouse(hwnd, x, y);
+        return;
+    }
+    if (point_in(x, y, kTrackX - 12, kBassGainY - 16, kTrackX + kTrackW + 12, kBassGainY + 16)) {
+        g_drag_kind = DRAG_BASS_GAIN;
+        SetCapture(hwnd);
+        update_from_mouse(hwnd, x, y);
+        return;
+    }
+    if (point_in(x, y, kTrackX - 12, kBassFreqY - 16, kTrackX + kTrackW + 12, kBassFreqY + 16)) {
+        g_drag_kind = DRAG_BASS_FREQ;
+        SetCapture(hwnd);
+        update_from_mouse(hwnd, x, y);
+        return;
+    }
+    if (point_in(x, y, kBandLeft, kFaderTop - 8, kBandRight, kFaderBottom + 8)) {
+        g_drag_band = nearest_band(x);
+        if (g_drag_band >= 0) {
+            g_drag_kind = DRAG_BAND;
+            SetCapture(hwnd);
+            update_from_mouse(hwnd, x, y);
+        }
+        return;
+    }
+}
+
+static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (g_msg_taskbar_created && msg == g_msg_taskbar_created) {
+        add_tray_icon(hwnd);
+        return 0;
+    }
+
+    switch (msg) {
+    case WM_ACTIVATE:
+        if (LOWORD(wp) != WA_INACTIVE) {
+            refresh_settings_cache();
+            if (g_view == 1 || g_view == 3)
+                InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+
+    case WM_CREATE:
+        open_meter_shared();
+        add_tray_icon(hwnd);
+        SetTimer(hwnd, TIMER_METER, 100, nullptr);
+        return 0;
+
+    case WM_SYSCOMMAND:
+        if ((wp & 0xFFF0) == SC_MINIMIZE) {
+            ShowWindow(hwnd, SW_HIDE);
+            return 0;
+        }
+        break;
+
+    case WM_SIZE:
+        if (wp == SIZE_MINIMIZED) {
+            ShowWindow(hwnd, SW_HIDE);
+            return 0;
+        }
+        return 0;
+
+    case WM_TRAY_CALLBACK:
+        switch (LOWORD(lp)) {
+        case WM_LBUTTONUP:
+            if (GetTickCount() - g_last_tray_dblclick > GetDoubleClickTime())
+                SetTimer(hwnd, TIMER_TRAY_CLICK, GetDoubleClickTime(), nullptr);
+            break;
+        case WM_LBUTTONDBLCLK:
+            KillTimer(hwnd, TIMER_TRAY_CLICK);
+            g_last_tray_dblclick = GetTickCount();
+            ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+            SetForegroundWindow(hwnd);
+            break;
+        case WM_RBUTTONUP:
+        case WM_CONTEXTMENU:
+            KillTimer(hwnd, TIMER_TRAY_CLICK);
+            show_tray_menu(hwnd);
+            break;
+        }
+        return 0;
+
+    case WM_CLOSE:
+        if (!g_really_quit && g_minimize_on_close) {
+            ShowWindow(hwnd, SW_HIDE);
+            return 0;
+        }
+        g_really_quit = true;
+        DestroyWindow(hwnd);
+        return 0;
+
+    case WM_ERASEBKGND:
+        return 1;
+
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT client;
+        GetClientRect(hwnd, &client);
+        HDC mem = CreateCompatibleDC(hdc);
+        HBITMAP bmp = CreateCompatibleBitmap(hdc, client.right, client.bottom);
+        HGDIOBJ old = SelectObject(mem, bmp);
+        IntersectClipRect(mem, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
+        paint_all(mem);
+        BitBlt(hdc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right - ps.rcPaint.left,
+               ps.rcPaint.bottom - ps.rcPaint.top, mem, ps.rcPaint.left, ps.rcPaint.top, SRCCOPY);
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+
+    case WM_LBUTTONDOWN: {
+        int x = logical_x((short)LOWORD(lp));
+        int y = logical_x((short)HIWORD(lp));
+        if (g_view != 0) {
+            if (point_in_back(x, y)) {
+                g_back_pressed = true;
+                g_back_hover = true;
+                SetCapture(hwnd);
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            if (g_view == 1) {
+                if (point_in(x, y, kMicNavL, kMicNavT, kMicNavR, kMicNavB)) {
+                    g_mic_nav_pressed = true;
+                    g_mic_nav_hover = true;
+                    SetCapture(hwnd);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                } else if (point_in(x, y, kConnNavL, kConnNavT, kConnNavR, kConnNavB)) {
+                    g_conn_nav_pressed = true;
+                    g_conn_nav_hover = true;
+                    SetCapture(hwnd);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                } else {
+                    int row = setting_row_at(x, y);
+                    if (row >= 0) {
+                        g_pressed_setting = row;
+                        g_hover_setting = row;
+                        SetCapture(hwnd);
+                        InvalidateRect(hwnd, nullptr, FALSE);
+                    }
+                }
+            } else if (g_view == 2) {
+                int ctl = mic_control_at(x, y);
+                if (ctl != MIC_CTL_NONE) {
+                    g_mic_pressed = ctl;
+                    g_mic_hover = ctl;
+                    if (ctl == MIC_CTL_VOLUME) {
+                        g_mic_dragging_volume = true;
+                        update_mic_volume_from_x(hwnd, x);
+                    }
+                    SetCapture(hwnd);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+            } else if (g_view == 3) {
+                int ctl = connector_control_at(x, y);
+                if (ctl != CONN_CTL_NONE) {
+                    g_conn_pressed = ctl;
+                    g_conn_hover = ctl;
+                    SetCapture(hwnd);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+            }
+            return 0;
+        }
+        hit_test_and_begin_drag(hwnd, x, y);
+        return 0;
+    }
+
+    case WM_MOUSEMOVE: {
+        int x = logical_x((short)LOWORD(lp));
+        int y = logical_x((short)HIWORD(lp));
+        TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
+        TrackMouseEvent(&tme);
+        if (g_view != 0) {
+            bool changed = false;
+            if (g_back_pressed) {
+                bool over = point_in_back(x, y);
+                if (over != g_back_hover) {
+                    g_back_hover = over;
+                    changed = true;
+                }
+            } else if (g_view == 1) {
+                bool mh = point_in(x, y, kMicNavL, kMicNavT, kMicNavR, kMicNavB);
+                bool ch = point_in(x, y, kConnNavL, kConnNavT, kConnNavR, kConnNavB);
+                if (g_mic_nav_pressed) {
+                    if (mh != g_mic_nav_hover) {
+                        g_mic_nav_hover = mh;
+                        changed = true;
+                    }
+                } else if (g_conn_nav_pressed) {
+                    if (ch != g_conn_nav_hover) {
+                        g_conn_nav_hover = ch;
+                        changed = true;
+                    }
+                } else if (g_pressed_setting >= 0) {
+                    int row = setting_row_at(x, y);
+                    int hover = (row == g_pressed_setting) ? row : -1;
+                    if (hover != g_hover_setting) {
+                        g_hover_setting = hover;
+                        changed = true;
+                    }
+                } else {
+                    bool bh = point_in_back(x, y);
+                    int hr = setting_row_at(x, y);
+                    if (bh != g_back_hover || hr != g_hover_setting ||
+                        mh != g_mic_nav_hover || ch != g_conn_nav_hover) {
+                        g_back_hover = bh;
+                        g_hover_setting = hr;
+                        g_mic_nav_hover = mh;
+                        g_conn_nav_hover = ch;
+                        changed = true;
+                    }
+                }
+            } else if (g_view == 2) {
+                int h = mic_control_at(x, y);
+                if (g_mic_dragging_volume) {
+                    update_mic_volume_from_x(hwnd, x);
+                    h = MIC_CTL_VOLUME;
+                } else if (g_mic_pressed != MIC_CTL_NONE) {
+                    if (h != g_mic_pressed)
+                        h = MIC_CTL_NONE;
+                }
+                bool bh = !g_mic_dragging_volume && g_mic_pressed == MIC_CTL_NONE &&
+                          point_in_back(x, y);
+                if (h != g_mic_hover || bh != g_back_hover) {
+                    g_mic_hover = h;
+                    g_back_hover = bh;
+                    changed = true;
+                }
+            } else if (g_view == 3) {
+                int h = connector_control_at(x, y);
+                if (g_conn_pressed != CONN_CTL_NONE && h != g_conn_pressed)
+                    h = CONN_CTL_NONE;
+                bool bh = g_conn_pressed == CONN_CTL_NONE && point_in_back(x, y);
+                if (h != g_conn_hover || bh != g_back_hover) {
+                    g_conn_hover = h;
+                    g_back_hover = bh;
+                    changed = true;
+                }
+            }
+            if (changed)
+                InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        if (g_profile_pressed) {
+            bool over = point_in_profile(x, y);
+            if (over != g_profile_hover) {
+                g_profile_hover = over;
+                invalidate_logical(hwnd, kProfileL - 2, kProfileT - 2, kProfileR + 2, kProfileB + 2);
+            }
+        } else if (g_save_pressed) {
+            bool over = point_in_save(x, y);
+            if (over != g_save_hover) {
+                g_save_hover = over;
+                invalidate_logical(hwnd, kSaveL - 2, kSaveT - 2, kSaveR + 2, kSaveB + 2);
+            }
+        } else if (g_ignore_pressed) {
+            bool over = point_in_ignore(x, y);
+            if (over != g_ignore_hover) {
+                g_ignore_hover = over;
+                invalidate_logical(hwnd, kIgnoreL - 2, kIgnoreT - 2, kIgnoreR + 2, kIgnoreB + 2);
+            }
+        } else if (g_settings_pressed) {
+            bool over = point_in_settings(x, y);
+            if (over != g_settings_hover) {
+                g_settings_hover = over;
+                invalidate_logical(hwnd, kSettingsL - 2, kSettingsT - 2, kSettingsR + 2, kSettingsB + 2);
+            }
+        } else if (g_drag_kind != DRAG_NONE && GetCapture() == hwnd) {
+            update_from_mouse(hwnd, x, y);
+        } else {
+            update_hover(hwnd, x, y);
+        }
+        return 0;
+    }
+
+    case WM_MOUSELEAVE:
+        g_hover_kind = DRAG_NONE;
+        g_hover_band = -1;
+        g_profile_hover = false;
+        g_save_hover = false;
+        g_ignore_hover = false;
+        g_settings_hover = false;
+        g_back_hover = false;
+        g_hover_setting = -1;
+        g_mic_nav_hover = false;
+        g_conn_nav_hover = false;
+        g_mic_hover = MIC_CTL_NONE;
+        g_conn_hover = CONN_CTL_NONE;
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+
+    case WM_LBUTTONUP: {
+        int x = logical_x((short)LOWORD(lp));
+        int y = logical_x((short)HIWORD(lp));
+        if (g_view != 0) {
+            if (g_back_pressed) {
+                g_back_pressed = false;
+                bool click = point_in_back(x, y);
+                if (GetCapture() == hwnd)
+                    ReleaseCapture();
+                if (click) {
+                    if (g_view == 1)
+                        g_view = 0;
+                    else
+                        g_view = 1;
+                    reset_page_interaction();
+                    g_hover_setting = -1;
+                    g_pressed_setting = -1;
+                    set_status("");
+                } else {
+                    g_back_hover = false;
+                }
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            if (g_view == 1) {
+                if (g_mic_nav_pressed) {
+                    g_mic_nav_pressed = false;
+                    bool click = point_in(x, y, kMicNavL, kMicNavT, kMicNavR, kMicNavB);
+                    if (GetCapture() == hwnd)
+                        ReleaseCapture();
+                    if (click) {
+                        g_view = 2;
+                        reset_page_interaction();
+                        g_hover_setting = -1;
+                        g_pressed_setting = -1;
+                        refresh_microphone_state();
+                        set_status("");
+                    }
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
+                if (g_conn_nav_pressed) {
+                    g_conn_nav_pressed = false;
+                    bool click = point_in(x, y, kConnNavL, kConnNavT, kConnNavR, kConnNavB);
+                    if (GetCapture() == hwnd)
+                        ReleaseCapture();
+                    if (click) {
+                        g_view = 3;
+                        reset_page_interaction();
+                        g_hover_setting = -1;
+                        g_pressed_setting = -1;
+                        refresh_connectors_state();
+                        set_status("");
+                    }
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
+                if (g_pressed_setting >= 0) {
+                    int row = g_pressed_setting;
+                    g_pressed_setting = -1;
+                    bool click = setting_row_at(x, y) == row;
+                    if (GetCapture() == hwnd)
+                        ReleaseCapture();
+                    if (click)
+                        toggle_setting(hwnd, kSettingIds[row]);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
+                return 0;
+            }
+            if (g_view == 2) {
+                if (g_mic_dragging_volume) {
+                    update_mic_volume_from_x(hwnd, x);
+                    g_mic_dragging_volume = false;
+                    g_mic_pressed = MIC_CTL_NONE;
+                    if (GetCapture() == hwnd)
+                        ReleaseCapture();
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
+                if (g_mic_pressed != MIC_CTL_NONE) {
+                    int ctl = g_mic_pressed;
+                    g_mic_pressed = MIC_CTL_NONE;
+                    bool click = mic_control_at(x, y) == ctl;
+                    if (GetCapture() == hwnd)
+                        ReleaseCapture();
+                    if (click) {
+                        if (ctl == MIC_CTL_MUTE) {
+                            bool target = !g_mic_muted;
+                            if (rtk_mic_set_muted(target)) {
+                                refresh_microphone_state();
+                                set_status(target ? "Microphone muted" : "Microphone unmuted");
+                            } else {
+                                set_status("Could not update mute");
+                            }
+                        } else if (ctl == MIC_CTL_BOOST_UP) {
+                            adjust_mic_boost(hwnd, g_mic_boost_step);
+                        } else if (ctl == MIC_CTL_BOOST_DOWN) {
+                            adjust_mic_boost(hwnd, -g_mic_boost_step);
+                        } else if (ctl == MIC_CTL_NS) {
+                            toggle_mic_ns(hwnd);
+                        } else if (ctl == MIC_CTL_AEC) {
+                            toggle_mic_aec(hwnd);
+                        } else if (ctl == MIC_CTL_FORMAT) {
+                            show_mic_format_menu(hwnd);
+                        } else if (ctl == MIC_CTL_RESET) {
+                            reset_mic_format(hwnd);
+                        }
+                    }
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
+                return 0;
+            }
+            if (g_view == 3) {
+                if (g_conn_pressed != CONN_CTL_NONE) {
+                    int ctl = g_conn_pressed;
+                    g_conn_pressed = CONN_CTL_NONE;
+                    bool click = connector_control_at(x, y) == ctl;
+                    if (GetCapture() == hwnd)
+                        ReleaseCapture();
+                    if (click) {
+                        if (ctl == CONN_CTL_POPUP)
+                            toggle_connector_popup(hwnd);
+                        else if (ctl == CONN_CTL_REC_TIE)
+                            set_recording_separate(hwnd, false);
+                        else if (ctl == CONN_CTL_REC_SEP)
+                            set_recording_separate(hwnd, true);
+                        else if (ctl >= CONN_CTL_JACK_BASE)
+                            show_jack_role_menu(hwnd, ctl - CONN_CTL_JACK_BASE);
+                    }
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
+                return 0;
+            }
+            return 0;
+        }
+        if (g_settings_pressed) {
+            g_settings_pressed = false;
+            bool click = point_in_settings(x, y);
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            if (click) {
+                g_view = 1;
+                g_hover_setting = -1;
+                g_pressed_setting = -1;
+                g_mic_nav_hover = g_mic_nav_pressed = false;
+                g_conn_nav_hover = g_conn_nav_pressed = false;
+                g_back_hover = false;
+                g_back_pressed = false;
+                g_hover_kind = DRAG_NONE;
+                g_hover_band = -1;
+                g_profile_hover = g_save_hover = g_ignore_hover = g_settings_hover = false;
+                refresh_settings_cache();
+                set_status("");
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        }
+        if (g_profile_pressed) {
+            g_profile_pressed = false;
+            bool click = point_in_profile(x, y);
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            if (click)
+                show_profile_menu(hwnd);
+            return 0;
+        }
+        if (g_save_pressed) {
+            g_save_pressed = false;
+            bool click = point_in_save(x, y);
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            if (click) {
+                g_save_hover = false;
+                action_save_preset(hwnd);
+            }
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        if (g_ignore_pressed) {
+            g_ignore_pressed = false;
+            bool click = point_in_ignore(x, y);
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            if (click) {
+                g_ignore_hover = false;
+                select_profile(hwnd, g_profile);
+            }
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        if (g_drag_kind != DRAG_NONE) {
+            update_from_mouse(hwnd, x, y);
+            g_drag_kind = DRAG_NONE;
+            g_drag_band = -1;
+        }
+        if (GetCapture() == hwnd)
+            ReleaseCapture();
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    }
+
+    case WM_CAPTURECHANGED:
+        g_profile_pressed = false;
+        g_profile_hover = false;
+        g_save_pressed = false;
+        g_save_hover = false;
+        g_ignore_pressed = false;
+        g_ignore_hover = false;
+        g_settings_pressed = false;
+        g_settings_hover = false;
+        g_mic_nav_pressed = false;
+        g_mic_nav_hover = false;
+        g_conn_nav_pressed = false;
+        g_conn_nav_hover = false;
+        g_back_pressed = false;
+        g_back_hover = false;
+        g_pressed_setting = -1;
+        g_mic_pressed = MIC_CTL_NONE;
+        g_mic_hover = MIC_CTL_NONE;
+        g_conn_pressed = CONN_CTL_NONE;
+        g_conn_hover = CONN_CTL_NONE;
+        g_mic_dragging_volume = false;
+        g_drag_kind = DRAG_NONE;
+        g_drag_band = -1;
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+
+    case WM_SETTINGCHANGE:
+    case WM_DWMCOLORIZATIONCOLORCHANGED:
+        load_theme();
+        apply_title_bar(hwnd);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+
+    case WM_DPICHANGED: {
+        const RECT* suggested = reinterpret_cast<const RECT*>(lp);
+        MONITORINFO mi = { sizeof(mi) };
+        GetMonitorInfoA(MonitorFromRect(suggested, MONITOR_DEFAULTTONEAREST), &mi);
+        UINT dpi = HIWORD(wp);
+        g_scale = fit_scale(dpi, mi.rcWork);
+        destroy_gdi_objects();
+        create_gdi_objects();
+        SIZE s = window_size_for_client((DWORD)GetWindowLongA(hwnd, GWL_STYLE), dpi);
+        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, s.cx, s.cy,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    }
+
+    case WM_KEYDOWN:
+        if (wp == VK_ESCAPE && g_view != 0) {
+            if (g_view == 2 || g_view == 3)
+                g_view = 1;
+            else
+                g_view = 0;
+            reset_page_interaction();
+            g_hover_setting = -1;
+            g_pressed_setting = -1;
+            set_status("");
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        return 0;
+
+    case WM_MOUSEWHEEL: {
+        if (g_view != 0)
+            return 0;
+        POINT pt;
+        pt.x = (short)LOWORD(lp);
+        pt.y = (short)HIWORD(lp);
+        ScreenToClient(hwnd, &pt);
+        pt.x = logical_x(pt.x);
+        pt.y = logical_x(pt.y);
+        // Precision touchpads send small deltas; add them up.
+        g_wheel_accum += GET_WHEEL_DELTA_WPARAM(wp);
+        int delta = g_wheel_accum / WHEEL_DELTA;
+        g_wheel_accum -= delta * WHEEL_DELTA;
+        if (delta == 0)
+            return 0;
+
+        bool changed = false;
+        if (point_in(pt.x, pt.y, kTrackX - 12, kPreampY - 16, kTrackX + kTrackW + 12, kPreampY + 16)) {
+            g_cfg.preamp_db = clamp_d(g_cfg.preamp_db + delta * kPreampStep, kPreampMin, kPreampMax);
+            changed = true;
+        } else if (point_in(pt.x, pt.y, kTrackX - 12, kBassGainY - 16, kTrackX + kTrackW + 12, kBassGainY + 16)) {
+            g_cfg.lowshelf_gain_db = clamp_d(g_cfg.lowshelf_gain_db + delta * kBassGainStep, kBassGainMin, kBassGainMax);
+            changed = true;
+        } else if (point_in(pt.x, pt.y, kTrackX - 12, kBassFreqY - 16, kTrackX + kTrackW + 12, kBassFreqY + 16)) {
+            g_cfg.lowshelf_fc = clamp_d(g_cfg.lowshelf_fc + delta * kBassFreqStep, kBassFreqMin, kBassFreqMax);
+            changed = true;
+        } else if (point_in(pt.x, pt.y, kBandLeft, kFaderTop - 8, kBandRight, kFaderBottom + 8)) {
+            int idx = nearest_band(pt.x);
+            if (idx >= 0) {
+                g_cfg.bands[idx].gain = clamp_d(g_cfg.bands[idx].gain + delta * kBandStep, kBandMin, kBandMax);
+                char buf[128];
+                snprintf(buf, sizeof(buf), "%.0f Hz: %.1f dB", g_cfg.bands[idx].freq, g_cfg.bands[idx].gain);
+                set_status(buf);
+                changed = true;
+            }
+        }
+        if (changed) {
+            g_unsaved = true;
+            InvalidateRect(hwnd, nullptr, FALSE);
+            schedule_save(hwnd);
+        }
+        return 0;
+    }
+
+    case WM_TIMER:
+        if (wp == TIMER_TRAY_CLICK) {
+            KillTimer(hwnd, TIMER_TRAY_CLICK);
+            show_tray_menu(hwnd);
+            return 0;
+        }
+        if (wp == TIMER_SAVE) {
+            KillTimer(hwnd, TIMER_SAVE);
+            g_save_pending = false;
+            if (!write_engine_config())
+                set_status("Could not write config.txt");
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        if (wp == TIMER_METER) {
+            float pl = 0.0f, pr = 0.0f;
+            bool active = false;
+            if (g_meter && g_meter->magic == LIGHTEQ_METER_MAGIC) {
+                LONG tick = InterlockedCompareExchange(&g_meter->update_tick, 0, 0);
+                LONG age = (LONG)((DWORD)GetTickCount() - (DWORD)tick);
+                if (g_meter->active && age >= 0 && age < 250) {
+                    pl = leqm_bits_to_float(InterlockedCompareExchange(&g_meter->peak_l_bits, 0, 0));
+                    pr = leqm_bits_to_float(InterlockedCompareExchange(&g_meter->peak_r_bits, 0, 0));
+                    active = true;
+                }
+            }
+            if (active) {
+                g_disp_l += (pl - g_disp_l) * 0.45f;
+                g_disp_r += (pr - g_disp_r) * 0.45f;
+            } else {
+                g_disp_l *= 0.9f;
+                g_disp_r *= 0.9f;
+            }
+            if (g_disp_l < 0.0005f) g_disp_l = 0.0f;
+            if (g_disp_r < 0.0005f) g_disp_r = 0.0f;
+            if (g_status[0] && GetTickCount64() >= g_status_until) {
+                g_status[0] = '\0';
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            invalidate_meter(hwnd);
+            return 0;
+        }
+        return 0;
+
+    case WM_DESTROY:
+        if (g_remember_pos)
+            save_window_position(hwnd);
+        remove_tray_icon();
+        // Do not lose a change made just before closing.
+        if (g_save_pending) {
+            KillTimer(hwnd, TIMER_SAVE);
+            write_engine_config();
+            g_save_pending = false;
+        }
+        KillTimer(hwnd, TIMER_METER);
+        close_meter_shared();
+        destroy_gdi_objects();
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcA(hwnd, msg, wp, lp);
+}
+
+int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
+{
+    (void)prev;
+    bool start_hidden = (cmdline && strstr(cmdline, "--minimized") != nullptr);
+    load_settings();
+    rtk_audio_init();
+    load_audio_driver_info();
+    refresh_settings_cache();
+    if (g_start_minimized)
+        start_hidden = true;
+
+    init_profiles();
+    LightEqConfig saved_cfg = {};
+    bool have_cfg = load_lighteq_config(lighteq_config_path(), &saved_cfg);
+    bool enabled = have_cfg ? saved_cfg.enabled : true;
+    LightEqConfig prof_cfg;
+    if (load_profile_file(g_profile, &prof_cfg)) {
+        g_cfg = prof_cfg;
+        g_cfg.enabled = enabled;
+    } else if (have_cfg) {
+        g_cfg = saved_cfg;
+    } else {
+        g_cfg = default_lighteq_config();
+        g_cfg.enabled = enabled;
+    }
+    if (g_cfg.bands.empty()) {
+        g_cfg = default_lighteq_config();
+        g_cfg.enabled = enabled;
+    }
+    g_unsaved = false;
+    write_engine_config();
+
+    enable_dpi_awareness();
+    Gdiplus::GdiplusStartupInput gdiplus_input;
+    if (Gdiplus::GdiplusStartup(&g_gdiplus_token, &gdiplus_input, nullptr) != Gdiplus::Ok)
+        return 1;
+    load_theme();
+
+    g_msg_taskbar_created = RegisterWindowMessageA("TaskbarCreated");
+    g_icon_big = (HICON)LoadImageA(inst, MAKEINTRESOURCEA(1), IMAGE_ICON,
+                                   GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON),
+                                   LR_DEFAULTCOLOR);
+    g_icon_small = (HICON)LoadImageA(inst, MAKEINTRESOURCEA(1), IMAGE_ICON,
+                                     GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+                                     LR_DEFAULTCOLOR);
+
+    WNDCLASSA wc;
+    memset(&wc, 0, sizeof(wc));
+    wc.lpfnWndProc = wnd_proc;
+    wc.hInstance = inst;
+    wc.hIcon = g_icon_big ? g_icon_big : LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
+    wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
+    wc.hbrBackground = nullptr;
+    wc.lpszClassName = "LightAPOWindow";
+    if (!RegisterClassA(&wc))
+        return 1;
+
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+
+    RECT work;
+    if (!SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0)) {
+        work.left = 0; work.top = 0;
+        work.right = GetSystemMetrics(SM_CXSCREEN);
+        work.bottom = GetSystemMetrics(SM_CYSCREEN);
+    }
+
+    HWND hwnd = CreateWindowExA(0, wc.lpszClassName, "LightAPO", style,
+                                work.left, work.top, 100, 100, nullptr, nullptr, inst, nullptr);
+    if (!hwnd)
+        return 1;
+
+    if (g_icon_big)
+        SendMessageA(hwnd, WM_SETICON, ICON_BIG, (LPARAM)g_icon_big);
+    if (g_icon_small)
+        SendMessageA(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)g_icon_small);
+
+    UINT dpi = window_dpi(hwnd);
+    g_scale = fit_scale(dpi, work);
+    create_gdi_objects();
+    SIZE size = window_size_for_client(style, dpi);
+    int x = work.left + (work.right - work.left - size.cx) / 2;
+    int y = work.top + (work.bottom - work.top - size.cy) / 2;
+    SetWindowPos(hwnd, nullptr, x, y, size.cx, size.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (g_remember_pos) {
+        DWORD wx = reg_get_dword(L"WindowX", 0xFFFFFFFF);
+        DWORD wy = reg_get_dword(L"WindowY", 0xFFFFFFFF);
+        if (wx != 0xFFFFFFFF && wy != 0xFFFFFFFF)
+            SetWindowPos(hwnd, nullptr, (int)(LONG)wx, (int)(LONG)wy, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (g_always_on_top)
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    apply_title_bar(hwnd);
+
+    ShowWindow(hwnd, start_hidden ? SW_HIDE : show);
+    if (!start_hidden)
+        UpdateWindow(hwnd);
+
+    MSG msg;
+    while (GetMessageA(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+    if (g_icon_big)
+        DestroyIcon(g_icon_big);
+    if (g_icon_small)
+        DestroyIcon(g_icon_small);
+    Gdiplus::GdiplusShutdown(g_gdiplus_token);
+    return 0;
+}

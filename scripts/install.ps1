@@ -1,0 +1,198 @@
+$ErrorActionPreference = "Stop"
+
+$SourceDir = Split-Path $PSScriptRoot -Parent
+$InstallDir = "C:\Program Files\LightAPO"
+$DataDir = "C:\ProgramData\LightEQ"
+$ApoClsid = "{71D47AA9-D7AF-41F5-AE25-1C079DF0E33A}"
+$EqPreClsid = "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}"
+$EqPostClsid = "{EC1CC9CE-FAED-4822-828A-82A81A6F018F}"
+$FallbackChild = "{C9453E73-8C5C-4463-9984-AF8BAB2F5447}"
+$FxBase = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}"
+$SfxName = "$FxBase,5"
+$EfxName = "$FxBase,7"
+$DisableSysFxName = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5"
+
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = New-Object Security.Principal.WindowsPrincipal($identity)
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw "Run this script as Administrator."
+}
+
+New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+$logPath = Join-Path $DataDir "install.log"
+Start-Transcript -Path $logPath -Force | Out-Null
+trap {
+    Write-Output ("ERROR: " + ($_ | Out-String))
+    try {
+        if ((Get-Service -Name Audiosrv).Status -ne "Running") { Start-Service -Name Audiosrv }
+    } catch {}
+    try { Stop-Transcript -ErrorAction SilentlyContinue | Out-Null } catch {}
+    exit 1
+}
+
+$dllSource = Join-Path $SourceDir "build\LightAPO.dll"
+$exeSource = Join-Path $SourceDir "build\LightAPO.exe"
+if (-not (Test-Path $dllSource) -or -not (Test-Path $exeSource)) {
+    throw "Build outputs not found. Run scripts\build.bat first."
+}
+
+$audioWasRunning = (Get-Service -Name Audiosrv).Status -eq "Running"
+if ($audioWasRunning) { Stop-Service -Name Audiosrv -Force }
+Get-Process LightAPO,LightEQ -ErrorAction SilentlyContinue | Stop-Process -Force
+
+New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+Copy-Item $dllSource (Join-Path $InstallDir "LightAPO.dll") -Force
+Copy-Item $exeSource (Join-Path $InstallDir "LightAPO.exe") -Force
+
+New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+$configPath = Join-Path $DataDir "config.txt"
+if (-not (Test-Path $configPath)) {
+    Copy-Item (Join-Path $SourceDir "resources\default_config.txt") $configPath -Force
+}
+$meterPath = Join-Path $DataDir "meter.bin"
+if (-not (Test-Path $meterPath)) {
+    New-Item -ItemType File -Path $meterPath | Out-Null
+}
+& icacls $DataDir /grant "*S-1-5-32-545:(OI)(CI)M" | Out-Null
+& icacls $DataDir /grant "*S-1-5-19:(OI)(CI)R" | Out-Null
+& icacls $configPath /grant "*S-1-5-32-545:M" | Out-Null
+& icacls $configPath /grant "*S-1-5-19:R" | Out-Null
+& icacls $meterPath /grant "*S-1-5-32-545:M" | Out-Null
+& icacls $meterPath /grant "*S-1-5-19:M" | Out-Null
+
+$dll = Join-Path $InstallDir "LightAPO.dll"
+$regsvr = Start-Process -FilePath "$env:SystemRoot\System32\regsvr32.exe" -ArgumentList "/s `"$dll`"" -Wait -PassThru
+if ($regsvr.ExitCode -ne 0) {
+    throw "regsvr32 failed with exit code $($regsvr.ExitCode)."
+}
+$apoRegPath = "HKLM:\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\$ApoClsid"
+if (-not (Test-Path $apoRegPath)) {
+    throw "APO registration was not written to the registry."
+}
+
+$backupPath = Join-Path $DataDir "backup.json"
+$backup = @{}
+if (Test-Path $backupPath) {
+    $raw = Get-Content $backupPath -Raw
+    if ($raw) {
+        $obj = $raw | ConvertFrom-Json
+        foreach ($p in $obj.PSObject.Properties) {
+            $backup[$p.Name] = $p.Value
+        }
+    }
+}
+
+function Set-RegistryValue([string]$subKey, [string]$name, $value, [Microsoft.Win32.RegistryValueKind]$kind) {
+    $rights = [System.Security.AccessControl.RegistryRights]::SetValue -bor [System.Security.AccessControl.RegistryRights]::QueryValues
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
+        $subKey,
+        [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree,
+        $rights)
+    if (-not $key) { throw "Cannot open registry key $subKey" }
+    try {
+        $key.SetValue($name, $value, $kind)
+    } finally {
+        $key.Close()
+    }
+}
+
+function Remove-RegistryValue([string]$subKey, [string]$name) {
+    $rights = [System.Security.AccessControl.RegistryRights]::SetValue -bor [System.Security.AccessControl.RegistryRights]::QueryValues
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
+        $subKey,
+        [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree,
+        $rights)
+    if (-not $key) { return }
+    try {
+        $key.DeleteValue($name, $false)
+    } finally {
+        $key.Close()
+    }
+}
+
+$renderRoot = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render"
+$endpoints = @(Get-ChildItem $renderRoot | Where-Object {
+    Test-Path (Join-Path $_.PSPath "FxProperties")
+})
+$hasExistingTarget = $false
+foreach ($ep in $endpoints) {
+    $key = Get-Item (Join-Path $ep.PSPath "FxProperties")
+    $names = $key.GetValueNames()
+    $v5 = if ($names -contains $SfxName) { [string]$key.GetValue($SfxName) } else { $null }
+    $v7 = if ($names -contains $EfxName) { [string]$key.GetValue($EfxName) } else { $null }
+    if ($v5 -and $v5.StartsWith("!")) { $v5 = $null }
+    if ($v7 -and $v7.StartsWith("!")) { $v7 = $null }
+    if (($v5 -ieq $EqPreClsid) -or ($v7 -ieq $EqPostClsid) -or ($v7 -ieq $ApoClsid)) {
+        $hasExistingTarget = $true
+        break
+    }
+}
+
+$changed = 0
+foreach ($ep in $endpoints) {
+    $guid = $ep.PSChildName
+    $fxPath = Join-Path $ep.PSPath "FxProperties"
+    $key = Get-Item $fxPath
+    $names = $key.GetValueNames()
+    $v5 = if ($names -contains $SfxName) { [string]$key.GetValue($SfxName) } else { $null }
+    $v7 = if ($names -contains $EfxName) { [string]$key.GetValue($EfxName) } else { $null }
+    if ($v5 -and $v5.StartsWith("!")) { $v5 = $null }
+    if ($v7 -and $v7.StartsWith("!")) { $v7 = $null }
+
+    $isEqualizer = ($v5 -ieq $EqPreClsid) -or ($v7 -ieq $EqPostClsid)
+    $isOurs = ($v7 -ieq $ApoClsid)
+    $isActive = $false
+    if (-not $hasExistingTarget) {
+        $state = (Get-ItemProperty $ep.PSPath -ErrorAction SilentlyContinue).DeviceState
+        $isActive = ($state -eq 1)
+    }
+    if (-not $isEqualizer -and -not $isOurs -and -not $isActive) { continue }
+
+    if (-not $backup.ContainsKey($guid)) {
+        $entry = [ordered]@{
+            value5 = $v5
+            value7 = $v7
+            disableSysFxHad = ($names -contains $DisableSysFxName)
+            disableSysFx = if ($names -contains $DisableSysFxName) { $key.GetValue($DisableSysFxName) } else { $null }
+        }
+        $backup[$guid] = $entry
+    }
+
+    $child5 = $null
+    if ($v5 -ieq $EqPreClsid) {
+        $childKeyPath = "HKLM:\SOFTWARE\EqualizerAPO\Child APOs\$guid"
+        if (Test-Path $childKeyPath) {
+            $childKey = Get-Item $childKeyPath
+            if ($childKey.GetValueNames() -contains $SfxName) {
+                $child5 = [string]$childKey.GetValue($SfxName)
+                if ($child5.StartsWith("!")) { $child5 = $null }
+            }
+        }
+    } elseif ($v5) {
+        $child5 = $v5
+    }
+
+    $fxSubKey = "SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$guid\FxProperties"
+    if ($child5) {
+        Set-RegistryValue $fxSubKey $SfxName $child5 ([Microsoft.Win32.RegistryValueKind]::String)
+    } else {
+        Remove-RegistryValue $fxSubKey $SfxName
+    }
+    Set-RegistryValue $fxSubKey $EfxName $ApoClsid ([Microsoft.Win32.RegistryValueKind]::String)
+    if ($names -contains $DisableSysFxName) {
+        Set-RegistryValue $fxSubKey $DisableSysFxName 0 ([Microsoft.Win32.RegistryValueKind]::DWord)
+    }
+    $changed++
+    Write-Output "Configured endpoint $guid"
+}
+
+if ($changed -eq 0) {
+    Write-Output "No EqualizerAPO-enabled endpoints found; APO registered only."
+}
+
+$json = $backup | ConvertTo-Json -Depth 5
+Set-Content -Path $backupPath -Value $json -Encoding UTF8
+
+Start-Service -Name Audiosrv
+Write-Output "Installed. Audio service restarted. Backup: $backupPath"
+Stop-Transcript | Out-Null

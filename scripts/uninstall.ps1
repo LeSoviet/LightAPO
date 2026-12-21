@@ -1,0 +1,78 @@
+$ErrorActionPreference = "Stop"
+
+$InstallDir = "C:\Program Files\LightAPO"
+$DataDir = "C:\ProgramData\LightEQ"
+$ApoClsid = "{71D47AA9-D7AF-41F5-AE25-1C079DF0E33A}"
+$FxBase = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}"
+$SfxName = "$FxBase,5"
+$EfxName = "$FxBase,7"
+$DisableSysFxName = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5"
+
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = New-Object Security.Principal.WindowsPrincipal($identity)
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw "Run this script as Administrator."
+}
+
+function Set-RegistryValue([string]$subKey, [string]$name, $value, [Microsoft.Win32.RegistryValueKind]$kind) {
+    $rights = [System.Security.AccessControl.RegistryRights]::SetValue -bor [System.Security.AccessControl.RegistryRights]::QueryValues
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
+        $subKey,
+        [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree,
+        $rights)
+    if (-not $key) { throw "Cannot open registry key $subKey" }
+    try {
+        $key.SetValue($name, $value, $kind)
+    } finally {
+        $key.Close()
+    }
+}
+
+function Remove-RegistryValue([string]$subKey, [string]$name) {
+    $rights = [System.Security.AccessControl.RegistryRights]::SetValue -bor [System.Security.AccessControl.RegistryRights]::QueryValues
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
+        $subKey,
+        [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree,
+        $rights)
+    if (-not $key) { return }
+    try {
+        $key.DeleteValue($name, $false)
+    } finally {
+        $key.Close()
+    }
+}
+
+$backupPath = Join-Path $DataDir "backup.json"
+if (Test-Path $backupPath) {
+    $backup = Get-Content $backupPath -Raw | ConvertFrom-Json
+    $renderRoot = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render"
+    foreach ($p in $backup.PSObject.Properties) {
+        $guid = $p.Name
+        $fxPath = Join-Path $renderRoot "$guid\FxProperties"
+        if (-not (Test-Path $fxPath)) { continue }
+        $entry = $p.Value
+        $fxSubKey = "SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$guid\FxProperties"
+        if ($entry.value5) {
+            Set-RegistryValue $fxSubKey $SfxName ([string]$entry.value5) ([Microsoft.Win32.RegistryValueKind]::String)
+        }
+        if ($entry.value7) {
+            Set-RegistryValue $fxSubKey $EfxName ([string]$entry.value7) ([Microsoft.Win32.RegistryValueKind]::String)
+        } else {
+            Remove-RegistryValue $fxSubKey $EfxName
+        }
+        if ($entry.disableSysFxHad) {
+            Set-RegistryValue $fxSubKey $DisableSysFxName ([int]$entry.disableSysFx) ([Microsoft.Win32.RegistryValueKind]::DWord)
+        }
+        Write-Output "Restored endpoint $guid"
+    }
+} else {
+    Write-Output "No backup.json found; skipping endpoint restoration."
+}
+
+Get-Process LightAPO,LightEQ -ErrorAction SilentlyContinue | Stop-Process -Force
+$dll = Join-Path $InstallDir "LightAPO.dll"
+if (Test-Path $dll) {
+    Start-Process -FilePath "$env:SystemRoot\System32\regsvr32.exe" -ArgumentList "/s /u `"$dll`"" -Wait | Out-Null
+}
+Restart-Service -Name Audiosrv -Force
+Write-Output "Uninstalled LightAPO APO. Audio service restarted."

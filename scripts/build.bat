@@ -1,0 +1,29 @@
+@echo off
+setlocal
+for %%I in ("%~dp0..") do set "ROOT=%%~fI"
+set "VCVARS=C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
+if not exist "%VCVARS%" (
+    for /f "usebackq tokens=*" %%V in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VCVARS=%%V\VC\Auxiliary\Build\vcvars64.bat"
+)
+if not exist "%VCVARS%" (
+    echo Visual Studio C++ build tools not found.
+    exit /b 1
+)
+call "%VCVARS%" >nul
+if errorlevel 1 exit /b 1
+if not exist "%ROOT%\build" mkdir "%ROOT%\build"
+pushd "%ROOT%\resources"
+rc /nologo /fo "%ROOT%\build\LightAPO.res" LightAPO.rc
+if errorlevel 1 (popd & exit /b 1)
+popd
+pushd "%ROOT%\build"
+cl /nologo /O2 /Zi /EHsc /W3 /MT /D_CRT_SECURE_NO_WARNINGS /I..\src\common /I..\src\apo /LD /Fe:LightAPO.dll ..\src\apo\LightAPO.cpp ..\src\apo\apo_engine.cpp ..\src\common\config_format.cpp /link /DEF:..\src\apo\LightAPO.def /DEBUG /SUBSYSTEM:WINDOWS /MACHINE:X64 audiobaseprocessingobject.lib audioeng.lib audiomediatypecrt.lib legacy_stdio_definitions.lib ole32.lib oleaut32.lib advapi32.lib uuid.lib user32.lib
+if errorlevel 1 (popd & exit /b 1)
+cl /nologo /O2 /Zi /EHsc /W3 /MT /D_CRT_SECURE_NO_WARNINGS /I..\src\common /I..\src\gui /Fe:LightAPO.exe ..\src\gui\eq_gui.cpp ..\src\gui\rtk_audio.cpp ..\src\common\config_format.cpp LightAPO.res /link /SUBSYSTEM:WINDOWS /MACHINE:X64 user32.lib gdi32.lib comctl32.lib ole32.lib oleaut32.lib uuid.lib propsys.lib shell32.lib advapi32.lib
+if errorlevel 1 (popd & exit /b 1)
+cl /nologo /O2 /Zi /EHsc /W3 /MT /D_CRT_SECURE_NO_WARNINGS /I..\src\common /I..\src\apo /Fe:test_engine.exe ..\src\tests\test_engine.cpp ..\src\apo\apo_engine.cpp ..\src\common\config_format.cpp /link /SUBSYSTEM:CONSOLE /MACHINE:X64
+if errorlevel 1 (popd & exit /b 1)
+cl /nologo /O2 /Zi /EHsc /W3 /MT /D_CRT_SECURE_NO_WARNINGS /Fe:test_com.exe ..\src\tests\test_com.cpp /link /DEBUG /SUBSYSTEM:CONSOLE /MACHINE:X64 audiomediatypecrt.lib ole32.lib user32.lib
+if errorlevel 1 (popd & exit /b 1)
+popd
+echo BUILD_OK
