@@ -283,7 +283,7 @@ void show_tray_notification(const char* title, const char* body)
     if (!g_tray_added)
         return;
     NOTIFYICONDATAA nid = g_nid;
-    nid.uFlags = NIF_INFO;
+    nid.uFlags = NIF_INFO | NIF_REALTIME;
     nid.dwInfoFlags = NIIF_INFO;
     lstrcpynA(nid.szInfoTitle, title, sizeof(nid.szInfoTitle));
     lstrcpynA(nid.szInfo, body, sizeof(nid.szInfo));

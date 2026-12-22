@@ -456,6 +456,17 @@ static void run_presets_checks()
     check(preset_clamp_scroll(20, 99) == 12 && preset_clamp_scroll(20, -3) == 0 &&
           preset_clamp_scroll(5, 4) == 0 && preset_clamp_scroll(8, 0) == 0,
           "preset scroll clamps to list bounds", 0.0);
+    check(preset_scroll_thumb_h(20) == kPresetScrollH * kPresetVisibleRows / 20 &&
+          preset_scroll_thumb_h(4) == kPresetScrollH,
+          "preset scrollbar thumb scales with list length", 0.0);
+    check(preset_scroll_thumb_y(20, 0) == kPresetScrollTop &&
+          preset_scroll_thumb_y(20, 12) == kPresetScrollTop + kPresetScrollH - preset_scroll_thumb_h(20),
+          "preset scrollbar thumb follows scroll offset", 0.0);
+    check(preset_scrollbar_hit(kPresetScrollX, kPresetScrollTop + 10, 20, kPresetScrollX) &&
+          !preset_scrollbar_hit(kPresetScrollX, kPresetScrollTop + 10, 8, kPresetScrollX),
+          "preset scrollbar appears only when the list overflows", 0.0);
+    check(preset_scroll_from_y(kPresetScrollTop + kPresetScrollH, 20) == 12,
+          "preset scrollbar drag maps rows to scroll offset", 0.0);
 
     std::vector<std::string> paths = {
         "C:\\h\\Rock\\20261222-101010.txt",
@@ -482,6 +493,21 @@ static void run_presets_checks()
     sort_profile_names(profiles);
     check(profiles.size() == 3 && profiles[0] == "Default" && profiles[1] == "Alpha" &&
           profiles[2] == "zeta", "missing Default profile is inserted first", 0.0);
+
+    std::vector<std::string> sectioned = { "Rock", "GPRO", "Default", "Alpha", "Jazz" };
+    std::vector<char> user_flags = { 0, 1, 0, 1, 0 };
+    sort_profile_names_sectioned(sectioned, user_flags);
+    check(sectioned == std::vector<std::string>{ "Alpha", "GPRO", "Default", "Jazz", "Rock" } &&
+          user_flags == std::vector<char>{ 1, 1, 0, 0, 0 },
+          "sectioned profile sort groups user presets before defaults", 0.0);
+    std::vector<PresetListRow> rows = build_preset_rows(sectioned, user_flags);
+    check(rows.size() == 7 && rows[0].header && rows[0].label == "YOUR PRESETS (2)" &&
+          !rows[1].header && rows[1].label == "Alpha" && rows[1].profile_index == 0 &&
+          rows[2].label == "GPRO" && rows[2].profile_index == 1 &&
+          rows[3].header && rows[3].label == "DEFAULT PRESETS (3)" &&
+          rows[4].label == "Default" && rows[4].profile_index == 2 &&
+          rows[5].label == "Jazz" && rows[6].label == "Rock",
+          "preset window rows insert user and default section headers", 0.0);
 
     std::vector<std::wstring> names = {
         L"20261221-090000.txt", L"20261222-101010.txt", L"20261222-111111.txt"
@@ -808,6 +834,14 @@ static void run_tray_checks()
           strcmp(tray_menu_item_state(TRAY_CMD_SETTINGS, flags, 0).label, "More...") == 0 &&
           strcmp(tray_menu_item_state(TRAY_CMD_QUIT, flags, 0).label, "Quit") == 0,
           "tray menu static labels", 0.0);
+
+    char summary[128] = "";
+    tray_status_summary(true, "Rock", summary, sizeof(summary));
+    check(strcmp(summary, "EQ: On\nPreset: Rock") == 0,
+          "tray status summary shows EQ state and active preset", 0.0);
+    tray_status_summary(false, "", summary, sizeof(summary));
+    check(strcmp(summary, "EQ: Off\nPreset: Default") == 0,
+          "tray status summary falls back to Default preset", 0.0);
 }
 
 static void run_recordings_checks()

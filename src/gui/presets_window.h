@@ -14,6 +14,8 @@ struct PresetsHost {
     const Theme* theme = nullptr;
     HFONT* font = nullptr;
     HFONT* small_font = nullptr;
+    HFONT* small_bold_font = nullptr;
+    HFONT* title_font = nullptr;
     HFONT* header_font = nullptr;
     HICON* icon_big = nullptr;
     HICON* icon_small = nullptr;

@@ -256,6 +256,7 @@ static ULONGLONG g_status_until = 0;
 
 static HFONT g_font;
 static HFONT g_small_font;
+static HFONT g_small_bold_font;
 static HFONT g_title_font;
 static HFONT g_header_font;
 
@@ -1865,6 +1866,13 @@ static void show_native_notification(HWND hwnd, const char* title, const char* b
 {
     (void)hwnd;
     show_tray_notification(title, body);
+}
+
+static void show_tray_status_summary()
+{
+    char body[256];
+    tray_status_summary(g_cfg.enabled, g_profile.c_str(), body, sizeof(body));
+    show_native_notification(nullptr, "LightAPO", body);
 }
 
 struct UpdateResult {
@@ -3972,6 +3980,7 @@ static void create_gdi_objects()
 {
     g_font = make_font(14, FW_NORMAL, L"Segoe UI Variable Text", L"Segoe UI");
     g_small_font = make_font(11, FW_NORMAL, L"Segoe UI Variable Small", L"Segoe UI");
+    g_small_bold_font = make_font(11, FW_SEMIBOLD, L"Segoe UI Variable Small", L"Segoe UI");
     g_title_font = make_font(14, FW_SEMIBOLD, L"Segoe UI Variable Text", L"Segoe UI");
     g_header_font = make_font(26, FW_SEMIBOLD, L"Segoe UI Variable Display", L"Segoe UI");
 }
@@ -3980,9 +3989,10 @@ static void destroy_gdi_objects()
 {
     if (g_font) DeleteObject(g_font);
     if (g_small_font) DeleteObject(g_small_font);
+    if (g_small_bold_font) DeleteObject(g_small_bold_font);
     if (g_title_font) DeleteObject(g_title_font);
     if (g_header_font) DeleteObject(g_header_font);
-    g_font = g_small_font = g_title_font = g_header_font = nullptr;
+    g_font = g_small_font = g_small_bold_font = g_title_font = g_header_font = nullptr;
 }
 
 static void update_hover(HWND hwnd, int x, int y)
@@ -4857,7 +4867,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp == TIMER_TRAY_CLICK) {
             KillTimer(hwnd, TIMER_TRAY_CLICK);
-            present_tray_menu(hwnd);
+            show_tray_status_summary();
             return 0;
         }
         if (wp == TIMER_SAVE) {
@@ -5045,6 +5055,8 @@ static void bind_presets_host()
     host.theme = &g_theme;
     host.font = &g_font;
     host.small_font = &g_small_font;
+    host.small_bold_font = &g_small_bold_font;
+    host.title_font = &g_title_font;
     host.header_font = &g_header_font;
     host.icon_big = &g_icon_big;
     host.icon_small = &g_icon_small;

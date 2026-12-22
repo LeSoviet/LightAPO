@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cmath>
+#include <cstddef>
+#include <cstdio>
 
 // Tray icon and menu rules without Windows calls, so they can be tested.
 // Command IDs shared by the tray menu and the main window handlers.
@@ -60,6 +62,14 @@ inline bool tray_icon_variant_bypass(int state)
 inline bool tray_icon_variant_recording(int state)
 {
     return (state & 2) != 0;
+}
+
+inline void tray_status_summary(bool eq_enabled, const char* preset, char* out, size_t out_size)
+{
+    if (!out || out_size == 0)
+        return;
+    const char* name = (preset && preset[0]) ? preset : "Default";
+    std::snprintf(out, out_size, "EQ: %s\nPreset: %s", eq_enabled ? "On" : "Off", name);
 }
 
 inline const char* tray_source_label(int source)

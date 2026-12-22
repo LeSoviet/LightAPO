@@ -404,6 +404,62 @@ static void relaunch_elevated(const std::wstring& params)
         CloseHandle(sei.hProcess);
 }
 
+static bool launch_installed_app()
+{
+    std::wstring exe = install_exe();
+    if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return false;
+    std::wstring cmd = L"\"" + exe + L"\"";
+    std::wstring dir = install_dir();
+    bool launched = false;
+
+    HWND shell = GetShellWindow();
+    DWORD shell_pid = 0;
+    if (shell)
+        GetWindowThreadProcessId(shell, &shell_pid);
+    if (shell_pid) {
+        HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, shell_pid);
+        HANDLE token = nullptr;
+        HANDLE primary = nullptr;
+        if (proc && OpenProcessToken(proc, TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY, &token) &&
+            DuplicateTokenEx(token, TOKEN_ALL_ACCESS, nullptr, SecurityImpersonation,
+                             TokenPrimary, &primary)) {
+            STARTUPINFOW si = {};
+            si.cb = sizeof(si);
+            PROCESS_INFORMATION pi = {};
+            if (CreateProcessWithTokenW(primary, 0, exe.c_str(), &cmd[0], 0, nullptr,
+                                        dir.c_str(), &si, &pi)) {
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+                launched = true;
+            }
+        }
+        if (primary)
+            CloseHandle(primary);
+        if (token)
+            CloseHandle(token);
+        if (proc)
+            CloseHandle(proc);
+    }
+    if (launched)
+        return true;
+
+    std::wstring params = L"\"" + exe + L"\"";
+    SHELLEXECUTEINFOW sei = {};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+    sei.lpVerb = L"open";
+    sei.lpFile = L"explorer.exe";
+    sei.lpParameters = params.c_str();
+    sei.lpDirectory = dir.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&sei))
+        return false;
+    if (sei.hProcess)
+        CloseHandle(sei.hProcess);
+    return true;
+}
+
 static int do_install(HINSTANCE inst)
 {
     std::wstring tmp;
@@ -433,6 +489,7 @@ static int do_install(HINSTANCE inst)
     std::wstring uninstall_path = uninstall_exe();
     CopyFileW(self.c_str(), uninstall_path.c_str(), FALSE);
     register_uninstall();
+    launch_installed_app();
 
     MessageBoxW(nullptr,
                 L"LightAPO was installed successfully.\n\n"

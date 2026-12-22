@@ -13,6 +13,7 @@
 #include "presets_window.h"
 
 static const PresetsHost* g_host = nullptr;
+static std::vector<char> g_profile_user_flags;
 
 void presets_set_host(const PresetsHost& host)
 {
@@ -28,6 +29,104 @@ bool profile_path_for(const std::string& name, wchar_t* out)
     if (wname.empty() || !profile_file_path(lighteq_profiles_dir(), wname, &path))
         return false;
     return swprintf_s(out, MAX_PATH, L"%s", path.c_str()) > 0;
+}
+
+struct BundledProfileRes {
+    const char* name;
+    int id;
+};
+
+static const BundledProfileRes kBundledProfiles[] = {
+    { "Default", 106 },
+    { "Bass Clarity", 107 },
+    { "Classical", 108 },
+    { "Dance", 109 },
+    { "Jazz", 110 },
+    { "Late Night", 111 },
+    { "Pop", 112 },
+    { "Rock", 113 },
+    { "Warm Bass", 114 },
+};
+
+static int bundled_profile_id(const std::string& name)
+{
+    for (const BundledProfileRes& p : kBundledProfiles) {
+        if (name == p.name)
+            return p.id;
+    }
+    return 0;
+}
+
+static bool load_bundled_profile_data(const std::string& name, std::string* out)
+{
+    int id = bundled_profile_id(name);
+    if (!id || !out)
+        return false;
+    HMODULE mod = GetModuleHandleA(nullptr);
+    HRSRC res = FindResourceA(mod, MAKEINTRESOURCEA(id), RT_RCDATA);
+    if (!res)
+        return false;
+    DWORD size = SizeofResource(mod, res);
+    HGLOBAL h = LoadResource(mod, res);
+    if (!h)
+        return false;
+    const char* data = (const char*)LockResource(h);
+    if (!data)
+        return false;
+    out->assign(data, size);
+    return true;
+}
+
+static std::string normalize_profile_text(std::string s)
+{
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        if (c != '\r')
+            out.push_back(c);
+    }
+    while (!out.empty() && (out.back() == '\n' || out.back() == ' ' || out.back() == '\t'))
+        out.pop_back();
+    return out;
+}
+
+static bool profile_is_user(const std::string& name)
+{
+    int id = bundled_profile_id(name);
+    if (!id)
+        return true;
+    std::string bundled;
+    if (!load_bundled_profile_data(name, &bundled))
+        return false;
+    wchar_t path[MAX_PATH];
+    if (!profile_path_for(name, path))
+        return true;
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path, L"rb") != 0 || !f)
+        return false;
+    std::string data;
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
+        data.append(buf, n);
+    fclose(f);
+    return normalize_profile_text(data) != normalize_profile_text(bundled);
+}
+
+static bool write_bundled_profile(const std::string& name)
+{
+    std::string data;
+    if (!load_bundled_profile_data(name, &data))
+        return false;
+    wchar_t path[MAX_PATH];
+    if (!profile_path_for(name, path))
+        return false;
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path, L"wb") != 0 || !f)
+        return false;
+    bool ok = fwrite(data.data(), 1, data.size(), f) == data.size();
+    fclose(f);
+    return ok;
 }
 
 bool profile_exists(const std::string& name)
@@ -102,7 +201,8 @@ void scan_profile_dir()
 {
     CreateDirectoryW(lighteq_data_dir(), nullptr);
     CreateDirectoryW(lighteq_profiles_dir(), nullptr);
-    if (!profile_exists("Default"))
+    if (!profile_exists("Default") &&
+        !write_bundled_profile("Default"))
         save_profile_file("Default", default_lighteq_config());
 
     std::vector<std::string>& profiles = *g_host->profiles;
@@ -123,7 +223,10 @@ void scan_profile_dir()
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
-    sort_profile_names(profiles);
+    g_profile_user_flags.assign(profiles.size(), 0);
+    for (size_t i = 0; i < profiles.size(); i++)
+        g_profile_user_flags[i] = profile_is_user(profiles[i]) ? 1 : 0;
+    sort_profile_names_sectioned(profiles, g_profile_user_flags);
 }
 
 void init_profiles()
@@ -266,7 +369,10 @@ struct PresetsWindowState {
     bool close_pressed = false;
     int profile_scroll = 0;
     int history_scroll = 0;
+    bool profile_scroll_dragging = false;
+    bool history_scroll_dragging = false;
     std::vector<PresetHistoryEntry> history;
+    std::vector<PresetListRow> profile_rows;
     std::string status;
 };
 
@@ -274,7 +380,7 @@ static PresetsWindowState g_presets;
 
 static void presetwin_clamp_scroll()
 {
-    g_presets.profile_scroll = preset_clamp_scroll((int)g_host->profiles->size(),
+    g_presets.profile_scroll = preset_clamp_scroll((int)g_presets.profile_rows.size(),
                                                   g_presets.profile_scroll);
     g_presets.history_scroll = preset_clamp_scroll((int)g_presets.history.size(),
                                                   g_presets.history_scroll);
@@ -282,6 +388,7 @@ static void presetwin_clamp_scroll()
 
 static void presetwin_reload()
 {
+    g_presets.profile_rows = build_preset_rows(*g_host->profiles, g_profile_user_flags);
     g_presets.history.clear();
     list_history_files(*g_host->profile);
     g_presets.history = build_preset_history(*g_host->profile, *g_host->history_files);
@@ -296,32 +403,41 @@ static void paint_presets_window(HDC dc)
     FillRect(dc, &all, bg);
     DeleteObject(bg);
 
-    g_host->text(dc, "Presets", 20, 10, 400, 36,
+    g_host->text(dc, "Presets", 20, 8, 400, 34,
                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, *g_host->header_font, theme.text);
-    g_host->text(dc, "Select a preset to apply it, or restore a history snapshot.", 20, 44, 480, 18,
+    g_host->text(dc, "Select a preset to apply it, or restore a history snapshot.", 20, 44, 480, 16,
                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, *g_host->small_font, theme.text2);
     g_host->plain_button(dc, 596, 14, 660, 44, "Close",
                          g_presets.close_hover, g_presets.close_pressed, false);
 
     const std::vector<std::string>& profiles = *g_host->profiles;
     const std::string& profile = *g_host->profile;
+    const std::vector<PresetListRow>& rows = g_presets.profile_rows;
     int pcount = (int)profiles.size();
+    int row_count = (int)rows.size();
     int hcount = (int)g_presets.history.size();
     char left_title[64], right_title[96];
     snprintf(left_title, sizeof(left_title), "Profiles (%d)", pcount);
     snprintf(right_title, sizeof(right_title), "History - %s (%d)", profile.c_str(), hcount);
-    g_host->text(dc, left_title, kPresetLeftX, 64, kPresetLeftW, 18,
-                 DT_LEFT | DT_VCENTER | DT_SINGLELINE, *g_host->small_font, theme.text2);
-    g_host->text(dc, right_title, kPresetRightX, 64, kPresetRightW, 18,
+    g_host->text(dc, left_title, kPresetLeftX, 62, kPresetLeftW, 18,
+                 DT_LEFT | DT_VCENTER | DT_SINGLELINE, *g_host->title_font, theme.text);
+    g_host->text(dc, right_title, kPresetRightX, 62, kPresetRightW, 18,
                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                 *g_host->small_font, theme.text2);
+                 *g_host->title_font, theme.text);
 
     for (int slot = 0; slot < kPresetVisibleRows; slot++) {
         int idx = g_presets.profile_scroll + slot;
-        if (idx >= pcount)
+        if (idx >= row_count)
             break;
         int y = kPresetListY + slot * kPresetRowPitch;
-        bool current = profiles[(size_t)idx] == profile;
+        const PresetListRow& row = rows[(size_t)idx];
+        if (row.header) {
+            g_host->text(dc, row.label.c_str(), kPresetLeftX + 4, y, kPresetLeftW, kPresetRowH,
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                         *g_host->small_bold_font, theme.text2);
+            continue;
+        }
+        bool current = row.label == profile;
         bool active = g_presets.hover_profile == idx || g_presets.pressed_profile == idx;
         COLORREF fill = g_presets.pressed_profile == idx ? theme.control_pressed
                         : active ? theme.control_hover
@@ -332,12 +448,23 @@ static void paint_presets_window(HDC dc)
         if (current)
             g_host->fill_round(dc, (float)kPresetLeftX, (float)y, (float)(kPresetLeftX + 4),
                                (float)(y + kPresetRowH), 2, theme.accent, nullptr);
-        std::string label = profiles[(size_t)idx];
+        std::string label = row.label;
         if (current && *g_host->unsaved)
             label += " *";
         g_host->text(dc, label, kPresetLeftX + 16, y + 4, kPresetLeftW - 28, 34,
                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                      *g_host->font, theme.text);
+    }
+
+    if (row_count > kPresetVisibleRows) {
+        float sx = (float)kPresetScrollX, sw = (float)kPresetScrollW;
+        g_host->fill_round(dc, sx, (float)kPresetScrollTop, sx + sw,
+                           (float)(kPresetScrollTop + kPresetScrollH), sw * 0.5f, theme.track,
+                           nullptr);
+        int thumb_h = preset_scroll_thumb_h(row_count);
+        int thumb_y = preset_scroll_thumb_y(row_count, g_presets.profile_scroll);
+        g_host->fill_round(dc, sx, (float)thumb_y, sx + sw, (float)(thumb_y + thumb_h),
+                           sw * 0.5f, theme.text2, nullptr);
     }
 
     if (hcount == 0) {
@@ -362,6 +489,17 @@ static void paint_presets_window(HDC dc)
                      *g_host->font, theme.text);
     }
 
+    if (hcount > kPresetVisibleRows) {
+        float sx = (float)kPresetHistoryScrollX, sw = (float)kPresetScrollW;
+        g_host->fill_round(dc, sx, (float)kPresetScrollTop, sx + sw,
+                           (float)(kPresetScrollTop + kPresetScrollH), sw * 0.5f, theme.track,
+                           nullptr);
+        int thumb_h = preset_scroll_thumb_h(hcount);
+        int thumb_y = preset_scroll_thumb_y(hcount, g_presets.history_scroll);
+        g_host->fill_round(dc, sx, (float)thumb_y, sx + sw, (float)(thumb_y + thumb_h),
+                           sw * 0.5f, theme.text2, nullptr);
+    }
+
     bool is_default = (profile == "Default");
     g_host->plain_button(dc, 20, 482, 104, 514, "Save",
                          g_presets.hover_btn == PA_SAVE, g_presets.pressed_btn == PA_SAVE, false);
@@ -372,12 +510,14 @@ static void paint_presets_window(HDC dc)
     g_host->plain_button(dc, 338, 482, 422, 514, "Delete",
                          g_presets.hover_btn == PA_DELETE, g_presets.pressed_btn == PA_DELETE, is_default);
 
-    std::string status = g_presets.status.empty()
-        ? "Use the mouse wheel over a list to scroll. Unsaved changes are marked with *."
-        : g_presets.status;
+    bool has_status = !g_presets.status.empty();
+    std::string status = has_status
+        ? g_presets.status
+        : "Use the mouse wheel over a list to scroll. Unsaved changes are marked with *.";
     g_host->text(dc, status, 20, 526, 640, 20,
                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                 *g_host->small_font, g_presets.status.empty() ? theme.text2 : theme.text);
+                 has_status ? *g_host->small_bold_font : *g_host->small_font,
+                 has_status ? theme.accent : theme.text2);
 }
 
 static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -411,11 +551,27 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_MOUSEMOVE: {
         int x = g_host->logical_x((short)LOWORD(lp));
         int y = g_host->logical_x((short)HIWORD(lp));
+        if (g_presets.profile_scroll_dragging || g_presets.history_scroll_dragging) {
+            if (g_presets.profile_scroll_dragging)
+                g_presets.profile_scroll =
+                    preset_scroll_from_y(y, (int)g_presets.profile_rows.size());
+            if (g_presets.history_scroll_dragging)
+                g_presets.history_scroll =
+                    preset_scroll_from_y(y, (int)g_presets.history.size());
+            presetwin_clamp_scroll();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
         TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
         TrackMouseEvent(&tme);
         int slot = preset_slot_at(x, y, kPresetLeftX, kPresetLeftW);
-        int hp = (slot >= 0 && g_presets.profile_scroll + slot < (int)g_host->profiles->size())
-                     ? g_presets.profile_scroll + slot : -1;
+        int hp = -1;
+        if (slot >= 0) {
+            int idx = g_presets.profile_scroll + slot;
+            if (idx < (int)g_presets.profile_rows.size() &&
+                !g_presets.profile_rows[(size_t)idx].header)
+                hp = idx;
+        }
         if (g_presets.pressed_profile >= 0 && hp != g_presets.pressed_profile)
             hp = -1;
         int hslot = preset_slot_at(x, y, kPresetRightX, kPresetRightW);
@@ -453,6 +609,22 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
+        int pcount = (int)g_presets.profile_rows.size();
+        int hcount = (int)g_presets.history.size();
+        if (preset_scrollbar_hit(x, y, pcount, kPresetScrollX)) {
+            g_presets.profile_scroll_dragging = true;
+            g_presets.profile_scroll = preset_scroll_from_y(y, pcount);
+            SetCapture(hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        if (preset_scrollbar_hit(x, y, hcount, kPresetHistoryScrollX)) {
+            g_presets.history_scroll_dragging = true;
+            g_presets.history_scroll = preset_scroll_from_y(y, hcount);
+            SetCapture(hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
         int btn = preset_btn_at(x, y);
         if (btn != 0) {
             bool disabled = preset_btn_disabled(*g_host->profile, btn);
@@ -464,11 +636,15 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
         int slot = preset_slot_at(x, y, kPresetLeftX, kPresetLeftW);
-        if (slot >= 0 && g_presets.profile_scroll + slot < (int)g_host->profiles->size()) {
-            g_presets.pressed_profile = g_presets.profile_scroll + slot;
-            SetCapture(hwnd);
-            InvalidateRect(hwnd, nullptr, FALSE);
-            return 0;
+        if (slot >= 0) {
+            int idx = g_presets.profile_scroll + slot;
+            if (idx < (int)g_presets.profile_rows.size() &&
+                !g_presets.profile_rows[(size_t)idx].header) {
+                g_presets.pressed_profile = idx;
+                SetCapture(hwnd);
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
         }
         int hslot = preset_slot_at(x, y, kPresetRightX, kPresetRightW);
         if (hslot >= 0 && g_presets.history_scroll + hslot < (int)g_presets.history.size()) {
@@ -481,12 +657,31 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONUP: {
         int x = g_host->logical_x((short)LOWORD(lp));
         int y = g_host->logical_x((short)HIWORD(lp));
+        if (g_presets.profile_scroll_dragging || g_presets.history_scroll_dragging) {
+            if (g_presets.profile_scroll_dragging)
+                g_presets.profile_scroll =
+                    preset_scroll_from_y(y, (int)g_presets.profile_rows.size());
+            if (g_presets.history_scroll_dragging)
+                g_presets.history_scroll =
+                    preset_scroll_from_y(y, (int)g_presets.history.size());
+            g_presets.profile_scroll_dragging = false;
+            g_presets.history_scroll_dragging = false;
+            presetwin_clamp_scroll();
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
         bool close_click = g_presets.close_pressed && preset_close_hit(x, y);
         int btn = g_presets.pressed_btn;
         bool btn_click = btn != 0 && preset_btn_at(x, y) == btn;
         int prof = g_presets.pressed_profile;
-        bool prof_click = prof >= 0 && preset_slot_at(x, y, kPresetLeftX, kPresetLeftW) >= 0 &&
-                          g_presets.profile_scroll + preset_slot_at(x, y, kPresetLeftX, kPresetLeftW) == prof;
+        int pslot = preset_slot_at(x, y, kPresetLeftX, kPresetLeftW);
+        bool prof_click = prof >= 0 && pslot >= 0 &&
+                          g_presets.profile_scroll + pslot == prof &&
+                          prof < (int)g_presets.profile_rows.size() &&
+                          !g_presets.profile_rows[(size_t)prof].header &&
+                          g_presets.profile_rows[(size_t)prof].profile_index >= 0;
         int hist = g_presets.pressed_history;
         bool hist_click = hist >= 0 && preset_slot_at(x, y, kPresetRightX, kPresetRightW) >= 0 &&
                           g_presets.history_scroll + preset_slot_at(x, y, kPresetRightX, kPresetRightW) == hist;
@@ -519,10 +714,13 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             presetwin_reload();
             if (*g_host->main_hwnd)
                 InvalidateRect(*g_host->main_hwnd, nullptr, FALSE);
-        } else if (prof_click && prof < (int)g_host->profiles->size()) {
-            select_profile(*g_host->main_hwnd, (*g_host->profiles)[(size_t)prof]);
-            g_presets.status = "Applied preset: " + *g_host->profile;
-            presetwin_reload();
+        } else if (prof_click) {
+            int profile_index = g_presets.profile_rows[(size_t)prof].profile_index;
+            if (profile_index >= 0 && profile_index < (int)g_host->profiles->size()) {
+                select_profile(*g_host->main_hwnd, (*g_host->profiles)[(size_t)profile_index]);
+                g_presets.status = "Applied preset: " + *g_host->profile;
+                presetwin_reload();
+            }
         } else if (hist_click && hist < (int)g_presets.history.size()) {
             apply_history_file(*g_host->main_hwnd, g_presets.history[(size_t)hist].path);
             g_presets.status = "History snapshot loaded - Save to keep";
@@ -538,6 +736,8 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_presets.pressed_history = -1;
         g_presets.pressed_btn = 0;
         g_presets.close_pressed = false;
+        g_presets.profile_scroll_dragging = false;
+        g_presets.history_scroll_dragging = false;
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     case WM_MOUSEWHEEL: {

@@ -1,6 +1,7 @@
 #include "presets_logic.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
@@ -54,6 +55,50 @@ int preset_clamp_scroll(int count, int scroll)
     return scroll;
 }
 
+bool preset_scrollbar_hit(int x, int y, int count, int scroll_x)
+{
+    return count > kPresetVisibleRows &&
+           preset_point_in(x, y, scroll_x - 4, kPresetScrollTop,
+                           scroll_x + kPresetScrollW + 4, kPresetScrollTop + kPresetScrollH);
+}
+
+int preset_scroll_thumb_h(int count)
+{
+    if (count <= kPresetVisibleRows)
+        return kPresetScrollH;
+    int h = kPresetScrollH * kPresetVisibleRows / count;
+    if (h < 28)
+        h = 28;
+    if (h > kPresetScrollH)
+        h = kPresetScrollH;
+    return h;
+}
+
+int preset_scroll_thumb_y(int count, int scroll)
+{
+    int range = count - kPresetVisibleRows;
+    if (range <= 0)
+        return kPresetScrollTop;
+    int travel = kPresetScrollH - preset_scroll_thumb_h(count);
+    return kPresetScrollTop + (travel * scroll + range / 2) / range;
+}
+
+int preset_scroll_from_y(int y, int count)
+{
+    int range = count - kPresetVisibleRows;
+    if (range <= 0)
+        return 0;
+    int thumb_h = preset_scroll_thumb_h(count);
+    int travel = kPresetScrollH - thumb_h;
+    if (travel <= 0)
+        return 0;
+    int pos = y - kPresetScrollTop - thumb_h / 2;
+    if (pos < 0) pos = 0;
+    if (pos > travel) pos = travel;
+    int scroll = (pos * range + travel / 2) / travel;
+    return preset_clamp_scroll(count, scroll);
+}
+
 std::vector<PresetHistoryEntry> build_preset_history(const std::string& profile,
                                                      const std::vector<std::string>& paths,
                                                      int max_entries)
@@ -94,6 +139,77 @@ void sort_profile_names(std::vector<std::string>& names)
     } else {
         names.insert(names.begin(), "Default");
     }
+}
+
+void sort_profile_names_sectioned(std::vector<std::string>& names, std::vector<char>& user_flags)
+{
+    size_t n = names.size();
+    if (user_flags.size() != n)
+        user_flags.resize(n, 0);
+    std::vector<size_t> user_idx, default_idx;
+    for (size_t i = 0; i < n; i++) {
+        if (user_flags[i])
+            user_idx.push_back(i);
+        else
+            default_idx.push_back(i);
+    }
+    auto cmp_name = [&names](size_t a, size_t b) {
+        return _stricmp(names[a].c_str(), names[b].c_str()) < 0;
+    };
+    std::sort(user_idx.begin(), user_idx.end(), cmp_name);
+    std::sort(default_idx.begin(), default_idx.end(), cmp_name);
+    for (size_t i = 0; i < default_idx.size(); i++) {
+        if (names[default_idx[i]] == "Default") {
+            std::rotate(default_idx.begin(), default_idx.begin() + (ptrdiff_t)i, default_idx.begin() + (ptrdiff_t)i + 1);
+            break;
+        }
+    }
+    std::vector<std::string> new_names;
+    std::vector<char> new_flags;
+    new_names.reserve(n);
+    new_flags.reserve(n);
+    for (size_t i : user_idx) {
+        new_names.push_back(names[i]);
+        new_flags.push_back(1);
+    }
+    for (size_t i : default_idx) {
+        new_names.push_back(names[i]);
+        new_flags.push_back(0);
+    }
+    names.swap(new_names);
+    user_flags.swap(new_flags);
+}
+
+std::vector<PresetListRow> build_preset_rows(const std::vector<std::string>& profiles,
+                                             const std::vector<char>& user_flags)
+{
+    int user_count = 0;
+    for (size_t i = 0; i < profiles.size(); i++) {
+        if (i < user_flags.size() && user_flags[i])
+            user_count++;
+    }
+    int default_count = (int)profiles.size() - user_count;
+    std::vector<PresetListRow> rows;
+    rows.reserve(profiles.size() + 2);
+    if (user_count > 0) {
+        char label[64];
+        snprintf(label, sizeof(label), "YOUR PRESETS (%d)", user_count);
+        rows.push_back({ true, label, -1 });
+        for (size_t i = 0; i < profiles.size(); i++) {
+            if (i < user_flags.size() && user_flags[i])
+                rows.push_back({ false, profiles[i], (int)i });
+        }
+    }
+    if (default_count > 0) {
+        char label[64];
+        snprintf(label, sizeof(label), "DEFAULT PRESETS (%d)", default_count);
+        rows.push_back({ true, label, -1 });
+        for (size_t i = 0; i < profiles.size(); i++) {
+            if (!(i < user_flags.size() && user_flags[i]))
+                rows.push_back({ false, profiles[i], (int)i });
+        }
+    }
+    return rows;
 }
 
 void sort_history_file_names(std::vector<std::wstring>& names)
