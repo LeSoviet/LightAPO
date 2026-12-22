@@ -31,6 +31,8 @@ static const int PA_SAVE_AS = 2;
 static const int PA_RENAME = 3;
 static const int PA_DELETE = 4;
 
+enum class PresetActionResult { Done, Cancelled, Failed };
+
 struct PresetListRow {
     bool header = false;
     std::string label;
@@ -40,6 +42,8 @@ struct PresetListRow {
 bool preset_close_hit(int x, int y);
 int preset_btn_at(int x, int y);
 bool preset_btn_disabled(const std::string& profile, int btn);
+// Feedback for the presets window; error is shown only when the action failed.
+std::string preset_action_status(int btn, PresetActionResult result, const std::string& error);
 int preset_slot_at(int x, int y, int list_x, int list_w);
 int preset_clamp_scroll(int count, int scroll);
 bool preset_scrollbar_hit(int x, int y, int count, int scroll_x);

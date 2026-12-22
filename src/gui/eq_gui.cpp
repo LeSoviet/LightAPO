@@ -1060,10 +1060,10 @@ static bool prompt_alert(HWND owner, const char* title, const char* message)
     return run_prompt(owner, title, message, "", false, "OK", true, nullptr);
 }
 
-static void action_save_preset(HWND hwnd)
+static PresetActionResult action_save_preset(HWND hwnd)
 {
     if (g_profile.empty())
-        return;
+        return PresetActionResult::Cancelled;
     KillTimer(hwnd, TIMER_SAVE);
     g_save_pending = false;
     if (g_unsaved)
@@ -1075,36 +1075,36 @@ static void action_save_preset(HWND hwnd)
         g_unsaved = false;
     set_status(ok ? "Preset saved" : "Could not save preset");
     InvalidateRect(hwnd, nullptr, FALSE);
+    return ok ? PresetActionResult::Done : PresetActionResult::Failed;
 }
 
-static void action_save_prompt(HWND hwnd)
+static PresetActionResult action_save_prompt(HWND hwnd)
 {
     if (g_profile.empty())
-        return;
+        return PresetActionResult::Cancelled;
     std::string raw;
     if (!prompt_text(hwnd, "Save preset", "Preset name:", g_profile.c_str(), &raw))
-        return;
+        return PresetActionResult::Cancelled;
     std::string name;
     const char* err = "Invalid preset name";
     if (!valid_preset_name(raw, &name, &err)) {
         set_status(err);
         InvalidateRect(hwnd, nullptr, FALSE);
-        return;
+        return PresetActionResult::Failed;
     }
     if (_stricmp(name.c_str(), g_profile.c_str()) == 0) {
-        action_save_preset(hwnd);
-        return;
+        return action_save_preset(hwnd);
     }
     if (profile_exists(name)) {
         if (name == "Default") {
             set_status("Preset already exists");
             InvalidateRect(hwnd, nullptr, FALSE);
-            return;
+            return PresetActionResult::Failed;
         }
         char q[320];
         snprintf(q, sizeof(q), "Preset \"%s\" already exists. Overwrite?", name.c_str());
         if (!prompt_confirm(hwnd, "Overwrite preset", q, "Overwrite"))
-            return;
+            return PresetActionResult::Cancelled;
     }
     KillTimer(hwnd, TIMER_SAVE);
     g_save_pending = false;
@@ -1113,7 +1113,7 @@ static void action_save_prompt(HWND hwnd)
     if (!save_profile_file(name, g_cfg)) {
         set_status("Could not save preset");
         InvalidateRect(hwnd, nullptr, FALSE);
-        return;
+        return PresetActionResult::Failed;
     }
     g_profile = name;
     g_unsaved = false;
@@ -1124,31 +1124,32 @@ static void action_save_prompt(HWND hwnd)
     snprintf(buf, sizeof(buf), "Preset saved: %s", name.c_str());
     set_status(buf);
     InvalidateRect(hwnd, nullptr, FALSE);
+    return PresetActionResult::Done;
 }
 
-static void action_save_as(HWND hwnd)
+static PresetActionResult action_save_as(HWND hwnd)
 {
     std::string initial = (g_profile.empty() || g_profile == "Default") ? "New preset" : g_profile;
     std::string raw;
     if (!prompt_text(hwnd, "Save preset", "Preset name:", initial.c_str(), &raw))
-        return;
+        return PresetActionResult::Cancelled;
     std::string name;
     const char* err = "Invalid preset name";
     if (!valid_preset_name(raw, &name, &err)) {
         set_status(err);
         InvalidateRect(hwnd, nullptr, FALSE);
-        return;
+        return PresetActionResult::Failed;
     }
     if (profile_exists(name)) {
         if (name == "Default") {
             set_status("Preset already exists");
             InvalidateRect(hwnd, nullptr, FALSE);
-            return;
+            return PresetActionResult::Failed;
         }
         char q[320];
         snprintf(q, sizeof(q), "Preset \"%s\" already exists. Overwrite?", name.c_str());
         if (!prompt_confirm(hwnd, "Overwrite preset", q, "Overwrite"))
-            return;
+            return PresetActionResult::Cancelled;
     }
     KillTimer(hwnd, TIMER_SAVE);
     g_save_pending = false;
@@ -1157,7 +1158,7 @@ static void action_save_as(HWND hwnd)
     if (!save_profile_file(name, g_cfg)) {
         set_status("Could not save preset");
         InvalidateRect(hwnd, nullptr, FALSE);
-        return;
+        return PresetActionResult::Failed;
     }
     g_profile = name;
     g_unsaved = false;
@@ -1168,38 +1169,39 @@ static void action_save_as(HWND hwnd)
     snprintf(buf, sizeof(buf), "Preset saved: %s", name.c_str());
     set_status(buf);
     InvalidateRect(hwnd, nullptr, FALSE);
+    return PresetActionResult::Done;
 }
 
-static void action_rename_preset(HWND hwnd)
+static PresetActionResult action_rename_preset(HWND hwnd)
 {
     if (g_profile == "Default") {
         set_status("Default preset cannot be renamed");
         InvalidateRect(hwnd, nullptr, FALSE);
-        return;
+        return PresetActionResult::Failed;
     }
     std::string raw;
     if (!prompt_text(hwnd, "Rename preset", "New preset name:", g_profile.c_str(), &raw))
-        return;
+        return PresetActionResult::Cancelled;
     std::string name;
     const char* err = "Invalid preset name";
     if (!valid_preset_name(raw, &name, &err)) {
         set_status(err);
         InvalidateRect(hwnd, nullptr, FALSE);
-        return;
+        return PresetActionResult::Failed;
     }
     if (name == g_profile)
-        return;
+        return PresetActionResult::Cancelled;
     if (_stricmp(name.c_str(), "Default") == 0 || profile_exists(name)) {
         set_status("Preset already exists");
         InvalidateRect(hwnd, nullptr, FALSE);
-        return;
+        return PresetActionResult::Failed;
     }
     wchar_t old_path[MAX_PATH], new_path[MAX_PATH];
     if (!profile_path_for(g_profile, old_path) || !profile_path_for(name, new_path) ||
         !MoveFileExW(old_path, new_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         set_status("Could not rename preset");
         InvalidateRect(hwnd, nullptr, FALSE);
-        return;
+        return PresetActionResult::Failed;
     }
     g_profile = name;
     scan_profile_dir();
@@ -1208,26 +1210,27 @@ static void action_rename_preset(HWND hwnd)
     snprintf(buf, sizeof(buf), "Preset renamed: %s", name.c_str());
     set_status(buf);
     InvalidateRect(hwnd, nullptr, FALSE);
+    return PresetActionResult::Done;
 }
 
-static void action_delete_preset(HWND hwnd)
+static PresetActionResult action_delete_preset(HWND hwnd)
 {
     if (g_profile == "Default") {
         set_status("Default preset cannot be deleted");
         InvalidateRect(hwnd, nullptr, FALSE);
-        return;
+        return PresetActionResult::Failed;
     }
     std::string del = g_profile;
     char q[320];
     snprintf(q, sizeof(q), "Delete preset \"%s\"?", del.c_str());
     if (!prompt_confirm(hwnd, "Delete preset", q, "Delete"))
-        return;
+        return PresetActionResult::Cancelled;
     snapshot_profile(del);
     wchar_t path[MAX_PATH];
     if (!profile_path_for(del, path) || !DeleteFileW(path)) {
         set_status("Could not delete preset");
         InvalidateRect(hwnd, nullptr, FALSE);
-        return;
+        return PresetActionResult::Failed;
     }
     scan_profile_dir();
     g_profile = profile_exists("Default") ? "Default"
@@ -1250,6 +1253,7 @@ static void action_delete_preset(HWND hwnd)
     snprintf(buf, sizeof(buf), "Preset deleted: %s", del.c_str());
     set_status(buf);
     InvalidateRect(hwnd, nullptr, FALSE);
+    return PresetActionResult::Done;
 }
 
 static void handle_profile_cmd(HWND hwnd, int cmd)
@@ -5118,6 +5122,7 @@ static void bind_presets_host()
     host.title_bar = apply_title_bar;
     host.invalidate = [](HWND hwnd) { InvalidateRect(hwnd, nullptr, FALSE); };
     host.set_status = set_status;
+    host.last_status = g_status;
     host.log = log_line;
     host.write_engine_config = write_engine_config;
     host.save_prompt = action_save_prompt;

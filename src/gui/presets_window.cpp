@@ -240,14 +240,14 @@ void init_profiles()
     }
 }
 
-void select_profile(HWND hwnd, const std::string& name)
+bool select_profile(HWND hwnd, const std::string& name)
 {
     LightEqConfig cfg;
     if (!load_profile_file(name, &cfg)) {
         g_host->log("profile load failed: %s", name.c_str());
         g_host->set_status("Could not load profile");
         g_host->invalidate(hwnd);
-        return;
+        return false;
     }
     KillTimer(hwnd, g_host->save_timer);
     *g_host->save_pending = false;
@@ -257,7 +257,8 @@ void select_profile(HWND hwnd, const std::string& name)
     *g_host->profile = name;
     *g_host->unsaved = false;
     save_active_profile_name();
-    if (g_host->write_engine_config()) {
+    bool ok = g_host->write_engine_config();
+    if (ok) {
         char buf[160];
         snprintf(buf, sizeof(buf), "Profile: %s", name.c_str());
         g_host->set_status(buf);
@@ -265,6 +266,7 @@ void select_profile(HWND hwnd, const std::string& name)
         g_host->set_status("Could not write config.txt");
     }
     g_host->invalidate(hwnd);
+    return ok;
 }
 
 static void history_dir_w(const std::string& profile, wchar_t* out, int cch)
@@ -334,14 +336,14 @@ void list_history_files(const std::string& profile)
     }
 }
 
-void apply_history_file(HWND hwnd, const std::string& path)
+bool apply_history_file(HWND hwnd, const std::string& path)
 {
     std::wstring wpath = g_host->utf8_to_wide(path);
     LightEqConfig cfg;
     if (wpath.empty() || !load_lighteq_config(wpath.c_str(), &cfg)) {
         g_host->set_status("Could not load history");
         g_host->invalidate(hwnd);
-        return;
+        return false;
     }
     bool enabled = g_host->cfg->enabled;
     *g_host->cfg = cfg;
@@ -349,11 +351,13 @@ void apply_history_file(HWND hwnd, const std::string& path)
     *g_host->unsaved = true;
     KillTimer(hwnd, g_host->save_timer);
     *g_host->save_pending = false;
-    if (g_host->write_engine_config())
+    bool ok = g_host->write_engine_config();
+    if (ok)
         g_host->set_status("History loaded - Save to keep");
     else
         g_host->set_status("Could not write config.txt");
     g_host->invalidate(hwnd);
+    return ok;
 }
 
 struct PresetsWindowState {
@@ -697,19 +701,16 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (btn_click) {
             g_presets.status.clear();
-            if (btn == PA_SAVE) {
-                g_host->save_prompt(hwnd);
-                g_presets.status = "Preset saved";
-            } else if (btn == PA_SAVE_AS) {
-                g_host->save_as(hwnd);
-                g_presets.status = "Preset saved";
-            } else if (btn == PA_RENAME) {
-                g_host->rename_preset(hwnd);
-                g_presets.status = "Preset renamed";
-            } else if (btn == PA_DELETE) {
-                g_host->delete_preset(hwnd);
-                g_presets.status = "Preset deleted";
-            }
+            PresetActionResult result = PresetActionResult::Cancelled;
+            if (btn == PA_SAVE)
+                result = g_host->save_prompt(hwnd);
+            else if (btn == PA_SAVE_AS)
+                result = g_host->save_as(hwnd);
+            else if (btn == PA_RENAME)
+                result = g_host->rename_preset(hwnd);
+            else if (btn == PA_DELETE)
+                result = g_host->delete_preset(hwnd);
+            g_presets.status = preset_action_status(btn, result, g_host->last_status);
             scan_profile_dir();
             presetwin_reload();
             if (*g_host->main_hwnd)
@@ -717,13 +718,17 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         } else if (prof_click) {
             int profile_index = g_presets.profile_rows[(size_t)prof].profile_index;
             if (profile_index >= 0 && profile_index < (int)g_host->profiles->size()) {
-                select_profile(*g_host->main_hwnd, (*g_host->profiles)[(size_t)profile_index]);
-                g_presets.status = "Applied preset: " + *g_host->profile;
+                bool ok = select_profile(*g_host->main_hwnd,
+                                         (*g_host->profiles)[(size_t)profile_index]);
+                g_presets.status = ok ? "Applied preset: " + *g_host->profile
+                                      : std::string(g_host->last_status);
                 presetwin_reload();
             }
         } else if (hist_click && hist < (int)g_presets.history.size()) {
-            apply_history_file(*g_host->main_hwnd, g_presets.history[(size_t)hist].path);
-            g_presets.status = "History snapshot loaded - Save to keep";
+            bool ok = apply_history_file(*g_host->main_hwnd,
+                                         g_presets.history[(size_t)hist].path);
+            g_presets.status = ok ? "History snapshot loaded - Save to keep"
+                                  : g_host->last_status;
             presetwin_reload();
             if (*g_host->main_hwnd)
                 InvalidateRect(*g_host->main_hwnd, nullptr, FALSE);
