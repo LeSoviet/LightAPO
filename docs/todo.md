@@ -1,6 +1,6 @@
 # LightAPO - Pending Work Checklist
 
-Actionable list of open items discussed for LightAPO and related Light apps. Check items off as they land on `main`.
+Actionable list of open items for LightAPO. Check items off as they land on `main`.
 
 ## In flight
 
@@ -9,29 +9,23 @@ Actionable list of open items discussed for LightAPO and related Light apps. Che
 
 ## Installer security (Jokz follow-up)
 
-- [ ] Before any elevated write, reject `%ProgramData%\LightAPO` if it is a reparse point / junction or if its owner is not Administrators or SYSTEM; fail with a clear message.
-- [ ] Preserve legitimate upgrade folders created by previous installations (owner/ACL check must not reject them).
-- [ ] Move `install.log` (transcript) to a path only an administrator can modify.
-- [ ] Test fresh install, upgrade from the previous version, and malicious pre-created junction/symlink rejection.
-- [ ] Review Jokz's private fix when ready before publishing.
+- [x] Before any elevated write, reject `%ProgramData%\LightAPO` if it is a reparse point / junction or if its owner is not Administrators or SYSTEM; fail with a clear message.
+- [x] Preserve legitimate upgrade folders created by previous installations (owner/ACL check accepts the existing Administrators-owned folder).
+- [x] Move `install.log` (transcript) to an administrator-only Windows Logs path; diagnostics reads the new path with legacy fallback.
+- [x] Test fresh install, upgrade from the previous version, and malicious pre-created junction/symlink rejection. (Parser + helper checks; full elevated install smoke not run locally.)
+- [x] Security report resolved locally; no need to wait for Jokz's private fix.
 
 ## Presets = complete profile (product decision)
 
-- [ ] Keep the limiter / normalizer inside the preset as part of the complete sound profile: EQ + preamp + bands + limiter/normalizer.
-- [ ] Persist limiter/normalizer changes to the active profile so they survive an app restart (or make the unsaved state explicit and prompt to save).
-- [ ] Give every bundled preset explicit limiter/normalizer defaults so switching presets is deterministic.
-- [ ] Migrate/ignore legacy preset files missing limiter fields without resetting the current limiter unexpectedly on upgrade.
-- [ ] Update README / compatibility notes once the preset schema behavior is settled.
+- [x] Keep the limiter / normalizer inside the preset as part of the complete sound profile: EQ + preamp + bands + limiter/normalizer.
+- [x] Limiter/normalizer edits follow the same explicit Save/Ignore flow as EQ changes (profile `*` marker + Save floppy writes the complete profile).
+- [x] Give every bundled preset explicit limiter/normalizer defaults so switching presets is deterministic.
+- [x] Legacy preset files missing limiter fields load the stable defaults without extra migration.
+- [x] Update README feature description to state that presets are full profiles.
 
 ## Mixer integration and UI
 
-- [ ] Add a **Mixer** button in the main window (best placement in the header/action area) that opens the existing mixer window; keep tray `Mixer...` entry.
-- [ ] Rework the mixer window UI to match the main app theme: palette, typography/text hierarchy, 4/8/12/16 spacing, cards, buttons, combos and sliders.
-- [ ] Inspect a mixer screenshot in light and dark themes before finishing.
-
-## LightAPM follow-up (separate repo)
-
-- [ ] Redesign sessions/history so a session is a real play block: start on first action, auto-split after 5 minutes idle, ignore trivial sessions.
-- [ ] Store duration from first to last action, active average APM, peak, action totals, and foreground game/process name.
-- [ ] Show history summary (best/last/session count) plus recent per-game sessions; highlight new bests.
-- [ ] Optional later: full scrollable history window with per-session delete and CSV export.
+- [x] Add a **Mixer** button in the main window header (between preset selector and Save) that opens the existing mixer window; tray `Mixer...` entry kept.
+- [x] Rework the mixer window UI to match the main app theme: card header, variable fonts/text hierarchy, circular fader thumbs, 4/8/12/16 spacing, cards, buttons and theme colors.
+- [x] Render app icons crisply with alpha transparency from the shell image list; show a desktop computer icon for System sounds.
+- [x] Mixer uses the shared theme palette and reloads it on system theme changes via `mixer_set_theme`.

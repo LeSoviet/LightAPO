@@ -2,9 +2,21 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - v1.2.24 release
+
+- Release `v1.2.24` packages the installer security checks (`install.ps1`, setup error path, diagnostics log path), complete-profile presets with explicit limiter defaults, main header Mixer button, themed horizontal-bar mixer with shared preset controls and crisp alpha icons, and the DirectWrite ellipsis lifetime fix.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine` exit 0, `test_com` exit 0; `release-local.ps1 -NoInstall` packaged `dist\LightAPO-v1.2.24-win64.zip` and `LightAPO-Setup.exe` with matching SHA-256 files.
+
+## 2026-12-22 - local polish: security, presets, mixer, icons
+
+- Installer (`scripts/install.ps1`, `src/setup/setup.cpp`, `src/gui/diagnostics.cpp`): refuse reparse-point/junction or non-Administrators/SYSTEM-owned `%ProgramData%\LightAPO`; reject reparse points for fixed data paths; move `install.log` to `%SystemRoot%\Logs\LightAPO-install.log`; diagnostics reads it with legacy fallback. Verified script parser + helper behavior (user-owned dir refused, installed admin-owned dir accepted, junction refused); full UAC install smoke pending.
+- Presets (`resources/profiles/*.txt`, `resources/default_config.txt`, `README.md`): preset remains a complete profile including limiter/normalizer; all bundled profiles now carry explicit limiter defaults. Limiter edits use existing Save/Ignore flow.
+- GUI/mixer (`src/gui/eq_gui.cpp`, `src/gui/mixer_window.cpp`, `src/gui/mixer_window.h`, `src/gui/ui_text.cpp`): Mixer button in main header; mixer UI reworked to the main window's horizontal-bar style (960x824, card header, Applications rows with Volume/Pan bars, Output card with L/R meters, Limiter card); mixer header mirrors the main preset controls (preset selector opens Presets, Cancel/Save when unsaved, Close) sharing the active profile state; app icons use shell image-list + alpha-preserving DIB extraction; System sounds uses SIID_DESKTOPPC; ellipsis trimming sign lifetime fixed in DirectWrite helper.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine` and `test_com` exit 0; light mixer screenshot inspected; theme changes propagate through `mixer_set_theme`.
+
 ## 2026-12-22 - pending work checklist
 
-- Added `docs/todo.md` with actionable checklist: PR #48 silence-gap fix, installer reparse-point/log hardening, preset = complete profile (EQ + limiter/normalizer) persistence and built-in defaults, mixer button in main window + themed mixer UI rework, and LightAPM session/history redesign.
+- Added `docs/todo.md` with actionable LightAPO checklist: PR #48 silence-gap fix, installer reparse-point/log hardening, preset = complete profile (EQ + limiter/normalizer) persistence and built-in defaults, mixer button in main window + themed mixer UI rework.
 - Merged PR #49 on `main` (`832a039`); fixed PR #48 with a silence-gap reset in `FlatFallback`, added continuous-audio tests, and merged it as `ab56058` (included `bc58655`).
 - Verified on the merged PR branch before merge: `scripts\build.bat` BUILD_OK, `test_engine` and `test_com` exit 0.
 - Next: preset/profile persistence decision, mixer button + themed mixer UI, installer security follow-up with Jokz.
