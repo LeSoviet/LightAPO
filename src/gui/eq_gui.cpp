@@ -2756,6 +2756,8 @@ static std::string build_diagnostics_report()
                 g_mic_available ? "yes" : "no",
                 g_realtek_detected ? (rtk_popup_disabled() ? "yes" : "no") : "n/a",
                 (int)g_conn_pins.size());
+    append_line(out, "PinConfigOverrideVerbs key: %s",
+                rtk_pin_config_present() ? "present" : "missing");
     if (g_mic_format_ok)
         append_line(out, "Mic format: %d Hz %d-bit %d ch | mic boost: %.1f dB",
                     g_mic_format.sample_rate, g_mic_format.bits, g_mic_format.channels,
@@ -5276,7 +5278,10 @@ static void paint_connectors(HDC dc)
     draw_text(dc, "Front Panel", 480, kConnRetaskCardY + 36, 300, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
     if (g_conn_pins.empty()) {
-        draw_text(dc, "No retaskable connectors detected", 44, kConnRetaskCardY + 72, 840, 20,
+        const char* msg = g_realtek_detected
+            ? "Jack information is unavailable on this audio driver"
+            : "No Realtek audio driver detected";
+        draw_text(dc, msg, 44, kConnRetaskCardY + 72, 840, 20,
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text2);
     }
     for (int i = 0; i < (int)g_conn_pins.size(); i++) {
