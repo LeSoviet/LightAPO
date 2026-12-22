@@ -143,20 +143,6 @@ $renderRoot = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\R
 $endpoints = @(Get-ChildItem $renderRoot | Where-Object {
     Test-Path (Join-Path $_.PSPath "FxProperties")
 })
-$hasExistingTarget = $false
-foreach ($ep in $endpoints) {
-    $key = Get-Item (Join-Path $ep.PSPath "FxProperties")
-    $names = $key.GetValueNames()
-    $v5 = if ($names -contains $SfxName) { [string]$key.GetValue($SfxName) } else { $null }
-    $v7 = if ($names -contains $EfxName) { [string]$key.GetValue($EfxName) } else { $null }
-    if ($v5 -and $v5.StartsWith("!")) { $v5 = $null }
-    if ($v7 -and $v7.StartsWith("!")) { $v7 = $null }
-    if (($v5 -ieq $EqPreClsid) -or ($v7 -ieq $EqPostClsid) -or ($v7 -ieq $ApoClsid)) {
-        $hasExistingTarget = $true
-        break
-    }
-}
-
 $changed = 0
 foreach ($ep in $endpoints) {
     $guid = $ep.PSChildName
@@ -170,11 +156,10 @@ foreach ($ep in $endpoints) {
 
     $isEqualizer = ($v5 -ieq $EqPreClsid) -or ($v7 -ieq $EqPostClsid)
     $isOurs = ($v7 -ieq $ApoClsid)
-    $isActive = $false
-    if (-not $hasExistingTarget) {
-        $state = (Get-ItemProperty $ep.PSPath -ErrorAction SilentlyContinue).DeviceState
-        $isActive = ($state -eq 1)
-    }
+    # Configure previously managed endpoints and any endpoint that is active now, so
+    # re-running Setup after connecting new headphones/HDMI attaches the APO to them.
+    $state = (Get-ItemProperty $ep.PSPath -ErrorAction SilentlyContinue).DeviceState
+    $isActive = ($state -eq 1)
     if (-not $isEqualizer -and -not $isOurs -and -not $isActive) { continue }
 
     $modesHad = $names -contains $EfxModesName
