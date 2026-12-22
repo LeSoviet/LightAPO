@@ -81,15 +81,15 @@ static std::wstring save_folder_wide()
     return folder;
 }
 
-static std::string wide_to_acp(const std::wstring& s)
+static std::string wide_to_utf8(const std::wstring& s)
 {
     if (s.empty())
         return std::string();
-    int n = WideCharToMultiByte(CP_ACP, 0, s.c_str(), (int)s.size(), nullptr, 0, nullptr, nullptr);
+    int n = WideCharToMultiByte(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0, nullptr, nullptr);
     if (n <= 0)
         return std::string();
     std::string out((size_t)n, '\0');
-    WideCharToMultiByte(CP_ACP, 0, s.c_str(), (int)s.size(), &out[0], n, nullptr, nullptr);
+    WideCharToMultiByte(CP_UTF8, 0, s.c_str(), (int)s.size(), &out[0], n, nullptr, nullptr);
     return out;
 }
 
@@ -862,12 +862,12 @@ void recorder_get_visualizer(RecorderVisualizer* out)
 std::string recorder_last_file()
 {
     std::lock_guard<std::mutex> lock(g_state_mutex);
-    return wide_to_acp(g_last_file);
+    return wide_to_utf8(g_last_file);
 }
 
 std::string recorder_save_folder()
 {
-    return wide_to_acp(save_folder_wide());
+    return wide_to_utf8(save_folder_wide());
 }
 
 std::wstring recorder_save_folder_wide()
