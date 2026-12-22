@@ -2,6 +2,14 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - v1.2.23 compatibility hardening release
+
+- Recorder (`src/gui/audio_recorder.cpp`): Media Foundation init failures now report the failed stage and HRESULT and mention installing the Media Feature Pack on Windows N/KN; MP3 flow unchanged.
+- APO (`src/apo/LightAPO.cpp`, `src/tests/test_com.cpp`): documented and asserted that `APOInitSystemEffects`/`2`/`3` share the endpoint-properties prefix; `Initialize` accepts SE2/SE3 sized data while keeping the Windows 10 legacy path. `test_com` covers SE2 and SE3 initialization.
+- GUI (`src/gui/eq_gui.cpp`): unavailable Realtek states clear stale control state, ignore hidden control hit tests, avoid writing Realtek settings, and show a driver hint on the Microphone page.
+- Docs (`README.md`): added compatibility/support matrix covering Windows 10 22H2/11 x64, N/KN Media Feature Pack, shared-mode-only APO/loopback, DRM, new endpoints, Realtek driver requirement, admin rights and the Windows 11 CAPX/`IAudioSystemEffects3` limitation.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine` exit 0, `test_com` exit 0 (including SE2/SE3 init). Tagged `v1.2.23` and published via Release workflow.
+
 ## 2026-12-22 - v1.2.21 release
 
 - Release `v1.2.21` via the `Release` CI workflow. Docs/rules follow-up: interaction-direction guidance in `AGENTS.md`/skills and this memory; binaries retain the v1.2.20 feature set with the version stamp updated.
