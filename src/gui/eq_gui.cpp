@@ -24,6 +24,7 @@ namespace Gdiplus { using std::min; using std::max; }
 
 #include "accessibility.h"
 #include "app_identity.h"
+#include "audio_devices.h"
 #include "config_format.h"
 #include "hit_test.h"
 #include "meter_shared.h"
@@ -715,11 +716,14 @@ static std::string wide_to_utf8(const std::wstring& w);
 static std::wstring utf8_to_wide(const std::string& s);
 static HWND g_main_hwnd = nullptr;
 
+static std::wstring g_meter_guid; // output whose meter is open
+
 static bool open_meter_shared()
 {
     if (g_meter)
         return true;
-    g_meter_file = CreateFileW(lighteq_meter_path(),
+    g_meter_guid = default_output_guid();
+    g_meter_file = CreateFileW(lighteq_meter_path_for_endpoint(g_meter_guid.c_str()).c_str(),
                                GENERIC_READ | GENERIC_WRITE,
                                FILE_SHARE_READ | FILE_SHARE_WRITE,
                                nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -759,6 +763,15 @@ static void close_meter_shared()
         CloseHandle(g_meter_file);
         g_meter_file = INVALID_HANDLE_VALUE;
     }
+}
+
+// The person may choose another output in Windows at any time.
+static void follow_default_output()
+{
+    if (g_meter && default_output_guid() == g_meter_guid)
+        return;
+    close_meter_shared();
+    open_meter_shared();
 }
 
 static bool save_atomic(const LightEqConfig& cfg)
@@ -5500,8 +5513,11 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == TIMER_CONFIG_WATCH) {
             check_external_config_change(hwnd);
             static int mixer_ticks = 0;
-            if (++mixer_ticks % 4 == 0)
+            if (++mixer_ticks % 4 == 0) {
                 mixer_service();
+                if (IsWindowVisible(hwnd) && !IsIconic(hwnd))
+                    follow_default_output();
+            }
             return 0;
         }
         if (wp == TIMER_RECORDER) {

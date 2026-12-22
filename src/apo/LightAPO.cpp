@@ -23,6 +23,7 @@
 
 #include "apo_engine.h"
 #include "config_format.h"
+#include "loudness.h"
 #include "meter_shared.h"
 
 // {71D47AA9-D7AF-41F5-AE25-1C079DF0E33A}
@@ -126,6 +127,12 @@ private:
     float meter_max_l_;
     float meter_max_r_;
     ULONGLONG meter_last_tick_;
+    double meter_ms_l_ = 0.0; // mean square
+    double meter_ms_r_ = 0.0;
+    LONG meter_max_reset_ = 0;
+    LONG meter_lufs_reset_ = 0;
+    LoudnessMeter loudness_;
+    std::wstring meter_path_;
 
     HANDLE flat_file_;
     HANDLE flat_map_;
@@ -294,7 +301,8 @@ void LightEqAPO::publish_flat(const float* frames, UINT32 frame_count, UINT32 ch
 void LightEqAPO::open_meter()
 {
     close_meter();
-    meter_file_ = CreateFileW(lighteq_meter_path(),
+    const std::wstring path = meter_path_.empty() ? std::wstring(lighteq_meter_path()) : meter_path_;
+    meter_file_ = CreateFileW(path.c_str(),
                               GENERIC_READ | GENERIC_WRITE,
                               FILE_SHARE_READ | FILE_SHARE_WRITE,
                               nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -327,6 +335,14 @@ void LightEqAPO::open_meter()
     meter_->update_tick = (LONG)GetTickCount();
     meter_->serial = 0;
     meter_->limiter_gr_bits = leqm_float_to_bits(0.0f);
+    meter_->rms_l_bits = 0;
+    meter_->rms_r_bits = 0;
+    meter_->lufs_short_bits = leqm_float_to_bits(LoudnessMeter::kSilence);
+    meter_->lufs_average_bits = leqm_float_to_bits(LoudnessMeter::kSilence);
+    meter_max_reset_ = meter_->max_reset;
+    meter_lufs_reset_ = meter_->lufs_reset;
+    loudness_.init(sample_rate_, channels_);
+    meter_ms_l_ = meter_ms_r_ = 0.0;
     meter_peak_l_ = 0.0f;
     meter_peak_r_ = 0.0f;
     meter_max_l_ = 0.0f;
@@ -340,6 +356,8 @@ void LightEqAPO::close_meter()
         meter_->active = 0;
         meter_->peak_l_bits = 0;
         meter_->peak_r_bits = 0;
+        meter_->rms_l_bits = 0;
+        meter_->rms_r_bits = 0;
         meter_->update_tick = (LONG)GetTickCount();
         UnmapViewOfFile(meter_);
         meter_ = nullptr;
@@ -359,12 +377,24 @@ void LightEqAPO::publish_meter(const float* frames, UINT32 frame_count, UINT32 c
     if (!meter_ || ch == 0)
         return;
 
+    if (meter_->max_reset != meter_max_reset_) {
+        meter_max_reset_ = meter_->max_reset;
+        meter_max_l_ = meter_max_r_ = 0.0f;
+    }
+    if (meter_->lufs_reset != meter_lufs_reset_) {
+        meter_lufs_reset_ = meter_->lufs_reset;
+        loudness_.reset();
+    }
+
     float pk_l = 0.0f, pk_r = 0.0f;
+    double sum_l = 0.0, sum_r = 0.0;
     if (!silent) {
         for (UINT32 i = 0; i < frame_count; i++) {
             const float* f = frames + (size_t)i * ch;
             float l = f[0] < 0 ? -f[0] : f[0];
             float r = (ch > 1) ? (f[1] < 0 ? -f[1] : f[1]) : l;
+            sum_l += (double)l * l;
+            sum_r += (double)r * r;
             if (l > pk_l) pk_l = l;
             if (r > pk_r) pk_r = r;
             for (UINT32 c = 2; c < ch; c++) {
@@ -373,6 +403,15 @@ void LightEqAPO::publish_meter(const float* frames, UINT32 frame_count, UINT32 c
                 if (v > pk_r) pk_r = v;
             }
         }
+    }
+
+    if (frame_count > 0) {
+        const double keep = std::exp(-(double)frame_count / (0.3 * sample_rate_));
+        meter_ms_l_ = meter_ms_l_ * keep + sum_l / frame_count * (1.0 - keep);
+        meter_ms_r_ = meter_ms_r_ * keep + sum_r / frame_count * (1.0 - keep);
+        if (!(meter_ms_l_ < 1e6)) meter_ms_l_ = 0.0;
+        if (!(meter_ms_r_ < 1e6)) meter_ms_r_ = 0.0;
+        loudness_.add(silent ? nullptr : frames, frame_count);
     }
 
     ULONGLONG now = GetTickCount64();
@@ -405,6 +444,10 @@ void LightEqAPO::publish_meter(const float* frames, UINT32 frame_count, UINT32 c
     else if (old_engine_)
         gr_db = old_engine_->current_limiter_gr_db();
     InterlockedExchange(&meter_->limiter_gr_bits, leqm_float_to_bits(gr_db));
+    InterlockedExchange(&meter_->rms_l_bits, leqm_float_to_bits((float)std::sqrt(meter_ms_l_)));
+    InterlockedExchange(&meter_->rms_r_bits, leqm_float_to_bits((float)std::sqrt(meter_ms_r_)));
+    InterlockedExchange(&meter_->lufs_short_bits, leqm_float_to_bits(loudness_.short_term()));
+    InterlockedExchange(&meter_->lufs_average_bits, leqm_float_to_bits(loudness_.integrated()));
     InterlockedExchange(&meter_->update_tick, (LONG)GetTickCount());
     InterlockedIncrement(&meter_->serial);
     meter_->magic = LIGHTEQ_METER_MAGIC;
@@ -502,6 +545,7 @@ HRESULT LightEqAPO::Initialize(UINT32 cbDataSize, BYTE* pbyData)
     have_file_stamp_ = false;
 
     flat_path_.clear();
+    meter_path_.clear();
     // Accept APOInitSystemEffects, APOInitSystemEffects2 and (when the SDK
     // defines it) APOInitSystemEffects3. Only the shared prefix is read here;
     // the base class validates the rest. Legacy initialization on Windows 10
@@ -513,8 +557,10 @@ HRESULT LightEqAPO::Initialize(UINT32 cbDataSize, BYTE* pbyData)
             PROPVARIANT pv;
             memset(&pv, 0, sizeof(pv));
             if (SUCCEEDED(se->pAPOEndpointProperties->GetValue(kPkeyAudioEndpointGuid, &pv)) &&
-                pv.vt == VT_LPWSTR && pv.pwszVal)
+                pv.vt == VT_LPWSTR && pv.pwszVal) {
                 flat_path_ = lighteq_flat_path_for_endpoint(pv.pwszVal);
+                meter_path_ = lighteq_meter_path_for_endpoint(pv.pwszVal);
+            }
             PropVariantClear(&pv);
         }
         HRESULT hr = CBaseAudioProcessingObject::Initialize(cbDataSize, pbyData);

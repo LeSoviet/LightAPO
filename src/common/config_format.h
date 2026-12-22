@@ -55,6 +55,7 @@ const wchar_t* lighteq_config_path();
 const wchar_t* lighteq_meter_path();
 const wchar_t* lighteq_flat_path();
 std::wstring lighteq_flat_path_for_endpoint(const wchar_t* endpoint_guid);
+std::wstring lighteq_meter_path_for_endpoint(const wchar_t* endpoint_guid);
 LightEqConfig default_lighteq_config();
 void clamp_lighteq_config(LightEqConfig* cfg);
 // "graphic_eq" is always what the engine plays, so any version of LightAPO can play any preset.

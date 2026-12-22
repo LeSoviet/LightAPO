@@ -14,9 +14,16 @@ struct LightEqMeterShared {
     volatile LONG update_tick;
     volatile LONG serial;
     volatile LONG limiter_gr_bits;
+    volatile LONG rms_l_bits;         // linear, about the last 300 ms
+    volatile LONG rms_r_bits;
+    volatile LONG lufs_short_bits;    // last 3 seconds; -200 = no value
+    volatile LONG lufs_average_bits;  // since the last reset
+    volatile LONG max_reset;          // the window adds 1 to ask for a reset
+    volatile LONG lufs_reset;
 };
 
-static const LONG LIGHTEQ_METER_MAGIC = 0x4C45514D; // 'LEQM'
+static const LONG LIGHTEQ_METER_MAGIC = 0x4C455132; // 'LEQ2'
+// One file per output, so two outputs playing at once do not mix their numbers.
 // Bump the magic when the shared layout changes so old files are reinitialized.
 // One ring per endpoint; no persistent write lock or reference count.
 static const LONG LIGHTEQ_FLAT_MAGIC = 0x4C454633; // 'LEF3'

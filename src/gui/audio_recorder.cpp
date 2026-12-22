@@ -25,36 +25,13 @@
 #include "audio_recorder.h"
 #include "config_format.h"
 #include "flat_fallback.h"
+#include "audio_devices.h"
 #include "meter_shared.h"
-
-// PKEY_AudioEndpoint_GUID
-static const PROPERTYKEY kPkeyAudioEndpointGuid = {
-    { 0x1da5d803, 0xd492, 0x4edd, { 0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e } }, 4
-};
 
 static std::wstring default_output_flat_path()
 {
-    IMMDeviceEnumerator* en = nullptr;
-    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                                IID_PPV_ARGS(&en))) || !en)
-        return std::wstring();
-    std::wstring result;
-    IMMDevice* dev = nullptr;
-    if (SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, eConsole, &dev)) && dev) {
-        IPropertyStore* store = nullptr;
-        if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &store)) && store) {
-            PROPVARIANT pv;
-            memset(&pv, 0, sizeof(pv));
-            if (SUCCEEDED(store->GetValue(kPkeyAudioEndpointGuid, &pv)) &&
-                pv.vt == VT_LPWSTR && pv.pwszVal)
-                result = lighteq_flat_path_for_endpoint(pv.pwszVal);
-            PropVariantClear(&pv);
-            store->Release();
-        }
-        dev->Release();
-    }
-    en->Release();
-    return result;
+    const std::wstring guid = default_output_guid();
+    return guid.empty() ? guid : lighteq_flat_path_for_endpoint(guid.c_str());
 }
 
 static const int kOutRate = 44100;

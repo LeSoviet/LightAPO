@@ -196,7 +196,7 @@ if ($RemoveData) {
 } else {
     # Keep presets, history and settings. flat*.bin files hold captured audio.
     foreach ($dir in @($DataDir, $LegacyDataDir)) {
-        foreach ($pattern in @("flat*.bin", "meter.bin", "*.log", "*.log.old", "*.tmp", "backup.json")) {
+        foreach ($pattern in @("flat*.bin", "meter*.bin", "*.log", "*.log.old", "*.tmp", "backup.json")) {
             Get-ChildItem -LiteralPath $dir -Filter $pattern -Force -ErrorAction SilentlyContinue |
                 ForEach-Object { Remove-Tree $_.FullName }
         }

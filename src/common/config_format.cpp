@@ -83,7 +83,8 @@ const wchar_t* lighteq_flat_path()
     return path.c_str();
 }
 
-std::wstring lighteq_flat_path_for_endpoint(const wchar_t* endpoint_guid)
+// "<name>-<guid>.bin" in the data folder, or "<name>.bin" without a usable id.
+static std::wstring endpoint_file(const wchar_t* name, const wchar_t* endpoint_guid)
 {
     std::wstring safe;
     if (endpoint_guid) {
@@ -94,9 +95,17 @@ std::wstring lighteq_flat_path_for_endpoint(const wchar_t* endpoint_guid)
                 safe.push_back(c);
         }
     }
-    if (safe.empty())
-        return lighteq_flat_path();
-    return data_dir_ref() + L"\\flat-" + safe + L".bin";
+    return data_dir_ref() + L"\\" + name + (safe.empty() ? L"" : L"-") + safe + L".bin";
+}
+
+std::wstring lighteq_flat_path_for_endpoint(const wchar_t* endpoint_guid)
+{
+    return endpoint_file(L"flat", endpoint_guid);
+}
+
+std::wstring lighteq_meter_path_for_endpoint(const wchar_t* endpoint_guid)
+{
+    return endpoint_file(L"meter", endpoint_guid);
 }
 
 LightEqConfig default_lighteq_config()

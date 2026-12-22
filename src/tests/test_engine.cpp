@@ -11,6 +11,7 @@
 #include "apo_engine.h"
 #include "config_format.h"
 #include "eq_modes.h"
+#include "loudness.h"
 #include "preset_utils.h"
 #include "presets_logic.h"
 #include "update_check.h"
@@ -1289,6 +1290,69 @@ static void run_mode_checks()
     check(eq_simple_loss(v, 4) == 2, "the app knows how many changes would be lost", eq_simple_loss(v, 4));
 }
 
+// Feeds a stereo sine with the given level for some seconds.
+static void feed_sine(LoudnessMeter& m, double rate, double hz, double dbfs, double seconds, int channels = 2)
+{
+    const double amp = std::pow(10.0, dbfs / 20.0);
+    const unsigned total = (unsigned)(rate * seconds);
+    std::vector<float> block((size_t)480 * channels);
+    for (unsigned pos = 0; pos < total; pos += 480) {
+        for (unsigned i = 0; i < 480; i++)
+            for (int c = 0; c < channels; c++)
+                block[(size_t)i * channels + c] = c < 2 ? (float)(amp * std::sin(kTwoPi * hz * (pos + i) / rate)) : 0.0f;
+        m.add(block.data(), 480);
+    }
+}
+
+// Signals and expected values from EBU Tech 3341, tests 1 to 4.
+static void run_loudness_checks()
+{
+    LoudnessMeter m;
+    for (double rate : { 44100.0, 48000.0, 96000.0, 192000.0 }) {
+        m.init(rate, 2);
+        feed_sine(m, rate, 1000.0, -23.0, 20.0);
+        check(std::fabs(m.integrated() + 23.0) < 0.1 && std::fabs(m.short_term() + 23.0) < 0.1,
+              "a -23 dBFS tone reads -23 LUFS", m.integrated());
+    }
+    m.init(48000.0, 2);
+    feed_sine(m, 48000.0, 1000.0, -33.0, 20.0);
+    check(std::fabs(m.integrated() + 33.0) < 0.1, "a -33 dBFS tone reads -33 LUFS", m.integrated());
+    m.init(48000.0, 2);
+    feed_sine(m, 48000.0, 1000.0, -36.0, 10.0);
+    feed_sine(m, 48000.0, 1000.0, -23.0, 60.0);
+    feed_sine(m, 48000.0, 1000.0, -36.0, 10.0);
+    check(std::fabs(m.integrated() + 23.0) < 0.1, "quiet parts are left out of the average", m.integrated());
+    m.init(48000.0, 2);
+    feed_sine(m, 48000.0, 1000.0, -72.0, 10.0);
+    feed_sine(m, 48000.0, 1000.0, -36.0, 10.0);
+    feed_sine(m, 48000.0, 1000.0, -23.0, 60.0);
+    feed_sine(m, 48000.0, 1000.0, -36.0, 10.0);
+    feed_sine(m, 48000.0, 1000.0, -72.0, 10.0);
+    check(std::fabs(m.integrated() + 23.0) < 0.1, "near silence is left out too", m.integrated());
+    m.reset();
+    check(m.integrated() == LoudnessMeter::kSilence, "the average starts again after a reset", m.integrated());
+    for (int i = 0; i < 400; i++)
+        m.add(nullptr, 480);
+    check(m.short_term() < -100.0f && m.integrated() == LoudnessMeter::kSilence, "silence has no loudness", m.short_term());
+    m.init(48000.0, 6);
+    feed_sine(m, 48000.0, 1000.0, -23.0, 5.0, 6);
+    check(std::fabs(m.integrated() + 23.0) < 0.1, "5.1 outputs work", m.integrated());
+    const float bad[4] = { NAN, INFINITY, 1.0f, -1.0f };
+    m.init(48000.0, 2);
+    m.add(bad, 2);
+    feed_sine(m, 48000.0, 1000.0, -23.0, 5.0);
+    check(std::isfinite(m.integrated()) && std::fabs(m.short_term() + 23.0) < 0.1, "broken samples do not stick", m.short_term());
+
+    LARGE_INTEGER f, a, b;
+    QueryPerformanceFrequency(&f);
+    m.init(48000.0, 2);
+    QueryPerformanceCounter(&a);
+    feed_sine(m, 48000.0, 1000.0, -23.0, 60.0);
+    QueryPerformanceCounter(&b);
+    const double percent = (double)(b.QuadPart - a.QuadPart) / f.QuadPart / 60.0 * 100.0;
+    check(percent < 1.0, "loudness uses under 1 % of one core, test tone included", percent);
+}
+
 int main(int argc, char** argv)
 {
     run_checks();
@@ -1304,6 +1368,7 @@ int main(int argc, char** argv)
     run_accessibility_checks();
     run_theme_checks();
     run_mode_checks();
+    run_loudness_checks();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

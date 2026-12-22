@@ -86,6 +86,51 @@ static bool test_flat_capture(IAudioProcessingObjectRT* rt, const std::wstring& 
     return ok;
 }
 
+// Peak, RMS and loudness of a known tone, and the resets asked for by the window.
+static bool test_meter(IAudioProcessingObjectRT* rt, const std::wstring& path)
+{
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    HANDLE map = file == INVALID_HANDLE_VALUE ? nullptr
+        : CreateFileMappingW(file, nullptr, PAGE_READWRITE, 0, sizeof(LightEqMeterShared), nullptr);
+    LightEqMeterShared* m = map ? (LightEqMeterShared*)MapViewOfFile(
+        map, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(LightEqMeterShared)) : nullptr;
+    bool ok = check_flat(m && m->magic == LIGHTEQ_METER_MAGIC, "meter.bin is available");
+    if (m) {
+        auto db = [](LONG bits) { return 20.0 * std::log10((double)leqm_bits_to_float(bits) + 1e-12); };
+        std::vector<float> data(480 * 2);
+        const double amp = std::pow(10.0, -20.0 / 20.0);
+        for (int block = 0; block < 500; block++) { // 5 seconds
+            for (int i = 0; i < 480; i++)
+                data[i * 2] = data[i * 2 + 1] =
+                    (float)(amp * std::sin(2.0 * 3.14159265358979323846 * 1000.0 * (block * 480 + i) / 48000.0));
+            APO_CONNECTION_PROPERTY prop = {};
+            prop.pBuffer = (UINT_PTR)data.data();
+            prop.u32ValidFrameCount = 480;
+            prop.u32BufferFlags = BUFFER_VALID;
+            prop.u32Signature = APO_CONNECTION_PROPERTY_SIGNATURE;
+            APO_CONNECTION_PROPERTY out = prop;
+            APO_CONNECTION_PROPERTY* in_list[1] = { &prop };
+            APO_CONNECTION_PROPERTY* out_list[1] = { &out };
+            if (block == 100) {
+                InterlockedIncrement(&m->max_reset);
+                InterlockedIncrement(&m->lufs_reset);
+            }
+            rt->APOProcess(1, in_list, 1, out_list);
+        }
+        const double rms = db(m->rms_l_bits), peak = db(m->max_l_bits);
+        const double lufs = leqm_bits_to_float(m->lufs_short_bits), average = leqm_bits_to_float(m->lufs_average_bits);
+        printf("     peak %.2f, RMS %.2f, last 3 s %.2f, average %.2f\n", peak, rms, lufs, average);
+        ok &= check_flat(std::fabs(peak + 20.0) < 0.1, "peak of a -20 dBFS tone, after a reset");
+        ok &= check_flat(std::fabs(rms + 23.01) < 0.1, "RMS of a -20 dBFS tone");
+        ok &= check_flat(std::fabs(lufs + 20.0) < 0.1 && std::fabs(average + 20.0) < 0.1, "loudness of a -20 dBFS tone");
+        UnmapViewOfFile(m);
+    }
+    if (map) CloseHandle(map);
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    return ok;
+}
+
 static bool test_init_sizes(IClassFactory* factory, const CLSID& clsid)
 {
     bool ok = true;
@@ -223,6 +268,7 @@ int main(int argc, char** argv)
     if (f) { fwrite(buf.data(), sizeof(float), buf.size(), f); fclose(f); }
 
     const bool flat_ok = test_flat_capture(rt, data + L"\\flat.bin");
+    const bool meter_ok = test_meter(rt, data + L"\\meter.bin");
 
     hr = cfg->UnlockForProcess();
     printf("UnlockForProcess: 0x%08lX\n", hr);
@@ -248,5 +294,5 @@ int main(int argc, char** argv)
     DeleteFileW((data + L"\\meter.bin").c_str());
     RemoveDirectoryW(data.c_str());
     RemoveDirectoryW(base.c_str());
-    return (flat_ok && init_sizes_ok) ? 0 : 1;
+    return (flat_ok && meter_ok && init_sizes_ok) ? 0 : 1;
 }
