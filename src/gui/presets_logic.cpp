@@ -32,6 +32,21 @@ bool preset_btn_disabled(const std::string& profile, int btn)
     return profile == "Default" && (btn == PA_RENAME || btn == PA_DELETE);
 }
 
+std::string preset_action_status(int btn, PresetActionResult result, const std::string& error)
+{
+    if (result == PresetActionResult::Cancelled)
+        return std::string();
+    if (result == PresetActionResult::Failed)
+        return error;
+    switch (btn) {
+    case PA_SAVE:
+    case PA_SAVE_AS: return "Preset saved";
+    case PA_RENAME: return "Preset renamed";
+    case PA_DELETE: return "Preset deleted";
+    }
+    return std::string();
+}
+
 int preset_slot_at(int x, int y, int list_x, int list_w)
 {
     if (x < list_x || x > list_x + list_w)

@@ -35,7 +35,7 @@ struct TrayMenuHost {
     void (*toggle_pause)(HWND hwnd) = nullptr;
     void (*set_auto_level)(HWND hwnd, bool enabled) = nullptr;
     void (*set_rec_source)(HWND hwnd, int source) = nullptr;
-    void (*select_profile)(HWND hwnd, const std::string& name) = nullptr;
+    bool (*select_profile)(HWND hwnd, const std::string& name) = nullptr;
     void (*quit)(HWND hwnd) = nullptr;
 };
 
