@@ -2,6 +2,8 @@
 #define NOMINMAX
 #include <windows.h>
 #include <windowsx.h>
+#include <commctrl.h>
+#include <commoncontrols.h>
 #include <objbase.h>
 #include <shellapi.h>
 
@@ -19,32 +21,64 @@ namespace Gdiplus { using std::max; using std::min; }
 #include "mixer_window.h"
 #include "ui_text.h"
 
-// Layout in logical pixels (96 DPI).
-static const int kWinW = 1000;
-static const int kWinH = 512;
-static const int kPanelY = 48;
-static const int kPanelH = 452;
-static const int kTracksX = 12;
-static const int kTracksW = 690;
-static const int kStripW = 92;
-static const int kStripStep = 97;
-static const int kStripsX = kTracksX + 8;
-static const int kVisible = 7;
-static const int kMasterX = 722;
-static const int kLimiterX = 822;
-static const int kLimiterW = 158;
-static const int kHeadY = kPanelY + 8;
-static const int kHeadH = 26;
-static const int kPanY = 150;
-static const int kFaderT = 204;
-static const int kFaderB = 400;
-static const int kButtonsY = 434;
-static const int kButtonsH = 26;
-static const int kScrollY = kPanelY + kPanelH - 14;
-static const int kCeilingY = 136;
-static const int kLookY = 200;
-static const int kAutoY = 254;
-static const int kReleaseY = 310;
+// Layout in logical pixels (96 DPI), matching the main window: 960x824.
+static const int kWinW = 960;
+static const int kWinH = 824;
+static const int kHeaderX = 16;
+static const int kHeaderY = 6;
+static const int kHeaderW = 928;
+static const int kHeaderH = 58;
+static const int kProfileL = 504;
+static const int kProfileT = 19;
+static const int kProfileR = 704;
+static const int kProfileB = 51;
+static const int kIgnoreL = 712;
+static const int kIgnoreT = 19;
+static const int kIgnoreR = 768;
+static const int kIgnoreB = 51;
+static const int kSaveL = 776;
+static const int kSaveT = 19;
+static const int kSaveR = 832;
+static const int kSaveB = 51;
+static const int kCloseL = 840;
+static const int kCloseT = 19;
+static const int kCloseR = 928;
+static const int kCloseB = 51;
+static const int kAppsX = 16;
+static const int kAppsY = 76;
+static const int kAppsW = 928;
+static const int kAppsH = 460;
+static const int kRowsX = 28;
+static const int kRowsY = 116;
+static const int kRowW = 904;
+static const int kRowH = 60;
+static const int kRowPitch = 68;
+static const int kVisible = 6;
+static const int kSliderLabelX = 220;
+static const int kSliderL = 285;
+static const int kSliderR = 820;
+static const int kSliderW = 535;
+static const int kValueX = 840;
+static const int kValueW = 80;
+static const int kScrollY = 522;
+static const int kBottomY = 548;
+static const int kBottomH = 260;
+static const int kMasterCardX = 16;
+static const int kMasterCardW = 288;
+static const int kLimiterCardX = 316;
+static const int kLimiterCardW = 628;
+static const int kMasterSliderL = 40;
+static const int kMasterSliderW = 240;
+static const int kMasterSliderY = 678;
+static const int kLimiterLabelX = 340;
+static const int kCeilingSliderL = 440;
+static const int kCeilingSliderR = 820;
+static const int kCeilingSliderW = 380;
+static const int kReleaseSliderL = 528;
+static const int kReleaseSliderR = 800;
+static const int kReleaseSliderW = 272;
+static const int kMasterMeterX = 64;
+static const int kMasterMeterW = 216;
 static const float kMeterFloor = -60.0f;
 
 static const UINT_PTR kTimerLevels = 1;
@@ -53,7 +87,7 @@ static const double kReleaseKnobMin = 10.0;
 static const double kLookaheads[3] = { 1.5, 3.0, 6.0 };
 
 enum Control {
-    kNone, kFader, kPan, kMute, kSolo, kMaster, kScroll,
+    kNone, kFader, kPan, kMute, kSolo, kMaster, kScroll, kProfile, kSave, kIgnore, kClose,
     kLimSwitch, kCeiling, kLook, kAuto, kRelease
 };
 
@@ -71,6 +105,9 @@ struct MixerWindow {
     HFONT font = nullptr;
     HFONT small_font = nullptr;
     HFONT title_font = nullptr;
+    HFONT section_font = nullptr;
+    HFONT value_font = nullptr;
+    HFONT button_font = nullptr;
     std::map<std::wstring, HICON> icons;
     std::map<std::wstring, int> colors;
     int scroll = 0;
@@ -239,78 +276,27 @@ static bool is_over(Control c, int index)
     return h.control == c && h.index == index;
 }
 
-// value and origin are positions from 0 to 1; the arc is drawn between both.
-static void knob(HDC dc, float cx, float cy, float r, double value, double origin,
-                 COLORREF accent, bool hot, bool enabled)
-{
-    const Theme& t = g_win.theme;
-    Gdiplus::Graphics g(dc);
-    setup(g);
-    Gdiplus::Pen base(color(t.track), 3.0f);
-    g.DrawArc(&base, cx - r, cy - r, r * 2, r * 2, 135.0f, 270.0f);
-    if (enabled && std::fabs(value - origin) > 0.002) {
-        Gdiplus::Pen arc(color(accent), 3.0f);
-        g.DrawArc(&arc, cx - r, cy - r, r * 2, r * 2,
-                  (float)(135.0 + 270.0 * origin), (float)(270.0 * (value - origin)));
-    }
-    const float inner = r - 4.0f;
-    Gdiplus::SolidBrush face(color(hot && enabled ? t.control_hover : t.control));
-    g.FillEllipse(&face, cx - inner, cy - inner, inner * 2, inner * 2);
-    const double a = (135.0 + 270.0 * value) * 3.14159265358979 / 180.0;
-    Gdiplus::Pen hand(color(enabled ? t.text : t.text2), 2.0f);
-    g.DrawLine(&hand, cx + (float)std::cos(a) * inner * 0.3f, cy + (float)std::sin(a) * inner * 0.3f,
-               cx + (float)std::cos(a) * inner, cy + (float)std::sin(a) * inner);
-}
-
-static float level_y(float level)
-{
-    const float db = level > 0.0f ? 20.0f * std::log10(level) : kMeterFloor;
-    const float k = std::max(0.0f, std::min(1.0f, (db - kMeterFloor) / -kMeterFloor));
-    return kFaderB - k * (kFaderB - kFaderT);
-}
-
-static void level_track(HDC dc, float x)
-{
-    box(dc, x, (float)kFaderT, x + 6, (float)kFaderB, 2, g_win.theme.track);
-}
-
-static void fill(HDC dc, float l, float t, float r, float b, COLORREF c)
-{
-    const RECT rc = { px(l), px(t), px(r), px(b) };
-    if (rc.bottom <= rc.top || rc.right <= rc.left)
-        return;
-    SetDCBrushColor(dc, c);
-    FillRect(dc, &rc, (HBRUSH)GetStockObject(DC_BRUSH));
-}
-
-static void level_bar(HDC dc, float x, float level)
-{
-    const Theme& t = g_win.theme;
-    const float top = level_y(level);
-    const float warn = level_y(0.501f), hot = level_y(0.891f); // -6 and -1 dB
-    fill(dc, x, std::max(top, warn), x + 6, (float)kFaderB, t.green);
-    if (top < warn)
-        fill(dc, x, std::max(top, hot), x + 6, warn, t.yellow);
-    if (top < hot)
-        fill(dc, x, top, x + 6, hot, t.red);
-}
-
-static void fader(HDC dc, int x, float volume, bool hot, bool audible)
-{
-    const Theme& t = g_win.theme;
-    const float cx = x + 24.0f;
-    const float y = kFaderB - volume_to_fader(volume) * (kFaderB - kFaderT);
-    box(dc, cx - 2, (float)kFaderT, cx + 2, (float)kFaderB, 2, t.track);
-    if (audible)
-        box(dc, cx - 2, y, cx + 2, (float)kFaderB, 2, t.accent);
-    box(dc, cx - 14, y - 7, cx + 14, y + 7, 3, hot ? t.control_hover : t.thumb, &t.control_border);
-    box(dc, cx - 9, y - 1, cx + 9, y + 1, 0, t.text);
-}
-
 static COLORREF ink_on(COLORREF fill)
 {
     const int light = GetRValue(fill) * 299 + GetGValue(fill) * 587 + GetBValue(fill) * 114;
     return light > 140000 ? RGB(20, 20, 20) : RGB(255, 255, 255);
+}
+
+static COLORREF shade_border(COLORREF c)
+{
+    return RGB((int)(GetRValue(c) * 0.78f), (int)(GetGValue(c) * 0.78f),
+               (int)(GetBValue(c) * 0.78f));
+}
+
+static COLORREF shade_color(COLORREF c, float f)
+{
+    int r = (int)(GetRValue(c) * f);
+    int g = (int)(GetGValue(c) * f);
+    int b = (int)(GetBValue(c) * f);
+    if (r > 255) r = 255;
+    if (g > 255) g = 255;
+    if (b > 255) b = 255;
+    return RGB(r, g, b);
 }
 
 static void button(HDC dc, int x, int y, int w, int h, const wchar_t* label, bool on,
@@ -318,8 +304,9 @@ static void button(HDC dc, int x, int y, int w, int h, const wchar_t* label, boo
 {
     const Theme& t = g_win.theme;
     const COLORREF fill = on ? on_color : hot ? t.control_hover : t.control;
-    box(dc, (float)x, (float)y, (float)(x + w), (float)(y + h), 4, fill, &t.control_border);
-    text(dc, label, x, y, w, h, DT_CENTER, g_win.font,
+    const COLORREF edge = on ? shade_border(on_color) : t.control_border;
+    box(dc, (float)x, (float)y, (float)(x + w), (float)(y + h), 4, fill, &edge);
+    text(dc, label, x, y, w, h, DT_CENTER, g_win.button_font,
          !enabled ? t.text2 : on ? ink_on(fill) : t.text);
 }
 
@@ -335,68 +322,201 @@ static COLORREF track_color(const std::wstring& key)
     return palette[it->second % 8];
 }
 
+static HICON icon_from_sys_image_list(int index, bool large)
+{
+#ifndef SHIL_JUMBO
+#define SHIL_JUMBO 4
+#endif
+    const int sizes[2] = { large ? SHIL_JUMBO : SHIL_LARGE,
+                           large ? SHIL_EXTRALARGE : SHIL_LARGE };
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        IImageList* list = nullptr;
+        if (FAILED(SHGetImageList(sizes[attempt], IID_IImageList,
+                                  reinterpret_cast<void**>(&list))) ||
+            !list)
+            continue;
+        HICON icon = nullptr;
+        if (SUCCEEDED(list->GetIcon(index, ILD_TRANSPARENT, &icon)) && icon) {
+            list->Release();
+            return icon;
+        }
+        list->Release();
+    }
+    return nullptr;
+}
+
 static HICON track_icon(const MixerTrack& track)
 {
     std::map<std::wstring, HICON>::iterator it = g_win.icons.find(track.key);
     if (it != g_win.icons.end())
         return it->second;
-    SHFILEINFOW info = {};
     HICON icon = nullptr;
+    SHFILEINFOW info = {};
     if (!track.exe.empty() &&
+        SHGetFileInfoW(track.exe.c_str(), 0, &info, sizeof(info), SHGFI_SYSICONINDEX))
+        icon = icon_from_sys_image_list(info.iIcon, true);
+    if (!icon && !track.exe.empty() &&
         SHGetFileInfoW(track.exe.c_str(), 0, &info, sizeof(info), SHGFI_ICON | SHGFI_LARGEICON))
         icon = info.hIcon;
+    if (!icon) {
+        SHSTOCKICONINFO si = {};
+        si.cbSize = sizeof(si);
+        if (SUCCEEDED(SHGetStockIconInfo(SIID_DESKTOPPC, SHGSI_SYSICONINDEX, &si)))
+            icon = icon_from_sys_image_list(si.iSysImageIndex, true);
+        if (!icon &&
+            SUCCEEDED(SHGetStockIconInfo(SIID_DESKTOPPC, SHGSI_ICON | SHGSI_LARGEICON, &si)))
+            icon = si.hIcon;
+    }
+    if (!icon)
+        icon = CopyIcon(LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION));
     g_win.icons[track.key] = icon;
     return icon;
 }
 
-static void strip_frame(HDC dc, int x, int w, const std::wstring& title, COLORREF head)
+static void draw_hq_icon(HDC dc, HICON icon, float x, float y, float size)
 {
-    const Theme& t = g_win.theme;
-    box(dc, (float)x, (float)kHeadY, (float)(x + w), (float)(kPanelY + kPanelH - 20), 6,
-        t.bg, &t.card_border);
-    box(dc, (float)x, (float)kHeadY, (float)(x + w), (float)(kHeadY + kHeadH), 6, head);
-    text(dc, title, x + 8, kHeadY, w - 16, kHeadH, DT_LEFT, g_win.font, ink_on(head));
+    if (!icon)
+        return;
+    ICONINFO ii = {};
+    if (!GetIconInfo(icon, &ii) || !ii.hbmColor) {
+        if (ii.hbmColor) DeleteObject(ii.hbmColor);
+        if (ii.hbmMask) DeleteObject(ii.hbmMask);
+        return;
+    }
+    BITMAP bm = {};
+    GetObjectW(ii.hbmColor, sizeof(bm), &bm);
+    const int w = bm.bmWidth, h = bm.bmHeight;
+    if (w <= 0 || h <= 0) {
+        DeleteObject(ii.hbmColor);
+        if (ii.hbmMask) DeleteObject(ii.hbmMask);
+        return;
+    }
+    BITMAPINFO bi = {};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    std::vector<BYTE> pixels((size_t)w * (size_t)h * 4);
+    HDC screen = GetDC(nullptr);
+    const int lines = GetDIBits(screen, ii.hbmColor, 0, (UINT)h, pixels.data(), &bi, DIB_RGB_COLORS);
+    ReleaseDC(nullptr, screen);
+    DeleteObject(ii.hbmColor);
+    if (ii.hbmMask) DeleteObject(ii.hbmMask);
+    if (lines == 0)
+        return;
+
+    bool has_alpha = false;
+    for (size_t i = 3; i < pixels.size(); i += 4) {
+        if (pixels[i] != 0) { has_alpha = true; break; }
+    }
+    if (!has_alpha) {
+        DrawIconEx(dc, px(x), px(y), icon, px(size), px(size), 0, nullptr, DI_NORMAL);
+        return;
+    }
+
+    Gdiplus::Bitmap bmp(w, h, w * 4, PixelFormat32bppARGB, pixels.data());
+    if (bmp.GetLastStatus() != Gdiplus::Ok)
+        return;
+    Gdiplus::Graphics g(dc);
+    setup(g);
+    g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+    g.SetCompositingMode(Gdiplus::CompositingModeSourceOver);
+    g.DrawImage(&bmp, x, y, size, size);
 }
 
-static void draw_track(HDC dc, int slot, int index)
+// Horizontal slider matching the main window's top sliders.
+static void hslider(HDC dc, int x, int center_y, int width, double value, bool hot,
+                    bool enabled, bool active = true)
+{
+    const Theme& t = g_win.theme;
+    value = std::max(0.0, std::min(1.0, value));
+    box(dc, (float)x, (float)(center_y - 2), (float)(x + width), (float)(center_y + 2), 2,
+        t.track);
+    if (enabled && active && value > 0.0)
+        box(dc, (float)x, (float)(center_y - 2), (float)(x + value * width),
+            (float)(center_y + 2), 2, t.accent);
+    const float cx = (float)(x + value * width);
+    const float cy = (float)center_y;
+    Gdiplus::Graphics g(dc);
+    setup(g);
+    const COLORREF outer = enabled ? (hot ? t.control_hover : t.thumb) : t.control;
+    Gdiplus::SolidBrush face(color(outer));
+    Gdiplus::Pen border(color(t.control_border), 1.0f);
+    g.FillEllipse(&face, cx - 8.0f, cy - 8.0f, 16.0f, 16.0f);
+    g.DrawEllipse(&border, cx - 8.0f, cy - 8.0f, 16.0f, 16.0f);
+    if (enabled) {
+        Gdiplus::SolidBrush inner(color(active ? t.accent : t.thumb));
+        g.FillEllipse(&inner, cx - 4.0f, cy - 4.0f, 8.0f, 8.0f);
+    }
+}
+
+static void fill(HDC dc, float l, float t, float r, float b, COLORREF c)
+{
+    const RECT rc = { px(l), px(t), px(r), px(b) };
+    if (rc.bottom <= rc.top || rc.right <= rc.left)
+        return;
+    SetDCBrushColor(dc, c);
+    FillRect(dc, &rc, (HBRUSH)GetStockObject(DC_BRUSH));
+}
+
+static float db_fraction(float level)
+{
+    const float db = level > 0.0f ? 20.0f * std::log10(level) : kMeterFloor;
+    return std::max(0.0f, std::min(1.0f, (db - kMeterFloor) / -kMeterFloor));
+}
+
+static void meter_bar_h(HDC dc, int x, int y, int width, float level)
+{
+    const Theme& t = g_win.theme;
+    const int h = 8;
+    box(dc, (float)x, (float)y, (float)(x + width), (float)(y + h), 3, t.track);
+    const float k = db_fraction(level);
+    if (k <= 0.0f)
+        return;
+    const float green_end = width * 0.9f;   // -6 dB
+    const float yellow_end = width * 0.983333f; // -1 dB
+    const float end = width * k;
+    const float g_end = std::min(end, green_end);
+    if (g_end > 0.5f)
+        box(dc, (float)x, (float)y, (float)x + g_end, (float)(y + h), 3, t.green);
+    if (end > green_end) {
+        const float y_end = std::min(end, yellow_end);
+        box(dc, (float)x + green_end, (float)y, (float)x + y_end, (float)(y + h), 0, t.yellow);
+        if (end > yellow_end)
+            box(dc, (float)x + yellow_end, (float)y, (float)x + end, (float)(y + h), 0, t.red);
+    }
+}
+
+static void draw_app_row(HDC dc, int slot, int index)
 {
     const Theme& t = g_win.theme;
     const MixerTrack& track = sessions().tracks()[index];
-    const int x = kStripsX + slot * kStripStep;
-    strip_frame(dc, x, kStripW, track.name, track.audible ? track_color(track.key) : t.track);
+    const int y = kRowsY + slot * kRowPitch;
+    box(dc, (float)kRowsX, (float)y, (float)(kRowsX + kRowW), (float)(y + kRowH), 8,
+        t.bg, &t.card_border);
+    draw_hq_icon(dc, track_icon(track), (float)(kRowsX + 14), (float)(y + 18), 24.0f);
+    text(dc, track.name, kRowsX + 46, y + 6, 126, 20, DT_LEFT, g_win.section_font, t.text);
+    button(dc, kRowsX + 46, y + 32, 40, 22, L"M", track.muted, t.yellow, is_over(kMute, index));
+    button(dc, kRowsX + 90, y + 32, 40, 22, L"S", track.soloed, t.accent, is_over(kSolo, index));
+    box(dc, (float)(kRowsX + 184), (float)(y + 10), (float)(kRowsX + 185), (float)(y + 50),
+        0, t.card_border);
 
-    if (HICON icon = track_icon(track))
-        DrawIconEx(dc, px((float)(x + 34)), px(90.0f), icon, px(24), px(24), 0, nullptr, DI_NORMAL);
-
-    knob(dc, x + 46.0f, (float)kPanY, 17, (track.pan + 1.0) / 2.0, 0.5, t.accent,
-         is_over(kPan, index), track.can_pan);
-    text(dc, track.can_pan ? pan_text(track.pan) : L"-", x, kPanY + 18, kStripW, 16, DT_CENTER,
-         g_win.small_font, t.text2);
-
-    fader(dc, x, track.volume, is_over(kFader, index), track.audible);
-    level_track(dc, x + 54.0f);
-    level_track(dc, x + 63.0f);
-    text(dc, db_text(track.volume) + L" dB", x, kFaderB + 10, kStripW, 18, DT_CENTER,
-         g_win.small_font, t.text);
-
-    button(dc, x + 8, kButtonsY, 36, kButtonsH, L"M", track.muted, t.yellow, is_over(kMute, index));
-    button(dc, x + 48, kButtonsY, 36, kButtonsH, L"S", track.soloed, t.accent, is_over(kSolo, index));
-}
-
-static void draw_master(HDC dc)
-{
-    const Theme& t = g_win.theme;
-    strip_frame(dc, kMasterX, kStripW, L"Master", RGB(170, 178, 192));
-    float volume = 0.0f;
-    if (sessions().master_volume(&volume)) {
-        fader(dc, kMasterX, volume, is_over(kMaster, 0), true);
-        text(dc, std::to_wstring((int)std::lround(volume * 100.0f)) + L"%", kMasterX, kFaderB + 10,
-             kStripW, 18, DT_CENTER, g_win.small_font, t.text);
-    }
-    level_track(dc, kMasterX + 54.0f);
-    level_track(dc, kMasterX + 63.0f);
-    text(dc, L"Output (dB)", kMasterX, 96, kStripW, 16, DT_CENTER, g_win.small_font, t.text2);
-    text(dc, L"Windows volume", kMasterX, kFaderT - 26, kStripW, 16, DT_CENTER, g_win.small_font, t.text2);
+    const COLORREF activity = track.audible ? track_color(track.key) : t.track;
+    text(dc, L"Volume", kSliderLabelX, y + 5, 60, 24, DT_LEFT, g_win.font, t.text);
+    hslider(dc, kSliderL, y + 17, kSliderW, volume_to_fader(track.volume),
+            is_over(kFader, index), true, track.audible);
+    text(dc, db_text(track.volume) + L" dB", kValueX, y + 5, kValueW, 24, DT_RIGHT,
+         g_win.font, t.text);
+    text(dc, L"Pan", kSliderLabelX, y + 31, 60, 24, DT_LEFT, g_win.font,
+         track.can_pan ? t.text : t.text2);
+    hslider(dc, kSliderL, y + 43, kSliderW, track.can_pan ? (track.pan + 1.0) / 2.0 : 0.5,
+            is_over(kPan, index), track.can_pan, true);
+    (void)activity;
+    text(dc, track.can_pan ? pan_text(track.pan) : L"-", kValueX, y + 31, kValueW, 24,
+         DT_RIGHT, g_win.font, t.text);
 }
 
 static double release_position(double ms)
@@ -405,50 +525,105 @@ static double release_position(double ms)
            std::log(kLimiterReleaseMax / kReleaseKnobMin);
 }
 
-static void draw_limiter(HDC dc)
-{
-    const Theme& t = g_win.theme;
-    const int x = kLimiterX;
-    const bool on = g_limiter.enabled;
-    const bool automatic = g_limiter.release_ms <= 0.0;
-    strip_frame(dc, x, kLimiterW, L"Limiter", on ? t.accent : t.track);
-    button(dc, x + kLimiterW - 50, kHeadY + 3, 44, kHeadH - 6, on ? L"On" : L"Off", on, t.green,
-           is_over(kLimSwitch, 0));
-
-    text(dc, L"Ceiling", x, 92, kLimiterW, 16, DT_CENTER, g_win.small_font, t.text2);
-    knob(dc, x + kLimiterW / 2.0f, (float)kCeilingY, 23,
-         (g_limiter.ceiling_db - kLimiterCeilingMin) / (kLimiterCeilingMax - kLimiterCeilingMin),
-         0.0, t.accent, is_over(kCeiling, 0), on);
-    text(dc, fmt(L"%.1f dB", g_limiter.ceiling_db), x, kCeilingY + 24, kLimiterW, 18, DT_CENTER,
-         g_win.font, on ? t.text : t.text2);
-
-    text(dc, L"Lookahead (ms)", x, kLookY - 18, kLimiterW, 16, DT_CENTER, g_win.small_font, t.text2);
-    static const wchar_t* labels[3] = { L"1.5", L"3", L"6" };
-    for (int i = 0; i < 3; i++)
-        button(dc, x + 10 + i * 47, kLookY, 44, 24, labels[i],
-               std::fabs(g_limiter.lookahead_ms - kLookaheads[i]) < 0.01 && on, t.accent,
-               is_over(kLook, i), on);
-
-    text(dc, L"Release", x, kAutoY - 18, kLimiterW, 16, DT_CENTER, g_win.small_font, t.text2);
-    button(dc, x + 10, kAutoY, kLimiterW - 20, 24, L"Auto", automatic && on, t.accent,
-           is_over(kAuto, 0), on);
-    knob(dc, x + kLimiterW / 2.0f, (float)kReleaseY, 17,
-         automatic ? 0.0 : release_position(g_limiter.release_ms), 0.0, t.accent,
-         is_over(kRelease, 0), on && !automatic);
-    text(dc, automatic ? L"automatic" : fmt(L"%.0f ms", g_limiter.release_ms), x, kReleaseY + 18,
-         kLimiterW, 16, DT_CENTER, g_win.small_font, t.text2);
-
-    text(dc, L"Gain reduction", x, 354, kLimiterW, 16, DT_CENTER, g_win.small_font, t.text2);
-    box(dc, x + 10.0f, 400, x + kLimiterW - 10.0f, 408, 3, t.track);
-    text(dc, on ? fmt(L"Adds %g ms of delay", g_limiter.lookahead_ms) : L"No delay while off",
-         x, 416, kLimiterW, 16, DT_CENTER, g_win.small_font, t.text2);
-    text(dc, on ? L"Auto clip is paused" : L"", x, 434, kLimiterW, 16, DT_CENTER,
-         g_win.small_font, t.text2);
-}
-
 static int max_scroll()
 {
     return std::max(0, (int)sessions().tracks().size() - kVisible);
+}
+
+static const std::string* mixer_profile()
+{
+    return g_win.host.profile ? g_win.host.profile() : nullptr;
+}
+
+static std::wstring wide_from_utf8(const std::string& s)
+{
+    if (s.empty())
+        return std::wstring();
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    if (n <= 0)
+        return std::wstring();
+    std::wstring out((size_t)n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &out[0], n);
+    return out;
+}
+
+static bool mixer_unsaved()
+{
+    return g_win.host.unsaved && g_win.host.unsaved();
+}
+
+static void draw_mixer_profile_button(HDC dc)
+{
+    const Theme& t = g_win.theme;
+    const bool hover = is_over(kProfile, 0);
+    box(dc, (float)kProfileL, (float)kProfileT, (float)kProfileR, (float)kProfileB, 4,
+        hover ? t.control_hover : t.control, &t.control_border);
+    std::string label;
+    if (const std::string* p = mixer_profile())
+        label = *p;
+    if (mixer_unsaved())
+        label += " *";
+    text(dc, wide_from_utf8(label), kProfileL + 10, kProfileT,
+         kProfileR - kProfileL - 34, kProfileB - kProfileT, DT_LEFT, g_win.font, t.text);
+    const int cx = px((float)(kProfileR - 16));
+    const int cy = px((float)((kProfileT + kProfileB) / 2));
+    HPEN pen = CreatePen(PS_SOLID, 1, t.text2);
+    HPEN old = (HPEN)SelectObject(dc, pen);
+    MoveToEx(dc, cx - px(4), cy - px(2), nullptr);
+    LineTo(dc, cx, cy + px(2));
+    LineTo(dc, cx + px(4), cy - px(2));
+    SelectObject(dc, old);
+    DeleteObject(pen);
+}
+
+static void draw_mixer_save_button(HDC dc)
+{
+    if (!mixer_unsaved())
+        return;
+    const Theme& t = g_win.theme;
+    const bool hover = is_over(kSave, 0);
+    const COLORREF base = t.green;
+    const COLORREF fill = hover ? shade_color(base, 1.10f) : base;
+    box(dc, (float)kSaveL, (float)kSaveT, (float)kSaveR, (float)kSaveB, 4, fill, &base);
+    const COLORREF icon = ink_on(fill);
+    const float cx = (float)(kSaveL + kSaveR) * 0.5f;
+    const float cy = (float)(kSaveT + kSaveB) * 0.5f;
+    const float x = cx - 7.0f, y = cy - 7.0f;
+    Gdiplus::Graphics g(dc);
+    setup(g);
+    Gdiplus::Pen pen(color(icon), 1.6f);
+    pen.SetLineJoin(Gdiplus::LineJoinRound);
+    Gdiplus::PointF floppy[5] = {
+        Gdiplus::PointF(x, y), Gdiplus::PointF(x + 10.0f, y),
+        Gdiplus::PointF(x + 14.0f, y + 4.0f), Gdiplus::PointF(x + 14.0f, y + 14.0f),
+        Gdiplus::PointF(x, y + 14.0f)
+    };
+    g.DrawPolygon(&pen, floppy, 5);
+    g.DrawLine(&pen, x + 4.0f, y, x + 4.0f, y + 5.0f);
+    g.DrawLine(&pen, x + 9.0f, y, x + 9.0f, y + 5.0f);
+    g.DrawLine(&pen, x + 4.0f, y + 5.0f, x + 9.0f, y + 5.0f);
+    g.DrawLine(&pen, x + 3.5f, y + 9.0f, x + 10.5f, y + 9.0f);
+}
+
+static void draw_mixer_ignore_button(HDC dc)
+{
+    if (!mixer_unsaved())
+        return;
+    const Theme& t = g_win.theme;
+    const bool hover = is_over(kIgnore, 0);
+    const COLORREF base = t.red;
+    const COLORREF fill = hover ? shade_color(base, 1.10f) : base;
+    box(dc, (float)kIgnoreL, (float)kIgnoreT, (float)kIgnoreR, (float)kIgnoreB, 4, fill, &base);
+    const COLORREF icon = ink_on(fill);
+    const float cx = (float)(kIgnoreL + kIgnoreR) * 0.5f;
+    const float cy = (float)(kIgnoreT + kIgnoreB) * 0.5f;
+    Gdiplus::Graphics g(dc);
+    setup(g);
+    Gdiplus::Pen pen(color(icon), 2.0f);
+    pen.SetStartCap(Gdiplus::LineCapRound);
+    pen.SetEndCap(Gdiplus::LineCapRound);
+    g.DrawLine(&pen, cx - 5.5f, cy - 5.5f, cx + 5.5f, cy + 5.5f);
+    g.DrawLine(&pen, cx + 5.5f, cy - 5.5f, cx - 5.5f, cy + 5.5f);
 }
 
 static void paint_background(HDC dc, const RECT& client)
@@ -458,29 +633,106 @@ static void paint_background(HDC dc, const RECT& client)
     FillRect(dc, &client, bg);
     DeleteObject(bg);
 
-    text(dc, L"Mixer", 20, 8, 200, 32, DT_LEFT, g_win.title_font, t.text);
+    // Header card, same pattern as the main window.
+    box(dc, (float)kHeaderX, (float)kHeaderY, (float)(kHeaderX + kHeaderW),
+        (float)(kHeaderY + kHeaderH), 8, t.card, &t.card_border);
+    text(dc, L"Mixer", kHeaderX + 16, kHeaderY, 100, kHeaderH, DT_LEFT, g_win.title_font, t.text);
+    text(dc, L"Per-app volume and pan on the default output.",
+         kHeaderX + 118, kHeaderY, kProfileL - (kHeaderX + 118) - 12, kHeaderH, DT_RIGHT,
+         g_win.small_font, t.text2);
+    draw_mixer_profile_button(dc);
+    draw_mixer_save_button(dc);
+    draw_mixer_ignore_button(dc);
+    button(dc, kCloseL, kCloseT, kCloseR - kCloseL, kCloseB - kCloseT, L"Close", false, t.accent,
+           is_over(kClose, 0));
+
+    // Applications list card.
+    box(dc, (float)kAppsX, (float)kAppsY, (float)(kAppsX + kAppsW),
+        (float)(kAppsY + kAppsH), 8, t.card, &t.card_border);
+    box(dc, (float)(kAppsX + 12), (float)(kAppsY + 14), (float)(kAppsX + 16),
+        (float)(kAppsY + 28), 2, t.accent);
+    text(dc, L"Applications", kAppsX + 24, kAppsY + 8, 200, 24, DT_LEFT, g_win.section_font,
+         t.text);
     text(dc, L"Ctrl+click S to solo several apps.  Double-click a control to reset it.",
-         120, 8, 582, 32, DT_RIGHT, g_win.small_font, t.text2);
-    box(dc, (float)kTracksX, (float)kPanelY, (float)(kTracksX + kTracksW),
-        (float)(kPanelY + kPanelH), 8, t.card, &t.card_border);
-    box(dc, 714, (float)kPanelY, 988, (float)(kPanelY + kPanelH), 8, t.card, &t.card_border);
+         kAppsX + 280, kAppsY + 8, kAppsW - 296, 24, DT_RIGHT, g_win.small_font, t.text2);
 
     const int count = (int)sessions().tracks().size();
     g_win.scroll = std::max(0, std::min(g_win.scroll, max_scroll()));
     for (int slot = 0; slot < kVisible && g_win.scroll + slot < count; slot++)
-        draw_track(dc, slot, g_win.scroll + slot);
+        draw_app_row(dc, slot, g_win.scroll + slot);
     if (count == 0)
         text(dc, L"No app is using the default output. Play something to see it here.",
-             kTracksX, kPanelY, kTracksW, kPanelH, DT_CENTER, g_win.font, t.text2);
+             kAppsX, kAppsY + 40, kAppsW, kAppsH - 52, DT_CENTER, g_win.font, t.text2);
     if (max_scroll() > 0) {
-        const float w = kTracksW - 24.0f;
+        const float w = (float)(kAppsW - 24);
         const float thumb = w * kVisible / count;
-        const float x = kTracksX + 12 + (w - thumb) * g_win.scroll / max_scroll();
-        box(dc, kTracksX + 12.0f, (float)kScrollY, kTracksX + 12 + w, kScrollY + 6.0f, 3, t.track);
-        box(dc, x, (float)kScrollY, x + thumb, kScrollY + 6.0f, 3, t.text2);
+        const float x = kAppsX + 12 + (w - thumb) * g_win.scroll / max_scroll();
+        box(dc, (float)(kAppsX + 12), (float)kScrollY, (float)(kAppsX + kAppsW - 12),
+            (float)(kScrollY + 6), 3, t.track);
+        box(dc, x, (float)kScrollY, x + thumb, (float)(kScrollY + 6), 3, t.text2);
     }
-    draw_master(dc);
-    draw_limiter(dc);
+
+    // Master output card.
+    box(dc, (float)kMasterCardX, (float)kBottomY,
+        (float)(kMasterCardX + kMasterCardW), (float)(kBottomY + kBottomH), 8,
+        t.card, &t.card_border);
+    box(dc, (float)(kMasterCardX + 12), (float)(kBottomY + 16),
+        (float)(kMasterCardX + 16), (float)(kBottomY + 30), 2, t.accent);
+    text(dc, L"Output", kMasterCardX + 24, kBottomY + 10, 180, 24, DT_LEFT,
+         g_win.section_font, t.text);
+    text(dc, L"Windows volume", kMasterCardX + 24, kBottomY + 86, 160, 22, DT_LEFT,
+         g_win.font, t.text);
+    text(dc, L"Output meters", kMasterCardX + 24, kBottomY + 150, 160, 20, DT_LEFT,
+         g_win.small_font, t.text2);
+    text(dc, L"L", kMasterCardX + 24, kBottomY + 176, 20, 18, DT_LEFT, g_win.small_font,
+         t.text2);
+    text(dc, L"R", kMasterCardX + 24, kBottomY + 198, 20, 18, DT_LEFT, g_win.small_font,
+         t.text2);
+
+    // Limiter card.
+    box(dc, (float)kLimiterCardX, (float)kBottomY,
+        (float)(kLimiterCardX + kLimiterCardW), (float)(kBottomY + kBottomH), 8,
+        t.card, &t.card_border);
+    const bool on = g_limiter.enabled;
+    box(dc, (float)(kLimiterCardX + 12), (float)(kBottomY + 16),
+        (float)(kLimiterCardX + 16), (float)(kBottomY + 30), 2, on ? t.green : t.track);
+    text(dc, L"Limiter", kLimiterCardX + 24, kBottomY + 10, 200, 24, DT_LEFT,
+         g_win.section_font, t.text);
+    button(dc, 864, kBottomY + 8, 56, 28, on ? L"On" : L"Off", on, t.green,
+           is_over(kLimSwitch, 0));
+
+    text(dc, L"Ceiling", kLimiterLabelX, kBottomY + 52, 90, 24, DT_LEFT, g_win.font, t.text);
+    hslider(dc, kCeilingSliderL, kBottomY + 64, kCeilingSliderW,
+            (g_limiter.ceiling_db - kLimiterCeilingMin) / (kLimiterCeilingMax - kLimiterCeilingMin),
+            is_over(kCeiling, 0), on, true);
+    text(dc, fmt(L"%.1f dB", g_limiter.ceiling_db), 840, kBottomY + 52, 80, 24, DT_RIGHT,
+         g_win.font, on ? t.text : t.text2);
+
+    text(dc, L"Lookahead", kLimiterLabelX, kBottomY + 94, 90, 24, DT_LEFT, g_win.font, t.text);
+    static const wchar_t* labels[3] = { L"1.5", L"3", L"6" };
+    for (int i = 0; i < 3; i++)
+        button(dc, 440 + i * 49, kBottomY + 90, 44, 26, labels[i],
+               std::fabs(g_limiter.lookahead_ms - kLookaheads[i]) < 0.01 && on, t.accent,
+               is_over(kLook, i), on);
+    text(dc, L"ms", 590, kBottomY + 94, 32, 24, DT_LEFT, g_win.small_font, t.text2);
+
+    const bool automatic = g_limiter.release_ms <= 0.0;
+    text(dc, L"Release", kLimiterLabelX, kBottomY + 136, 90, 24, DT_LEFT, g_win.font, t.text);
+    button(dc, 440, kBottomY + 132, 72, 26, L"Auto", automatic && on, t.accent,
+           is_over(kAuto, 0), on);
+    hslider(dc, kReleaseSliderL, kBottomY + 145, kReleaseSliderW,
+            automatic ? 0.0 : release_position(g_limiter.release_ms),
+            is_over(kRelease, 0), on && !automatic, true);
+    text(dc, automatic ? L"automatic" : fmt(L"%.0f ms", g_limiter.release_ms), 824,
+         kBottomY + 132, 96, 26, DT_RIGHT, g_win.font, on ? t.text : t.text2);
+
+    text(dc, L"Gain reduction", kLimiterLabelX, kBottomY + 176, 120, 22, DT_LEFT,
+         g_win.small_font, t.text2);
+    box(dc, 570.0f, (float)(kBottomY + 184), 820.0f, (float)(kBottomY + 192), 3, t.track);
+    text(dc, on ? fmt(L"Adds %g ms of delay", g_limiter.lookahead_ms) : L"No delay while off",
+         kLimiterLabelX, kBottomY + 214, 280, 20, DT_LEFT, g_win.small_font, t.text2);
+    text(dc, on ? L"Auto clip is paused" : L"", 600, kBottomY + 214, 220, 20, DT_RIGHT,
+         g_win.small_font, t.text2);
 }
 
 static float shown_reduction() { return g_limiter.enabled ? g_win.reduction : 0.0f; }
@@ -488,35 +740,34 @@ static float shown_reduction() { return g_limiter.enabled ? g_win.reduction : 0.
 static void paint_levels(HDC dc)
 {
     const Theme& t = g_win.theme;
-    const std::vector<MixerTrack>& tracks = sessions().tracks();
-    for (int slot = 0; slot < kVisible && g_win.scroll + slot < (int)tracks.size(); slot++) {
-        const float x = (float)(kStripsX + slot * kStripStep);
-        level_bar(dc, x + 54.0f, tracks[g_win.scroll + slot].level_l);
-        level_bar(dc, x + 63.0f, tracks[g_win.scroll + slot].level_r);
+    text(dc, db_text(std::max(g_win.out_l, g_win.out_r)), kMasterCardX + 24, kBottomY + 36,
+         220, 40, DT_LEFT, g_win.title_font, t.text);
+    float volume = 0.0f;
+    if (sessions().master_volume(&volume)) {
+        text(dc, std::to_wstring((int)std::lround(volume * 100.0f)) + L"%",
+             kMasterCardX + 160, kBottomY + 86, 80, 22, DT_RIGHT, g_win.font, t.text);
+        hslider(dc, kMasterSliderL, kMasterSliderY, kMasterSliderW, volume_to_fader(volume),
+                is_over(kMaster, 0), true, true);
     }
-    level_bar(dc, kMasterX + 54.0f, g_win.out_l);
-    level_bar(dc, kMasterX + 63.0f, g_win.out_r);
-    text(dc, db_text(std::max(g_win.out_l, g_win.out_r)), kMasterX, 114, kStripW, 24, DT_CENTER,
-         g_win.title_font, t.text);
+    meter_bar_h(dc, kMasterMeterX, kBottomY + 178, kMasterMeterW, g_win.out_l);
+    meter_bar_h(dc, kMasterMeterX, kBottomY + 200, kMasterMeterW, g_win.out_r);
 
     const float reduction = shown_reduction();
-    text(dc, reduction < 0.05f ? L"0.0 dB" : fmt(L"-%.1f dB", reduction), kLimiterX, 370,
-         kLimiterW, 24, DT_CENTER, g_win.title_font, g_limiter.enabled ? t.text : t.text2);
-    const float k = std::min(1.0f, reduction / 20.0f), right = kLimiterX + kLimiterW - 10.0f;
+    text(dc, reduction < 0.05f ? L"0.0 dB" : fmt(L"-%.1f dB", reduction), 470,
+         kBottomY + 170, 90, 28, DT_LEFT, g_win.value_font,
+         g_limiter.enabled ? t.text : t.text2);
+    const float k = std::min(1.0f, reduction / 20.0f);
     if (k > 0.005f)
-        fill(dc, right - k * (kLimiterW - 20), 400, right, 408, t.yellow);
+        fill(dc, 570.0f + (1.0f - k) * 250.0f, (float)(kBottomY + 184), 820.0f,
+             (float)(kBottomY + 192), t.yellow);
 }
 
 // True when the meters would look different from the last frame.
 static bool levels_changed()
 {
     std::vector<int> now;
-    for (const MixerTrack& track : sessions().tracks()) {
-        now.push_back(px(level_y(track.level_l)));
-        now.push_back(px(level_y(track.level_r)));
-    }
-    now.push_back(px(level_y(g_win.out_l)));
-    now.push_back(px(level_y(g_win.out_r)));
+    now.push_back((int)std::lround(db_fraction(g_win.out_l) * 1000.0f));
+    now.push_back((int)std::lround(db_fraction(g_win.out_r) * 1000.0f));
     now.push_back((int)std::lround(shown_reduction() * 10.0f));
     if (now == g_win.shown)
         return false;
@@ -570,55 +821,92 @@ static bool inside(int x, int y, int l, int t, int w, int h)
 static Hit hit_test(int x, int y)
 {
     Hit h;
-    const int count = (int)sessions().tracks().size();
-    for (int slot = 0; slot < kVisible && g_win.scroll + slot < count; slot++) {
-        const int l = kStripsX + slot * kStripStep;
-        if (!inside(x, y, l, kPanelY, kStripW, kPanelH - 20))
-            continue;
-        h.index = g_win.scroll + slot;
-        if (inside(x, y, l + 24, kPanY - 22, 44, 44))
-            h.control = kPan;
-        else if (inside(x, y, l, kFaderT - 10, 50, kFaderB - kFaderT + 20))
-            h.control = kFader;
-        else if (inside(x, y, l + 8, kButtonsY, 36, kButtonsH))
-            h.control = kMute;
-        else if (inside(x, y, l + 48, kButtonsY, 36, kButtonsH))
-            h.control = kSolo;
+    if (inside(x, y, kCloseL, kCloseT, kCloseR - kCloseL, kCloseB - kCloseT)) {
+        h.control = kClose;
+        h.index = 0;
         return h;
     }
-    if (max_scroll() > 0 && inside(x, y, kTracksX, kScrollY - 4, kTracksW, 14)) {
+    if (inside(x, y, kProfileL, kProfileT, kProfileR - kProfileL, kProfileB - kProfileT)) {
+        h.control = kProfile;
+        h.index = 0;
+        return h;
+    }
+    if (mixer_unsaved() &&
+        inside(x, y, kIgnoreL, kIgnoreT, kIgnoreR - kIgnoreL, kIgnoreB - kIgnoreT)) {
+        h.control = kIgnore;
+        h.index = 0;
+        return h;
+    }
+    if (mixer_unsaved() &&
+        inside(x, y, kSaveL, kSaveT, kSaveR - kSaveL, kSaveB - kSaveT)) {
+        h.control = kSave;
+        h.index = 0;
+        return h;
+    }
+    const int count = (int)sessions().tracks().size();
+    for (int slot = 0; slot < kVisible && g_win.scroll + slot < count; slot++) {
+        const int y0 = kRowsY + slot * kRowPitch;
+        if (!inside(x, y, kRowsX, y0, kRowW, kRowH))
+            continue;
+        h.index = g_win.scroll + slot;
+        if (inside(x, y, kRowsX + 46, y0 + 32, 40, 22))
+            h.control = kMute;
+        else if (inside(x, y, kRowsX + 90, y0 + 32, 40, 22))
+            h.control = kSolo;
+        else if (inside(x, y, kSliderL - 12, y0 + 2, kSliderW + 24, 28))
+            h.control = kFader;
+        else if (inside(x, y, kSliderL - 12, y0 + 29, kSliderW + 24, 29))
+            h.control = kPan;
+        return h;
+    }
+    if (max_scroll() > 0 && inside(x, y, kAppsX + 12, kScrollY - 6, kAppsW - 24, 18)) {
         h.control = kScroll;
         h.index = 0;
         return h;
     }
-    h.index = 0;
-    const int lx = kLimiterX, mid = kLimiterX + kLimiterW / 2;
-    const bool on = g_limiter.enabled;
-    if (inside(x, y, kMasterX, kFaderT - 10, 50, kFaderB - kFaderT + 20))
+    if (inside(x, y, kMasterSliderL - 12, kMasterSliderY - 14, kMasterSliderW + 24, 28)) {
         h.control = kMaster;
-    else if (inside(x, y, lx + kLimiterW - 50, kHeadY, 50, kHeadH))
+        h.index = 0;
+        return h;
+    }
+    const bool on = g_limiter.enabled;
+    if (inside(x, y, 864, kBottomY + 8, 56, 28)) {
         h.control = kLimSwitch;
-    else if (on && inside(x, y, mid - 26, kCeilingY - 26, 52, 52))
+        h.index = 0;
+        return h;
+    }
+    if (on && inside(x, y, kCeilingSliderL - 12, kBottomY + 48, kCeilingSliderW + 24, 30)) {
         h.control = kCeiling;
-    else if (on && inside(x, y, lx + 10, kAutoY, kLimiterW - 20, 24))
-        h.control = kAuto;
-    else if (on && g_limiter.release_ms > 0.0 && inside(x, y, mid - 20, kReleaseY - 20, 40, 40))
-        h.control = kRelease;
-    else if (on && inside(x, y, lx + 10, kLookY, 138, 24)) {
+        h.index = 0;
+        return h;
+    }
+    if (on && inside(x, y, 440, kBottomY + 86, 44 * 3 + 10, 34)) {
         h.control = kLook;
-        h.index = std::min(2, (x - lx - 10) / 47);
+        h.index = std::min(2, std::max(0, (x - 440) / 49));
+        return h;
+    }
+    if (on && inside(x, y, 440, kBottomY + 128, 72, 34)) {
+        h.control = kAuto;
+        h.index = 0;
+        return h;
+    }
+    if (on && g_limiter.release_ms > 0.0 &&
+        inside(x, y, kReleaseSliderL - 12, kBottomY + 130, kReleaseSliderW + 24, 30)) {
+        h.control = kRelease;
+        h.index = 0;
+        return h;
     }
     return h;
 }
 
-static float fader_at(int y)
+static float slider_pos(int x, int left, int width)
 {
-    return fader_to_volume((float)(kFaderB - y) / (float)(kFaderB - kFaderT));
+    return std::max(0.0f, std::min(1.0f, (float)(x - left) / (float)width));
 }
 
 static void scroll_to(int x)
 {
-    const double k = (x - kTracksX - 12) / (double)(kTracksW - 24);
+    const double k = (x - (kAppsX + 12)) / (double)(kAppsW - 24);
     g_win.scroll = (int)std::lround(k * max_scroll());
 }
 
@@ -634,38 +922,42 @@ static int dragged_index()
 
 static void drag_move(int x, int y, bool fine)
 {
-    // Knobs: 150 px of vertical travel cover the whole range.
-    const double delta = (g_win.drag_y - y) / (fine ? 750.0 : 150.0);
+    (void)y;
+    (void)fine;
     switch (g_win.drag.control) {
     case kFader: {
         const int i = dragged_index();
-        if (i >= 0) sessions().set_volume((size_t)i, fader_at(y));
+        if (i >= 0)
+            sessions().set_volume((size_t)i, fader_to_volume(slider_pos(x, kSliderL, kSliderW)));
         break;
     }
     case kPan: {
         const int i = dragged_index();
-        if (i < 0) break;
-        const double sideways = (x - g_win.drag_x) / (fine ? 750.0 : 150.0);
-        double pan = g_win.drag_value + (delta + sideways) * 2.0;
-        if (std::fabs(pan) < 0.03) pan = 0.0;
+        if (i < 0)
+            break;
+        double pan = slider_pos(x, kSliderL, kSliderW) * 2.0 - 1.0;
+        if (std::fabs(pan) < 0.03)
+            pan = 0.0;
         sessions().set_pan((size_t)i, (float)pan);
         break;
     }
     case kMaster:
-        sessions().set_master_volume(fader_at(y));
+        sessions().set_master_volume(fader_to_volume(slider_pos(x, kMasterSliderL,
+                                                                 kMasterSliderW)));
         break;
     case kScroll:
         scroll_to(x);
         break;
     case kCeiling: {
-        double v = g_win.drag_value + delta * (kLimiterCeilingMax - kLimiterCeilingMin);
+        const double t = slider_pos(x, kCeilingSliderL, kCeilingSliderW);
+        double v = kLimiterCeilingMin + t * (kLimiterCeilingMax - kLimiterCeilingMin);
         set_ceiling(std::round(v * 10.0) / 10.0);
         break;
     }
     case kRelease: {
-        const double k = std::max(0.0, std::min(1.0, g_win.drag_value + delta));
+        const double t = slider_pos(x, kReleaseSliderL, kReleaseSliderW);
         g_limiter.release_ms = std::round(kReleaseKnobMin *
-            std::pow(kLimiterReleaseMax / kReleaseKnobMin, k));
+            std::pow(kLimiterReleaseMax / kReleaseKnobMin, t));
         g_win.limiter_dirty = true;
         break;
     }
@@ -682,6 +974,26 @@ static void press(int x, int y, bool ctrl)
     if (h.control == kNone)
         return;
     switch (h.control) {
+    case kClose:
+        DestroyWindow(g_win.hwnd);
+        return;
+    case kProfile:
+        if (g_win.host.open_presets)
+            g_win.host.open_presets(g_win.hwnd);
+        redraw();
+        return;
+    case kSave:
+        if (g_win.host.save_prompt)
+            g_win.host.save_prompt(g_win.hwnd);
+        redraw();
+        return;
+    case kIgnore:
+        g_win.limiter_dirty = false;
+        if (g_win.host.reload_profile)
+            g_win.host.reload_profile(g_win.hwnd);
+        load_limiter();
+        redraw();
+        return;
     case kMute:
         sessions().toggle_mute((size_t)h.index);
         break;
@@ -708,12 +1020,11 @@ static void press(int x, int y, bool ctrl)
         g_win.drag_y = y;
         if (h.control == kPan || h.control == kFader)
             g_win.drag_key = tracks[h.index].key;
-        g_win.drag_value = h.control == kPan ? tracks[h.index].pan
-                         : h.control == kCeiling ? g_limiter.ceiling_db
-                         : h.control == kRelease ? release_position(g_limiter.release_ms) : 0.0;
         SetCapture(g_win.hwnd);
-        if (h.control == kFader || h.control == kMaster || h.control == kScroll)
+        if (h.control == kFader || h.control == kPan || h.control == kMaster ||
+            h.control == kScroll || h.control == kCeiling || h.control == kRelease)
             drag_move(x, y, false);
+        break;
     }
     redraw();
 }
@@ -728,8 +1039,12 @@ static void double_click(int x, int y, bool ctrl)
     else if (h.control == kCeiling) {
         g_limiter.ceiling_db = MixerLimiter().ceiling_db;
         save_limiter();
-    } else
+    } else if (h.control == kMaster)
+        sessions().set_master_volume(1.0f);
+    else {
         press(x, y, ctrl);
+        return;
+    }
     redraw();
 }
 
@@ -739,11 +1054,18 @@ static void wheel(int x, int y, int steps, bool shift)
     const std::vector<MixerTrack>& tracks = sessions().tracks();
     if (h.control == kFader && !shift) {
         const float now = std::max(tracks[h.index].volume, 0.001f);
-        sessions().set_volume((size_t)h.index, now * std::pow(10.0f, steps / 20.0f));
+        sessions().set_volume((size_t)h.index,
+                              now * std::pow(10.0f, steps / 20.0f));
     } else if (h.control == kPan && !shift) {
-        sessions().set_pan((size_t)h.index, std::round((tracks[h.index].pan + steps * 0.1f) * 50) / 50);
+        sessions().set_pan((size_t)h.index,
+                           std::round((tracks[h.index].pan + steps * 0.1f) * 50) / 50);
     } else if (h.control == kCeiling) {
         set_ceiling(g_limiter.ceiling_db + steps * 0.5);
+    } else if (h.control == kMaster) {
+        float volume = 0.0f;
+        if (sessions().master_volume(&volume))
+            sessions().set_master_volume(std::max(0.0f, std::min(1.0f,
+                volume * std::pow(10.0f, steps / 20.0f))));
     } else {
         g_win.scroll -= steps;
     }
@@ -752,16 +1074,30 @@ static void wheel(int x, int y, int steps, bool shift)
 
 // ---- Window -----------------------------------------------------------------
 
-static HFONT make_font(int size, int weight)
+static HFONT make_font(int size, int weight, const wchar_t* face, const wchar_t* fallback)
 {
-    return CreateFontW(-px((float)size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
-                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                       DEFAULT_PITCH, L"Segoe UI");
+    HFONT font = CreateFontW(-px((float)size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
+                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                             DEFAULT_PITCH, face);
+    HDC dc = GetDC(nullptr);
+    HGDIOBJ old = SelectObject(dc, font);
+    wchar_t actual[LF_FACESIZE] = {};
+    GetTextFaceW(dc, LF_FACESIZE, actual);
+    SelectObject(dc, old);
+    ReleaseDC(nullptr, dc);
+    if (lstrcmpiW(actual, face) != 0) {
+        DeleteObject(font);
+        font = CreateFontW(-px((float)size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
+                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                           DEFAULT_PITCH, fallback);
+    }
+    return font;
 }
 
 static void delete_fonts()
 {
-    for (HFONT* f : { &g_win.font, &g_win.small_font, &g_win.title_font }) {
+    for (HFONT* f : { &g_win.font, &g_win.small_font, &g_win.title_font,
+                      &g_win.section_font, &g_win.value_font, &g_win.button_font }) {
         if (*f)
             DeleteObject(*f);
         *f = nullptr;
@@ -774,9 +1110,12 @@ static void set_scale(UINT dpi, const RECT& work)
                            std::min((work.right - work.left) / (float)(kWinW + 16),
                                     (work.bottom - work.top) / (float)(kWinH + 40)));
     delete_fonts();
-    g_win.font = make_font(13, FW_NORMAL);
-    g_win.small_font = make_font(11, FW_NORMAL);
-    g_win.title_font = make_font(18, FW_SEMIBOLD);
+    g_win.font = make_font(13, FW_NORMAL, L"Segoe UI Variable Text", L"Segoe UI");
+    g_win.small_font = make_font(11, FW_NORMAL, L"Segoe UI Variable Small", L"Segoe UI");
+    g_win.title_font = make_font(26, FW_SEMIBOLD, L"Segoe UI Variable Display", L"Segoe UI");
+    g_win.section_font = make_font(14, FW_SEMIBOLD, L"Segoe UI Variable Text", L"Segoe UI");
+    g_win.value_font = make_font(19, FW_SEMIBOLD, L"Segoe UI Variable Text", L"Segoe UI");
+    g_win.button_font = make_font(12, FW_SEMIBOLD, L"Segoe UI Variable Text", L"Segoe UI");
 }
 
 static void read_output_levels()

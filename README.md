@@ -38,7 +38,7 @@ Native Windows audio toolkit for sound control: 31-band graphic EQ, presets, per
 ### EQ and output
 - 31-band graphic EQ with preamp and low-shelf bass control.
 - Live peak meter, power-icon bypass and automatic clip guard.
-- Built-in and custom presets with snapshot history.
+- Built-in and custom full-profile presets (EQ, preamp, bass shelf and limiter/normalizer settings) with snapshot history.
 
 ### Mixer
 - Per-app volume, pan, mute and solo on the default output.

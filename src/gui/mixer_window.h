@@ -2,6 +2,8 @@
 
 #include <windows.h>
 
+#include <string>
+
 #include "meter_shared.h"
 #include "ui_theme.h"
 
@@ -21,6 +23,11 @@ struct MixerHost {
     const LightEqMeterShared* (*meter)() = nullptr;
     MixerLimiter (*get_limiter)() = nullptr;
     bool (*set_limiter)(const MixerLimiter&) = nullptr;
+    const std::string* (*profile)() = nullptr;
+    bool (*unsaved)() = nullptr;
+    void (*open_presets)(HWND owner) = nullptr;
+    void (*save_prompt)(HWND owner) = nullptr;
+    void (*reload_profile)(HWND owner) = nullptr;
     void (*style_title_bar)(HWND) = nullptr;
 };
 

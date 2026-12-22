@@ -101,16 +101,20 @@ static const int kBassFreqY = 160;
 static const int kValueX = 852;
 static const int kProfileL = 404;
 static const int kProfileT = 19;
-static const int kProfileR = 648;
+static const int kProfileR = 576;
 static const int kProfileB = 51;
-static const int kSaveL = 656;
-static const int kSaveT = 19;
-static const int kSaveR = 716;
-static const int kSaveB = 51;
-static const int kIgnoreL = 724;
+static const int kIgnoreL = 584;
 static const int kIgnoreT = 19;
-static const int kIgnoreR = 784;
+static const int kIgnoreR = 640;
 static const int kIgnoreB = 51;
+static const int kSaveL = 648;
+static const int kSaveT = 19;
+static const int kSaveR = 704;
+static const int kSaveB = 51;
+static const int kMixerL = 712;
+static const int kMixerT = 19;
+static const int kMixerR = 784;
+static const int kMixerB = 51;
 static const int kSettingsL = 792;
 static const int kSettingsT = 19;
 static const int kSettingsR = 880;
@@ -289,6 +293,8 @@ static int g_drag_kind = DRAG_NONE;
 static int g_drag_band = -1;
 static bool g_profile_hover = false;
 static bool g_profile_pressed = false;
+static bool g_mixer_hover = false;
+static bool g_mixer_pressed = false;
 static bool g_save_hover = false;
 static bool g_save_pressed = false;
 static bool g_ignore_hover = false;
@@ -504,6 +510,11 @@ static bool point_in(int x, int y, int l, int t, int r, int b)
 static bool point_in_profile(int x, int y)
 {
     return point_in(x, y, kProfileL, kProfileT, kProfileR, kProfileB);
+}
+
+static bool point_in_mixer(int x, int y)
+{
+    return point_in(x, y, kMixerL, kMixerT, kMixerR, kMixerB);
 }
 
 static bool point_in_save(int x, int y)
@@ -2821,6 +2832,16 @@ static void draw_settings_button(HDC dc)
               g_font, g_theme.text);
 }
 
+static void draw_mixer_button(HDC dc)
+{
+    COLORREF fill = g_mixer_pressed && g_mixer_hover ? g_theme.control_pressed
+                    : g_mixer_hover ? g_theme.control_hover : g_theme.control;
+    fill_round(dc, (float)kMixerL, (float)kMixerT, (float)kMixerR, (float)kMixerB, 4,
+               fill, &g_theme.control_border);
+    draw_text(dc, "Mixer", kMixerL, kMixerT, kMixerR - kMixerL, kMixerB - kMixerT,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+}
+
 static const LightEqMeterShared* mixer_meter()
 {
     return g_meter && g_meter->magic == LIGHTEQ_METER_MAGIC ? g_meter : nullptr;
@@ -2856,6 +2877,11 @@ static void open_mixer(HWND hwnd)
     host.meter = mixer_meter;
     host.get_limiter = mixer_get_limiter;
     host.set_limiter = mixer_set_limiter;
+    host.profile = []() -> const std::string* { return &g_profile; };
+    host.unsaved = []() -> bool { return g_unsaved; };
+    host.open_presets = open_presets_window;
+    host.save_prompt = [](HWND owner) { action_save_prompt(owner); };
+    host.reload_profile = [](HWND owner) { select_profile(owner, g_profile); };
     host.style_title_bar = apply_title_bar;
     mixer_open(host, g_theme);
 }
@@ -3868,6 +3894,7 @@ static void paint_all(HDC dc)
     draw_header_panel(dc);
     draw_card_rect(dc, kPresetCardX, kHeaderCardY, kPresetCardW, kHeaderCardH);
     draw_profile_button(dc);
+    draw_mixer_button(dc);
     draw_save_button(dc);
     draw_ignore_button(dc);
     draw_settings_button(dc);
@@ -4055,6 +4082,7 @@ static void update_hover(HWND hwnd, int x, int y)
         band = nearest_band(x);
     }
     bool profile = point_in_profile(x, y);
+    bool mixer = point_in_mixer(x, y);
     bool save = point_in_save(x, y);
     bool ignore = point_in_ignore(x, y);
     bool settings = point_in_settings(x, y);
@@ -4062,12 +4090,13 @@ static void update_hover(HWND hwnd, int x, int y)
     bool clip = point_in_clip(x, y);
     int rec = recorder_control_at(x, y);
     if (kind != g_hover_kind || band != g_hover_band ||
-        profile != g_profile_hover || save != g_save_hover || ignore != g_ignore_hover ||
-        settings != g_settings_hover || bypass != g_bypass_hover || clip != g_clip_hover ||
-        rec != g_rec_hover) {
+        profile != g_profile_hover || mixer != g_mixer_hover || save != g_save_hover ||
+        ignore != g_ignore_hover || settings != g_settings_hover || bypass != g_bypass_hover ||
+        clip != g_clip_hover || rec != g_rec_hover) {
         g_hover_kind = kind;
         g_hover_band = band;
         g_profile_hover = profile;
+        g_mixer_hover = mixer;
         g_save_hover = save;
         g_ignore_hover = ignore;
         g_settings_hover = settings;
@@ -4114,6 +4143,13 @@ static void hit_test_and_begin_drag(HWND hwnd, int x, int y)
     if (point_in_settings(x, y)) {
         g_settings_pressed = true;
         g_settings_hover = true;
+        SetCapture(hwnd);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    if (point_in_mixer(x, y)) {
+        g_mixer_pressed = true;
+        g_mixer_hover = true;
         SetCapture(hwnd);
         InvalidateRect(hwnd, nullptr, FALSE);
         return;
@@ -4434,6 +4470,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_profile_hover = over;
                 invalidate_logical(hwnd, kProfileL - 2, kProfileT - 2, kProfileR + 2, kProfileB + 2);
             }
+        } else if (g_mixer_pressed) {
+            bool over = point_in_mixer(x, y);
+            if (over != g_mixer_hover) {
+                g_mixer_hover = over;
+                invalidate_logical(hwnd, kMixerL - 2, kMixerT - 2, kMixerR + 2, kMixerB + 2);
+            }
         } else if (g_save_pressed) {
             bool over = point_in_save(x, y);
             if (over != g_save_hover) {
@@ -4488,6 +4530,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_hover_kind = DRAG_NONE;
         g_hover_band = -1;
         g_profile_hover = false;
+        g_mixer_hover = false;
         g_save_hover = false;
         g_ignore_hover = false;
         g_settings_hover = false;
@@ -4738,7 +4781,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_back_pressed = false;
                 g_hover_kind = DRAG_NONE;
                 g_hover_band = -1;
-                g_profile_hover = g_save_hover = g_ignore_hover = g_settings_hover = false;
+                g_profile_hover = g_mixer_hover = g_save_hover = g_ignore_hover =
+                    g_settings_hover = false;
                 g_update_btn_hover = false;
                 g_update_btn_pressed = false;
                 g_diag_btn_hover = false;
@@ -4747,6 +4791,18 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 maybe_auto_update_check(hwnd);
                 set_status("");
                 InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        }
+        if (g_mixer_pressed) {
+            g_mixer_pressed = false;
+            bool click = point_in_mixer(x, y);
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            if (click) {
+                g_mixer_hover = false;
+                open_mixer(hwnd);
             }
             return 0;
         }
@@ -4798,6 +4854,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CAPTURECHANGED:
         g_profile_pressed = false;
         g_profile_hover = false;
+        g_mixer_pressed = false;
+        g_mixer_hover = false;
         g_save_pressed = false;
         g_save_hover = false;
         g_ignore_pressed = false;

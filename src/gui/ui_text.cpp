@@ -215,12 +215,13 @@ bool ui_text_draw(HDC dc, const std::wstring& text, const RECT& rect, UINT flags
         format->Release();
         return false;
     }
+    IDWriteInlineObject* ellipsis = nullptr;
     if (flags & DT_END_ELLIPSIS) {
         DWRITE_TRIMMING trimming{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
-        IDWriteInlineObject* ellipsis = nullptr;
         if (SUCCEEDED(g_factory->CreateEllipsisTrimmingSign(format, &ellipsis)) && ellipsis) {
             layout->SetTrimming(&trimming, ellipsis);
-            ellipsis->Release();
+        } else {
+            ellipsis = nullptr;
         }
     }
     format->Release();
@@ -250,6 +251,8 @@ bool ui_text_draw(HDC dc, const std::wstring& text, const RECT& rect, UINT flags
     }
     if (box_right <= box_left || box_bottom <= box_top) {
         layout->Release();
+        if (ellipsis)
+            ellipsis->Release();
         return true;
     }
 
@@ -257,6 +260,8 @@ bool ui_text_draw(HDC dc, const std::wstring& text, const RECT& rect, UINT flags
     const int box_h = box_bottom - box_top;
     if (!ensure_target(dc, box_w, box_h)) {
         layout->Release();
+        if (ellipsis)
+            ellipsis->Release();
         return false;
     }
 
@@ -269,5 +274,7 @@ bool ui_text_draw(HDC dc, const std::wstring& text, const RECT& rect, UINT flags
     GdiFlush();
     BitBlt(dc, box_left, box_top, box_w, box_h, target_dc, 0, 0, SRCCOPY);
     layout->Release();
+    if (ellipsis)
+        ellipsis->Release();
     return true;
 }
