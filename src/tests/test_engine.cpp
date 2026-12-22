@@ -171,6 +171,9 @@ static void run_checks()
     ok = load_text("limiter_enabled=1\nlimiter_ceiling_db=-6\nlimiter_release_ms=100\n", &cfg);
     check(ok && cfg.limiter_enabled && cfg.limiter_ceiling_db == -6.0 &&
           cfg.limiter_release_ms == 100.0, "parser reads limiter settings", 0);
+    ok = load_text("preamp_db=0\n", &cfg);
+    check(ok && !cfg.limiter_enabled && cfg.limiter_ceiling_db == -1.0 &&
+          cfg.limiter_release_ms == 50.0, "limiter defaults: off, -1 dB, 50 ms", 0);
     ok = load_text("limiter_enabled=0\nlimiter_ceiling_db=-99\nlimiter_release_ms=-5\n", &cfg);
     check(ok && !cfg.limiter_enabled && cfg.limiter_ceiling_db == kLimiterCeilingMin &&
           cfg.limiter_release_ms == kLimiterReleaseMin, "parser clamps limiter settings", 0);
@@ -245,9 +248,97 @@ static void run_checks()
           "missing release URL rejected", 0);
 }
 
+static std::vector<float> run_limiter(double release_ms, const std::vector<float>& in)
+{
+    LightEqConfig cfg = default_lighteq_config();
+    cfg.limiter_enabled = true;
+    cfg.limiter_ceiling_db = -1.0;
+    cfg.limiter_release_ms = release_ms;
+    EqEngine eng;
+    std::vector<float> out(in.size());
+    if (eng.init(cfg, 48000, 2))
+        eng.process(out.data(), in.data(), (unsigned)(in.size() / 2));
+    return out;
+}
+
+static double peak_db(const std::vector<float>& v)
+{
+    double p = 1e-9;
+    for (float x : v)
+        p = std::fmax(p, std::fabs(x));
+    return 20.0 * std::log10(p);
+}
+
+static void run_limiter_checks()
+{
+    const int sr = 48000;
+    for (double release : { 0.0, 50.0, 400.0 }) {
+        // A second peak arrives while the gain is held for the first one.
+        std::vector<float> v(sr * 2, 0.0f);
+        v[sr] = v[sr + 1] = 2.0f;
+        v[sr + 192] = v[sr + 193] = 1.99f;
+        double p = peak_db(run_limiter(release, v));
+        check(p > -1.1 && p <= -0.9999, "limiter holds the ceiling for close peaks, dBFS", p);
+
+        unsigned s = 1;
+        for (float& x : v) {
+            s = s * 1664525u + 1013904223u;
+            x = (float)(((s >> 8) % 2000 / 1000.0 - 1.0) * ((s >> 20) % 50 == 0 ? 8.0 : 0.7));
+        }
+        p = peak_db(run_limiter(release, v));
+        check(p > -1.1 && p <= -0.9999, "limiter holds the ceiling for noise, dBFS", p);
+    }
+    for (double hz : { 40.0, 100.0, 1000.0 }) {
+        std::vector<float> v(sr * 2 * 4);
+        for (size_t i = 0; i < v.size(); i++)
+            v[i] = (float)(2.0 * std::sin(kTwoPi * hz * (double)(i / 2) / sr));
+        std::vector<float> o = run_limiter(0.0, v);
+        double a = 0.0, b = 0.0, rest = 0.0;
+        for (int i = 0; i < sr; i++) {
+            a += o[2 * (sr * 3 + i)] * std::sin(kTwoPi * hz * i / sr) * 2.0 / sr;
+            b += o[2 * (sr * 3 + i)] * std::cos(kTwoPi * hz * i / sr) * 2.0 / sr;
+        }
+        for (int i = 0; i < sr; i++) {
+            double e = o[2 * (sr * 3 + i)] - a * std::sin(kTwoPi * hz * i / sr)
+                       - b * std::cos(kTwoPi * hz * i / sr);
+            rest += e * e;
+        }
+        double d = 100.0 * std::sqrt(rest / sr) / std::sqrt((a * a + b * b) / 2.0);
+        check(d < 0.01, "limiter distortion on a sustained tone, percent", d);
+    }
+    {
+        // The right channel is constant, so it shows the shared gain directly.
+        std::vector<float> v(sr * 2 * 5);
+        for (size_t i = 0; i < v.size() / 2; i++) {
+            v[2 * i] = i > sr && i < sr * 1.05 ? 3.0f : 0.0f;
+            v[2 * i + 1] = 0.5f;
+        }
+        std::vector<float> o = run_limiter(0.0, v);
+        double jump = 0.0;
+        for (size_t i = sr / 2; i + 1 < o.size() / 2; i++)
+            jump = std::fmax(jump, std::fabs(20.0 * std::log10(o[2 * i + 3] / o[2 * i + 1])));
+        check(jump < 0.4, "limiter gain moves gradually, dB per sample", jump);
+        check(o.back() > 0.497f, "limiter gain recovers after the peak", o.back());
+    }
+    {
+        // Loud hits of 120 ms at 120 BPM: automatic release must not stay pressed down.
+        const int beat = sr / 2;
+        std::vector<float> v(beat * 2 * 16);
+        for (int i = 0; i < beat * 16; i++) {
+            const double t = (double)(i % beat) / sr;
+            v[2 * i] = t < 0.12 ? (float)(3.5 * std::sin(kTwoPi * 60.0 * t) * (1.0 - t / 0.12)) : 0.0f;
+            v[2 * i + 1] = 0.1f;
+        }
+        std::vector<float> o = run_limiter(0.0, v);
+        const double db = 20.0 * std::log10(o[2 * (beat * 15 + sr / 5) + 1] / 0.1);
+        check(db > -1.0, "automatic release recovers between beats, dB", db);
+    }
+}
+
 int main(int argc, char** argv)
 {
     run_checks();
+    run_limiter_checks();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

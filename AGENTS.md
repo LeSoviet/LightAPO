@@ -30,6 +30,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
   - Publishes pre-EQ stereo input to a shared ring buffer (`flat.bin`, `LightEqFlatShared`, 240000 frames) for flat recording, only while the recorder heartbeat (`recorder_tick`) is recent.
   - APO CLSID is stable product identity; do not change it.
 - `src/apo/apo_engine.cpp` - DSP engine: preamp, low shelf, 31-band graphic EQ, minimum-phase filters.
+- `src/apo/limiter.*` - optional output limiter used by `EqEngine` (moving minimum, release and cascaded box filters over the lookahead). The gain must never step or rise above what a delayed sample needs.
 - `src/common/config_format.*` - config/profile text format and portable path resolution.
   - `lighteq_data_dir()` resolves `%ProgramData%\LightAPO`; if that does not exist but legacy `%ProgramData%\LightEQ` exists, it falls back to the legacy directory.
   - Paths: `config.txt`, `meter.bin`, `flat.bin`, `profiles\`, `history\`, `active_profile.txt`.
