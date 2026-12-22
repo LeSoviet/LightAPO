@@ -41,7 +41,10 @@ if (-not (Test-Path $dllSource) -or -not (Test-Path $exeSource)) {
 
 $audioWasRunning = (Get-Service -Name Audiosrv).Status -eq "Running"
 if ($audioWasRunning) { Stop-Service -Name Audiosrv -Force }
-Get-Process LightAPO,LightEQ -ErrorAction SilentlyContinue | Stop-Process -Force
+$running = @(Get-Process LightAPO,LightEQ -ErrorAction SilentlyContinue)
+$running | Stop-Process -Force
+# Stop-Process returns before the process ends and releases its files.
+$running | ForEach-Object { [void]$_.WaitForExit(10000) }
 
 if ((Test-Path -LiteralPath $LegacyDataDir) -and ($LegacyDataDir -ne $DataDir)) {
     Get-ChildItem -LiteralPath $LegacyDataDir -Force | ForEach-Object {
@@ -53,8 +56,20 @@ if ((Test-Path -LiteralPath $LegacyDataDir) -and ($LegacyDataDir -ne $DataDir)) 
 }
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-Copy-Item $dllSource (Join-Path $InstallDir "LightAPO.dll") -Force
-Copy-Item $exeSource (Join-Path $InstallDir "LightAPO.exe") -Force
+# Retries because Windows or antivirus software can hold a file a moment longer.
+function Copy-WithRetry([string]$source, [string]$destination) {
+    for ($try = 1; ; $try++) {
+        try {
+            Copy-Item -LiteralPath $source -Destination $destination -Force
+            return
+        } catch [System.IO.IOException] {
+            if ($try -ge 20) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
+Copy-WithRetry $dllSource (Join-Path $InstallDir "LightAPO.dll")
+Copy-WithRetry $exeSource (Join-Path $InstallDir "LightAPO.exe")
 
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 $configPath = Join-Path $DataDir "config.txt"
