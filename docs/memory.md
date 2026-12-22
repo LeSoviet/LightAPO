@@ -6,7 +6,7 @@ Short internal handoff between models, chats and sessions. Newest entry first. A
 
 - Repository moved from `LeSoviet/LightAPO` to `LightSuite/LightAPO`; local origin updated.
 - Updated release/license badges and download links (`README.md`), update-check API and release URL validation (`src/common/update_check.cpp`, `src/gui/eq_gui.cpp`) and test expectations (`src/tests/test_engine.cpp`) from `LeSoviet` to `LightSuite`.
-- Verified: `scripts\build.bat` BUILD_OK, `test_engine` exit 0, `test_com` exit 0.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine` exit 0, `test_com` exit 0; locally installed build hash matches `build\LightAPO.exe` and the app was reopened.
 
 ## 2026-12-22 - v1.2.26 release
 
