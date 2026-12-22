@@ -1,6 +1,5 @@
 #define NOMINMAX
 #include "app.h"
-#include "app_version.h"
 #include "audio_recorder.h"
 #include "eq_modes.h"
 
@@ -563,22 +562,6 @@ static void general(Ui& ui)
     setting_switch(ui, y, SETTING_MPO, "mpo", "Turn off Multi-Plane Overlay", "Can fix flicker on some graphics cards. Affects all of Windows and needs a restart.");
 }
 
-// ---- Help ----
-
-static void help(Ui& ui)
-{
-    const int right = kX + kW - 16;
-    int y = section(ui, kX, 60, kW, "Updates", kRowH);
-    row_label(ui, kX + 16, y, 500, "LightAPO " LIGHTAPO_VERSION_ANSI, update_status());
-    ui.put(make_control(Look::Text, "update-status", update_status(), kX + 16, y, 500, kRowH));
-    Control check = make_button("update", update_ready() ? "Get the update" : "Check now", right - 124, y + 4, 124, 36, update_pressed, update_ready() ? Look::Main : Look::Button);
-    check.enabled = !update_checking();
-    ui.put(check);
-    y = section(ui, kX, section_end(y, kRowH), kW, "Report a problem", kRowH);
-    row_label(ui, kX + 16, y, 600, "Diagnostics", "Version, settings and the last lines of the log. Your user folder is hidden.");
-    ui.put(make_button("copy-report", "Copy", right - 80, y + 4, 80, 36, copy_report));
-}
-
 void settings_page(Ui& ui)
 {
     Control back = make_button("back", "Back to the equalizer", 12, 12, 36, 36, [] { show_page(PAGE_MAIN); });
@@ -604,7 +587,7 @@ void settings_page(Ui& ui)
     case PAGE_EQUALIZER: equalizer_settings(ui); break;
     case PAGE_RECORDING: recording(ui); break;
     case PAGE_APPEARANCE: appearance(ui); break;
-    case PAGE_HELP: help(ui); break;
+    case PAGE_HELP: help_page(ui); break;
     default: general(ui); break;
     }
 }

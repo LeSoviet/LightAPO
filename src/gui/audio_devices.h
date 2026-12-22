@@ -12,6 +12,12 @@
 // Id that Windows gives the default output, the one the audio engine uses to name its files.
 std::wstring default_output_guid();
 
+struct OutputInfo {
+    std::string name;
+    int sample_rate = 0, bits = 0, channels = 0;
+};
+OutputInfo default_output();
+
 // Volume of the default output, 0 to 1. The device is looked up again after output_changed().
 bool output_volume(float* volume);
 bool output_set_volume(float volume);

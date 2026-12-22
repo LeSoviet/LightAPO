@@ -5,6 +5,9 @@
 #include <utility>
 #include <vector>
 
+#include <mmdeviceapi.h>
+
+#include "audio_devices.h"
 #include "config_format.h"
 
 static const wchar_t* kApoClsidW = L"{71D47AA9-D7AF-41F5-AE25-1C079DF0E33A}";
@@ -81,7 +84,7 @@ bool copy_text_to_clipboard(HWND owner, const std::string& utf8)
     return ok;
 }
 
-static std::string tail_of_file(const std::wstring& path, DWORD max_bytes, int max_lines)
+static std::string tail_of_file(const std::wstring& path, DWORD max_bytes, int max_lines, bool installer = false)
 {
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -104,116 +107,75 @@ static std::string tail_of_file(const std::wstring& path, DWORD max_bytes, int m
         read = 0;
     CloseHandle(h);
     data.resize(read);
-    return trim_log_tail(std::move(data), start > 0, max_lines);
+    return trim_log_tail(installer ? installer_lines(data) : data, start > 0, max_lines);
 }
 
-static std::string describe_audio_endpoints()
+static bool is_lightapo(const std::wstring& clsid)
 {
-    const wchar_t* render =
-        L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render";
+    return _wcsicmp(clsid.c_str(), kApoClsidW) == 0;
+}
+
+// Outputs that work now, and the ones among them that use LightAPO.
+static void count_outputs(DiagnosticsSnapshot* s)
+{
+    const wchar_t* render = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render";
+    const std::wstring chosen = default_output_guid();
     HKEY root = nullptr;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, render, 0, KEY_READ, &root) != ERROR_SUCCESS)
-        return "Endpoints: cannot open MMDevices Render key\n";
-    std::vector<AudioEndpointSnapshot> endpoints;
-    DWORD index = 0;
-    for (;;) {
-        wchar_t guid[128] = {};
-        DWORD len = 128;
-        if (RegEnumKeyExW(root, index++, guid, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
-            break;
-        std::wstring base = std::wstring(render) + L"\\" + guid;
-        std::wstring fx = base + L"\\FxProperties";
-        std::wstring props = base + L"\\Properties";
-        std::wstring name = reg_read_value(HKEY_LOCAL_MACHINE, props.c_str(),
-                                           L"{b3f8fa53-0004-438e-9003-51a46e139bfc},6");
-        if (name.empty())
-            name = reg_read_value(HKEY_LOCAL_MACHINE, props.c_str(),
-                                  L"{a45c254e-df1c-4efd-8020-67d146a850e0},2");
-        std::wstring efx = reg_read_value(HKEY_LOCAL_MACHINE, fx.c_str(), kEfxValueName);
-        std::wstring sfx = reg_read_value(HKEY_LOCAL_MACHINE, fx.c_str(), kSfxValueName);
-        HKEY ep = nullptr;
-        DWORD state = 0xFFFFFFFF, state_size = sizeof(state), state_type = 0;
-        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, base.c_str(), 0, KEY_READ, &ep) == ERROR_SUCCESS) {
-            RegQueryValueExW(ep, L"DeviceState", nullptr, &state_type, (BYTE*)&state, &state_size);
-            RegCloseKey(ep);
-        }
-        AudioEndpointSnapshot item;
-        item.guid = wide_to_utf8(guid);
-        item.state = (unsigned long)state;
-        item.lightapo = _wcsicmp(efx.c_str(), kApoClsidW) == 0;
-        item.name = wide_to_utf8(name);
-        item.efx = wide_to_utf8(efx);
-        item.sfx = wide_to_utf8(sfx);
-        endpoints.push_back(std::move(item));
+        return;
+    wchar_t guid[128];
+    for (DWORD i = 0, len = 128; RegEnumKeyExW(root, i, guid, &len, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; i++, len = 128) {
+        DWORD state = 0, size = sizeof(state);
+        RegGetValueW(root, guid, L"DeviceState", RRF_RT_REG_DWORD, nullptr, &state, &size);
+        if ((state & 0xF) != DEVICE_STATE_ACTIVE)
+            continue;
+        const std::wstring fx = std::wstring(render) + L"\\" + guid + L"\\FxProperties";
+        const bool ours = is_lightapo(reg_read_value(HKEY_LOCAL_MACHINE, fx.c_str(), kEfxValueName)) ||
+                          is_lightapo(reg_read_value(HKEY_LOCAL_MACHINE, fx.c_str(), kSfxValueName));
+        s->outputs++;
+        s->outputs_with_effect += ours;
+        s->effect_on_output = s->effect_on_output || (ours && _wcsicmp(guid, chosen.c_str()) == 0);
     }
     RegCloseKey(root);
-    return format_audio_endpoints(endpoints);
 }
 
-std::string build_diagnostics_report(DiagnosticsSnapshot snapshot)
+void add_system_details(DiagnosticsSnapshot* s)
 {
-    wchar_t exe[MAX_PATH] = {};
-    GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    snapshot.exe_path = wide_to_utf8(exe);
-    snapshot.data_dir = wide_to_utf8(lighteq_data_dir());
+    const wchar_t* version = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
+    std::wstring name = reg_read_value(HKEY_LOCAL_MACHINE, version, L"ProductName");
+    const std::wstring build = reg_read_value(HKEY_LOCAL_MACHINE, version, L"CurrentBuild");
+    const size_t ten = name.find(L"Windows 10"); // Windows 11 still says 10
+    if (_wtoi(build.c_str()) >= 22000 && ten != std::wstring::npos)
+        name.replace(ten, 10, L"Windows 11");
+    DWORD update = 0, size = sizeof(update);
+    RegGetValueW(HKEY_LOCAL_MACHINE, version, L"UBR", RRF_RT_REG_DWORD, nullptr, &update, &size);
+    s->os = wide_to_utf8(name + L" " + reg_read_value(HKEY_LOCAL_MACHINE, version, L"DisplayVersion") + L", build " + build + L"." +
+                         std::to_wstring(update));
 
-    std::wstring product = reg_read_value(
-        HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"ProductName");
-    std::wstring display = reg_read_value(
-        HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"DisplayVersion");
-    std::wstring build = reg_read_value(
-        HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"CurrentBuild");
-    DWORD ubr = 0, ubr_size = sizeof(ubr), ubr_type = 0;
-    HKEY cv = nullptr;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
-                      0, KEY_READ, &cv) == ERROR_SUCCESS) {
-        RegQueryValueExW(cv, L"UBR", nullptr, &ubr_type, (BYTE*)&ubr, &ubr_size);
-        RegCloseKey(cv);
-    }
-    std::wstring os_name = product;
-    if (_wtoi(build.c_str()) >= 22000 && product.find(L"Windows 10") != std::wstring::npos)
-        os_name = L"Windows 11";
-    snapshot.os_name = wide_to_utf8(os_name);
-    snapshot.os_display = wide_to_utf8(display);
-    snapshot.os_build = wide_to_utf8(build);
-    snapshot.os_ubr = (unsigned long)ubr;
+    wchar_t language[LOCALE_NAME_MAX_LENGTH] = L"unknown";
+    GetUserDefaultLocaleName(language, LOCALE_NAME_MAX_LENGTH);
+    s->language = wide_to_utf8(language);
 
-    wchar_t locale[LOCALE_NAME_MAX_LENGTH] = L"unknown";
-    GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH);
-    snapshot.locale = wide_to_utf8(locale);
+    const std::wstring dll = reg_read_value(HKEY_LOCAL_MACHINE, (std::wstring(L"SOFTWARE\\Classes\\CLSID\\") + kApoClsidW + L"\\InprocServer32").c_str(), nullptr);
+    HKEY apo = nullptr;
+    s->effect_registered = !dll.empty() &&
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, (std::wstring(L"SOFTWARE\\Classes\\AudioEngine\\AudioProcessingObjects\\") + kApoClsidW).c_str(), 0, KEY_READ, &apo) == ERROR_SUCCESS;
+    if (apo)
+        RegCloseKey(apo);
+    s->effect_file = GetFileAttributesW(dll.c_str()) != INVALID_FILE_ATTRIBUTES;
+    count_outputs(s);
 
-    std::wstring reg_clsid = L"SOFTWARE\\Classes\\CLSID\\";
-    reg_clsid += kApoClsidW;
-    std::wstring inproc = reg_clsid + L"\\InprocServer32";
-    std::wstring dll_path = reg_read_value(HKEY_LOCAL_MACHINE, inproc.c_str(), nullptr);
-    snapshot.dll_path_present = !dll_path.empty();
-    snapshot.dll_path = wide_to_utf8(dll_path);
-    snapshot.dll_exists = !dll_path.empty() &&
-                          GetFileAttributesW(dll_path.c_str()) != INVALID_FILE_ATTRIBUTES;
-    HKEY apo_key = nullptr;
-    std::wstring apo_path = L"SOFTWARE\\Classes\\AudioEngine\\AudioProcessingObjects\\";
-    apo_path += kApoClsidW;
-    snapshot.apo_registered =
-        RegOpenKeyExW(HKEY_LOCAL_MACHINE, apo_path.c_str(), 0, KEY_READ, &apo_key) == ERROR_SUCCESS;
-    if (apo_key)
-        RegCloseKey(apo_key);
-    snapshot.endpoints_text = describe_audio_endpoints();
+    const std::wstring data = lighteq_data_dir();
+    s->log_tail = tail_of_file(data + L"\\lightapo.log", 8192, 40);
+    wchar_t windows[MAX_PATH] = {};
+    const UINT length = GetWindowsDirectoryW(windows, MAX_PATH);
+    if (length > 0 && length < MAX_PATH)
+        s->install_tail = tail_of_file(std::wstring(windows) + L"\\Logs\\LightAPO-install.log", 65536, 20, true);
+    if (s->install_tail.empty() || s->install_tail == "(not found)")
+        s->install_tail = tail_of_file(data + L"\\install.log", 65536, 20, true);
 
-    std::wstring data_dir = lighteq_data_dir();
-    std::wstring log_path = data_dir + L"\\lightapo.log";
-    snapshot.log_tail = tail_of_file(log_path, 8192, 40);
-    wchar_t windows_dir[MAX_PATH] = {};
-    const UINT windows_len = GetWindowsDirectoryW(windows_dir, MAX_PATH);
-    if (windows_len > 0 && windows_len < MAX_PATH)
-        snapshot.install_tail = tail_of_file(std::wstring(windows_dir) + L"\\Logs\\LightAPO-install.log",
-                                             4096, 20);
-    if (snapshot.install_tail.empty())
-        snapshot.install_tail = tail_of_file(data_dir + L"\\install.log", 4096, 20);
-
-    wchar_t profile_w[MAX_PATH] = {};
-    DWORD n = GetEnvironmentVariableW(L"USERPROFILE", profile_w, MAX_PATH);
+    wchar_t profile[MAX_PATH] = {};
+    const DWORD n = GetEnvironmentVariableW(L"USERPROFILE", profile, MAX_PATH);
     if (n > 0 && n < MAX_PATH)
-        snapshot.user_profile = wide_to_utf8(profile_w);
-
-    return build_diagnostics_report_text(snapshot);
+        s->user_profile = wide_to_utf8(profile);
 }

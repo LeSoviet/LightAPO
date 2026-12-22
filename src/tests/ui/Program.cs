@@ -96,7 +96,8 @@ static class Program
         Until(() => window.FindFirstChild("status") == null); // a message that leaves is a change too
         Thread.Sleep(100);
         int[] none = Picture();
-        foreach (var c in Controls().Where(c => c.IsEnabled && c.AutomationId != "curve" && c.ControlType != ControlType.Text))
+        foreach (var c in Controls().Where(c => c.IsEnabled && c.AutomationId != "curve" && c.ControlType != ControlType.Text &&
+                                                c.ControlType != ControlType.Edit && c.ControlType != ControlType.Document))
         {
             var r = c.BoundingRectangle;
             if (!Native.OnScreen(r))
@@ -760,7 +761,28 @@ static class Program
         Check(Until(() => Find("connector-5").Name != jack), "a connector gets another use");
         Click("ask-front");
         Check(Until(() => State("ask-front") == ToggleState.Off), "the front panel question turns off");
+        OpenPage("help");
+        AutomationElement? Box(string name) => Controls().FirstOrDefault(c => c.ControlType == ControlType.Edit && c.Name == name)
+                                               ?? Controls().FirstOrDefault(c => c.ControlType == ControlType.Document && c.Name == name);
+        Check(Until(() => Box("What happened") != null && Box("Report preview") != null), "the report has its two text boxes");
+        string Preview() => Native.Text(Box("Report preview")!.Properties.NativeWindowHandle.Value);
+        IntPtr what = Box("What happened")!.Properties.NativeWindowHandle.Value;
+        foreach (char c in "Sin sonido, señal \u03A9")
+            Native.PostMessage(what, 0x102, c, 1);
+        Check(Until(() => Preview().StartsWith("### What happened\r\nSin sonido, señal \u03A9\r\n\r\n### System\r\n- LightAPO ")), "what the user writes goes in the report");
+        Check(!Preview().Contains(@":\Users\", StringComparison.OrdinalIgnoreCase), "the report hides the user folder");
+        Check(Preview().Contains("### Log"), "the report has the log");
+        Click("report-log");
+        Check(Until(() => !Preview().Contains("### Log")), "the log can be left out");
+        Click("report-log");
+        Find("update").Focus();
+        Press(0x09);
+        Check(Until(() => Native.Focused(hwnd) == what), "Tab goes into the text box");
+        Shot(Path.Combine(shots, "help-focus.png")).Dispose();
+        Native.PostMessage(what, 0x100, 0x09, 1);
+        Check(Until(() => Find("report-log").Properties.HasKeyboardFocus.Value), "Tab leaves the text box");
         OpenPage("appearance");
+        Check(Until(() => Box("What happened") == null), "the text boxes leave with their page");
         for (int theme = 5; theme >= 0; theme--)
         {
             Click("theme-" + theme);
@@ -814,12 +836,28 @@ static class Native
     public struct Point { public int X, Y; }
     public struct LastInput { public int Size; public uint Time; }
     [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LastInput info);
+    struct GuiThread { public int Size, Flags; public IntPtr Active, Focus, Capture, Menu, Move, Caret; public int L, T, R, B; }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiThread info);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr process);
+    public static IntPtr Focused(IntPtr h)
+    {
+        var info = new GuiThread { Size = Marshal.SizeOf<GuiThread>() };
+        GetGUIThreadInfo(GetWindowThreadProcessId(h, IntPtr.Zero), ref info);
+        return info.Focus;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr h, int m, IntPtr w, System.Text.StringBuilder l);
+    public static string Text(IntPtr h)
+    {
+        var text = new System.Text.StringBuilder(30000);
+        SendMessageW(h, 0x0D, text.Capacity, text);
+        return text.ToString();
+    }
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point p);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     public struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string? title);
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, nint wp, nint lp);
-    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int msg, nint wp, nint lp);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool PostMessage(IntPtr h, int msg, nint wp, nint lp);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out Rect r);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref Point p);
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point p);

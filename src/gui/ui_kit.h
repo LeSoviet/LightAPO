@@ -69,6 +69,7 @@ enum class Look {
     Field,   // opens a menu
     Choice,  // big card, painted by the page
     Header,  // the line that opens and closes the mixer
+    Window,  // a text box of Windows placed there, with its own screen reader support
     Plain,   // painted by the page; a ring appears under the mouse
     Text     // only read aloud and by tests
 };

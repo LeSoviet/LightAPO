@@ -26,5 +26,4 @@ bool rtk_set_popup_disabled(bool disabled);
 bool rtk_get_recording_separate(bool* separate);
 bool rtk_set_recording_separate(bool separate);
 bool rtk_get_jack_pins(std::vector<Jack>* pins);
-bool rtk_pin_config_present();
 bool rtk_retask_jack(unsigned widget, unsigned role);

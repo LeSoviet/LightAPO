@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "audio_devices.h"
+#include "policy_config.h"
 
 #include <windows.h>
 #include <initguid.h>
@@ -110,6 +111,26 @@ static std::vector<ComPtr<IMMDevice>> devices(EDataFlow flow, DWORD states)
         ComPtr<IMMDevice> device;
         if (SUCCEEDED(list->Item(i, &device)))
             out.push_back(device);
+    }
+    return out;
+}
+
+OutputInfo default_output()
+{
+    OutputInfo out;
+    const ComPtr<IMMDevice> device = default_device(eRender);
+    const auto policy = policy_config();
+    WAVEFORMATEX* w = nullptr;
+    if (!device)
+        return out;
+    out.name = to_utf8(device_string(device.Get(), PKEY_Device_FriendlyName));
+    if (policy && SUCCEEDED(policy->GetDeviceFormat(device_id(device.Get()).c_str(), 0, &w)) && w) {
+        out.sample_rate = (int)w->nSamplesPerSec;
+        out.bits = w->wBitsPerSample;
+        out.channels = w->nChannels;
+        if (w->wFormatTag == WAVE_FORMAT_EXTENSIBLE && w->cbSize >= 22 && ((WAVEFORMATEXTENSIBLE*)w)->Samples.wValidBitsPerSample)
+            out.bits = ((WAVEFORMATEXTENSIBLE*)w)->Samples.wValidBitsPerSample;
+        CoTaskMemFree(w);
     }
     return out;
 }

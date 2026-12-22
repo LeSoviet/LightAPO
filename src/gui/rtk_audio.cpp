@@ -322,20 +322,6 @@ RtkDriver rtk_driver()
     return driver;
 }
 
-bool rtk_pin_config_present()
-{
-    std::wstring realtek_sub;
-    if (!find_realtek_class_sub(&realtek_sub))
-        return false;
-    std::wstring path = std::wstring(kAudioDriverClassPath) + L"\\" + realtek_sub +
-                        L"\\PinConfigOverrideVerbs";
-    HKEY verbs = nullptr;
-    bool present = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.c_str(), 0, KEY_READ, &verbs) == ERROR_SUCCESS;
-    if (verbs)
-        RegCloseKey(verbs);
-    return present;
-}
-
 static bool parse_pin_configs(std::vector<RegPinConfig>* pins)
 {
     pins->clear();

@@ -19,11 +19,11 @@ Use Hyper-V or VMware with snapshots; repeat for Windows 10 and the latest Windo
    - Run `LightAPO-Setup.exe` as admin; accept UAC.
    - Desktop shortcut exists and points to `%ProgramFiles%\LightAPO\LightAPO.exe`.
    - App launches, window title shows `LightAPO v<version>`.
-   - More page shows `Audio driver` as not detected without errors and every button remains responsive.
+   - Settings, Connectors lists the sound card, or says that there is none, without errors.
 2. **Non-admin user**
    - App runs without elevation.
    - Changing EQ, presets and tray toggles works.
-   - More -> Copy report works; report is redacted to `%USERPROFILE%`.
+   - Settings, Help: Copy copies exactly the text on screen, without the name of the user.
 3. **Upgrade**
    - Run Setup over an older installed version; data in `%ProgramData%\LightAPO` and custom profiles are preserved.
    - Legacy `%ProgramData%\LightEQ` migrates when `LightAPO` data does not exist.
@@ -31,11 +31,11 @@ Use Hyper-V or VMware with snapshots; repeat for Windows 10 and the latest Windo
 4. **Uninstall**
    - Run `Uninstall.exe`; app files, registry entries and APO registration are removed.
    - Presets and settings are kept or deleted as answered; recordings are always kept.
-   - With solo active in the mixer, the other apps are audible again afterwards.
+   - With Solo on in the mixer, the other apps are audible again afterwards.
    - An MPO change made from LightAPO is reverted.
    - Audio continues to work normally after reboot.
 5. **Display and locale**
-   - 100%, 125%, 150%, 200% DPI; light and dark theme.
+   - 100%, 125%, 150%, 200% DPI; the six themes.
    - User with spaces/Unicode in the name; locale with decimal comma (comma or point accepted in config/UI).
 6. **Network**
    - Offline: app starts normally, Check now shows a clear error, no crash or dialog loop.
@@ -44,12 +44,9 @@ Use Hyper-V or VMware with snapshots; repeat for Windows 10 and the latest Windo
 
 ## Hardware / tester matrix
 
-Ask testers to fill the diagnostics report (More -> Copy report) and include:
+Ask testers to paste the report of Settings, Help. It already has the Windows version, the output with its format, the sound cards and the Realtek driver. Ask also for:
 
-- Windows version and build.
-- Audio device and driver name/version.
-- Active endpoint format (sample rate, bit depth).
 - Setup type: motherboard Realtek, USB headset, HDMI/DisplayPort, Bluetooth.
-- Whether the endpoint shows `LightAPO=yes` in the diagnostics report.
+- Whether the report says `Audio effect: installed and working` while something plays.
 
 Minimum target coverage: one Realtek desktop, one laptop with AMD/Intel audio, one USB headset, one Bluetooth output, one non-Realtek-only machine.

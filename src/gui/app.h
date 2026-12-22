@@ -7,6 +7,7 @@
 
 #include "audio_devices.h"
 #include "config_format.h"
+#include "diagnostics_logic.h"
 #include "microphone.h"
 #include "ui_kit.h"
 
@@ -159,7 +160,12 @@ std::string update_status();
 bool update_ready();
 bool update_checking();
 void update_pressed();             // checks, or opens the page of the new version
-void copy_report();
+DiagnosticsSnapshot diagnostics_snapshot();
+void help_page(Ui& ui);
+void help_boxes(HWND hwnd);        // makes, places or removes the text boxes of the page
+void help_command(HWND box, int code);
+LRESULT help_colors(HDC dc);
+void text_box_focused(int id);     // the keyboard went to a text box by itself
 
 // The pages
 void main_page(Ui& ui);

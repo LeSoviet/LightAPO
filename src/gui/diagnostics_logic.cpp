@@ -2,44 +2,48 @@
 
 #include <cstdarg>
 #include <cstdio>
-#include <ctime>
-#include <utility>
+#include <cstring>
 
 #include "app_version.h"
 
-static void append_line(std::string& out, const char* fmt, ...)
+static std::string format(const char* fmt, ...)
 {
     char buf[1024];
     va_list args;
     va_start(args, fmt);
     vsnprintf_s(buf, sizeof(buf), _TRUNCATE, fmt, args);
     va_end(args);
-    out += buf;
-    out += "\n";
+    return buf;
 }
 
-std::string sanitize_report_paths(const std::string& text, const std::string& profile_path)
+static bool same_text(const std::string& text, size_t at, const std::string& other)
 {
-    const std::string& needle = profile_path;
-    if (needle.empty())
-        return text;
-    const std::string replacement = "%USERPROFILE%";
+    const auto plain = [](char c) { return c == '/' ? '\\' : c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c; };
+    if (other.empty() || at + other.size() > text.size())
+        return false;
+    for (size_t i = 0; i < other.size(); i++)
+        if (plain(text[at + i]) != plain(other[i]))
+            return false;
+    return true;
+}
+
+std::string hide_user_folders(const std::string& text, const std::string& profile_path)
+{
+    static const std::string kUsers = ":\\Users\\";
     std::string out;
     out.reserve(text.size());
-    size_t i = 0;
-    while (i < text.size()) {
-        bool match = i + needle.size() <= text.size();
-        for (size_t j = 0; match && j < needle.size(); j++) {
-            char a = text[i + j];
-            char b = needle[j];
-            if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
-            if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
-            if (a != b)
-                match = false;
+    for (size_t i = 0; i < text.size();) {
+        size_t skip = 0;
+        if (same_text(text, i, profile_path)) {
+            skip = profile_path.size();
+        } else if (same_text(text, i + 1, kUsers)) {
+            skip = 1 + kUsers.size();
+            while (i + skip < text.size() && !strchr("\\/\r\n\t\"|<>", text[i + skip]))
+                skip++;
         }
-        if (match) {
-            out += replacement;
-            i += needle.size();
+        if (skip) {
+            out += "%USERPROFILE%";
+            i += skip;
         } else {
             out += text[i++];
         }
@@ -47,17 +51,25 @@ std::string sanitize_report_paths(const std::string& text, const std::string& pr
     return out;
 }
 
-std::string format_unix_time(unsigned long t)
+std::string installer_lines(const std::string& log)
 {
-    if (t == 0)
-        return "never";
-    time_t tt = (time_t)t;
-    tm local = {};
-    if (localtime_s(&local, &tt) != 0)
-        return "unknown";
-    char buf[64];
-    strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &local);
-    return buf;
+    // Rows of asterisks go before and after the header, and before and after the end.
+    struct Row { size_t from, to; };
+    std::vector<Row> rows;
+    for (size_t at = 0; (at = log.find("*****", at)) != std::string::npos;) {
+        const size_t end = log.find_first_not_of("*\r\n", at);
+        rows.push_back({ at, end == std::string::npos ? log.size() : end });
+        at = rows.back().to;
+    }
+    if (rows.empty())
+        return log;
+    const size_t n = rows.size();
+    if (rows[n - 1].to < log.size()) // it did not finish: one row is the start of the header, with nothing written yet
+        return n % 2 ? "" : log.substr(rows[n - 1].to);
+    if (n < 2)
+        return "";
+    const size_t from = n < 3 ? 0 : rows[n - 3].to;
+    return log.substr(from, rows[n - 2].from - from);
 }
 
 std::string trim_log_tail(std::string data, bool truncated, int max_lines)
@@ -81,110 +93,66 @@ std::string trim_log_tail(std::string data, bool truncated, int max_lines)
     return data.empty() ? "(empty)" : data;
 }
 
-std::string tail_of_text(const std::string& text, size_t max_bytes, int max_lines)
+// Inside a block of code, so GitHub shows it as it is.
+static std::string code_block(std::string text)
 {
-    bool truncated = text.size() > max_bytes;
-    std::string data = truncated ? text.substr(text.size() - max_bytes) : text;
-    return trim_log_tail(std::move(data), truncated, max_lines);
+    for (size_t at = 0; (at = text.find("```", at)) != std::string::npos;)
+        text.replace(at, 3, "'''");
+    std::string plain;
+    for (char c : text)
+        if (c != '\r')
+            plain += c;
+    return "```\n" + plain + "\n```\n";
 }
 
-std::string format_audio_endpoints(const std::vector<AudioEndpointSnapshot>& endpoints)
+std::string build_report(const DiagnosticsSnapshot& s, const std::string& what, bool with_log)
+{
+    const auto on = [](bool value) { return value ? "on" : "off"; };
+    std::string out = "### What happened\n" + (what.empty() ? "(describe it here)" : what) + "\n\n### System\n";
+    const auto line = [&](const std::string& text) { out += "- " + text + "\n"; };
+
+    line("LightAPO " LIGHTAPO_VERSION_ANSI + (s.latest_version.empty() ? "" : ", latest known " + s.latest_version));
+    line(s.os);
+    line(format("Screen %.0f %%, theme %s, language %s", s.ui_scale * 100.0, s.theme.c_str(), s.language.c_str()));
+    line("Output: " + (s.output.empty() ? "none" : s.output) +
+         (s.output_rate ? format(", %.4g kHz, %d-bit, %d channels", s.output_rate / 1000.0, s.output_bits, s.output_channels) : ""));
+    line(std::string("Audio effect: ") +
+         (!s.effect_registered ? "not registered in Windows" : !s.effect_file ? "its file is missing"
+          : !s.effect_on_output ? "not on the output in use" : s.effect_working ? "installed and working" : "installed, no sound now") +
+         format(", on %d of %d outputs", s.outputs_with_effect, s.outputs));
+    std::string cards;
+    for (const std::string& card : s.cards)
+        cards += (cards.empty() ? "" : "; ") + card;
+    line("Sound cards: " + (cards.empty() ? "none" : cards));
+    if (!s.realtek_driver.empty())
+        line("Realtek driver: " + s.realtek_driver);
+    line(format("Equalizer: %s, %s, %d bands, preamp %.1f dB, bass %.1f dB at %.0f Hz, auto clip %s", on(s.eq_enabled), s.eq_mode.c_str(),
+                s.band_count, s.preamp_db, s.bass_db, s.bass_hz, on(s.auto_clip)));
+    line(!s.limiter_enabled ? std::string("Limiter: off")
+         : format("Limiter: on, ceiling %.1f dB, release ", s.limiter_ceiling_db) +
+               (s.limiter_release_ms <= 0.0 ? "auto" : format("%.0f ms", s.limiter_release_ms)));
+    line("Recorder: " + s.recorder_source);
+    if (with_log)
+        out += "\n### Log\n" + code_block(s.log_tail) + "\n### Installation log\n" + code_block(s.install_tail);
+    return hide_user_folders(out, s.user_profile);
+}
+
+static std::string escaped(const std::string& text)
 {
     std::string out;
-    for (const AudioEndpointSnapshot& ep : endpoints) {
-        std::string label = ep.name;
-        for (char& c : label) {
-            if (c == '\r' || c == '\n' || c == '\t')
-                c = ' ';
-        }
-        append_line(out, "Endpoint %s | state=%lu | LightAPO=%s | name=%s | EFX=%s | SFX=%s",
-                    ep.guid.c_str(),
-                    ep.state,
-                    ep.lightapo ? "yes" : "no",
-                    label.empty() ? "(unknown)" : label.c_str(),
-                    ep.efx.empty() ? "(none)" : ep.efx.c_str(),
-                    ep.sfx.empty() ? "(none)" : ep.sfx.c_str());
+    for (unsigned char c : text) {
+        if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' || c == '.' || c == '_')
+            out += (char)c;
+        else
+            out += c == '\n' ? "%0D%0A" : format("%%%02X", c);
     }
-    if (endpoints.empty())
-        out += "Endpoints: none found\n";
     return out;
 }
 
-std::string build_diagnostics_report_text(const DiagnosticsSnapshot& s)
+std::string mail_link(const std::string& address, const std::string& subject, const std::string& body, bool* copied)
 {
-    std::string out;
-    out += "LightAPO diagnostics\n";
-    out += "====================\n";
-    append_line(out, "Version: %s", LIGHTAPO_VERSION_ANSI);
-    append_line(out, "Executable: %s", s.exe_path.c_str());
-    append_line(out, "Data directory: %s", s.data_dir.c_str());
-    append_line(out, "OS: %s %s build %s.%lu",
-                s.os_name.c_str(), s.os_display.c_str(),
-                s.os_build.c_str(), s.os_ubr);
-    append_line(out, "Locale: %s | UI scale: %.2f | Theme: %s | DPI-aware x64",
-                s.locale.c_str(), s.ui_scale, s.dark ? "dark" : "light");
-
-    out += "\n[Settings]\n";
-    append_line(out, "EQ: %s | preamp=%.2f dB | low shelf=%.2f dB @ %.0f Hz | bands=%d",
-                s.eq_enabled ? "enabled" : "bypassed", s.preamp_db,
-                s.lowshelf_gain_db, s.lowshelf_fc, s.band_count);
-    char rel_buf[32];
-    if (s.limiter_release_ms <= 0.0)
-        snprintf(rel_buf, sizeof(rel_buf), "auto");
-    else
-        snprintf(rel_buf, sizeof(rel_buf), "%.0f ms", s.limiter_release_ms);
-    append_line(out, "Limiter: %s | ceiling=%.0f dB | release=%s",
-                s.limiter_enabled ? "on" : "off", s.limiter_ceiling_db, rel_buf);
-    append_line(out, "Profile: %s | profiles available: %d", s.profile.c_str(), s.profile_count);
-    append_line(out, "Auto clip: %s | Startup: %s | Close to tray: %s | Always on top: %s",
-                s.clip_guard ? "on" : "off", s.startup_enabled ? "on" : "off",
-                s.minimize_on_close ? "on" : "off", s.always_on_top ? "on" : "off");
-    append_line(out, "Start minimized: %s | Remember position: %s | MPO disabled: %s",
-                s.start_minimized ? "on" : "off", s.remember_pos ? "on" : "off",
-                s.mpo_disabled ? "yes" : "no");
-
-    out += "\n[Realtek / audio]\n";
-    append_line(out, "Realtek driver detected: %s | name=%s | version=%s",
-                s.realtek_detected ? "yes" : "no",
-                s.driver_name.empty() ? "(none)" : s.driver_name.c_str(),
-                s.driver_version.empty() ? "(none)" : s.driver_version.c_str());
-    append_line(out, "Mic page available: %s | popup disabled: %s | connectors: %d",
-                s.mic_available ? "yes" : "no",
-                s.realtek_detected ? (s.realtek_popup_disabled ? "yes" : "no") : "n/a",
-                s.connector_count);
-    append_line(out, "PinConfigOverrideVerbs key: %s",
-                s.pin_config_present ? "present" : "missing");
-    if (s.mic_format_ok)
-        append_line(out, "Mic format: %d Hz %d-bit %d ch | mic boost: %.1f dB",
-                    s.mic_sample_rate, s.mic_bits, s.mic_channels,
-                    s.mic_boost_db);
-    append_line(out, "Recorder: source=%s | auto-level=%s | mic=%.1f dB | stereo=%.1f dB",
-                s.recorder_source.c_str(), s.rec_auto_level ? "on" : "off",
-                s.rec_mic_db, s.rec_stereo_db);
-
-    out += "\n[APO registration]\n";
-    append_line(out, "CLSID DLL: %s | exists: %s",
-                s.dll_path_present ? s.dll_path.c_str() : "(none)",
-                s.dll_exists ? "yes" : "no");
-    append_line(out, "AudioProcessingObjects key: %s", s.apo_registered ? "present" : "missing");
-    out += s.endpoints_text;
-
-    out += "\n[Updates]\n";
-    append_line(out, "Auto check: %s | checking: %s | last result: %s",
-                s.update_auto ? "on" : "off", s.update_checking ? "yes" : "no",
-                s.update_error ? "error" : (s.update_available ? "update available"
-                                          : (s.update_checked ? "up to date" : "not checked")));
-    append_line(out, "Last check: %s | latest known: %s | current: %s",
-                format_unix_time(s.update_last_check).c_str(),
-                s.update_latest.empty() ? "(none)" : s.update_latest.c_str(),
-                LIGHTAPO_VERSION_ANSI);
-    if (!s.update_url.empty())
-        append_line(out, "Release URL: %s", s.update_url.c_str());
-
-    out += "\n[lightapo.log tail]\n";
-    out += s.log_tail;
-    out += "\n\n[install.log tail]\n";
-    out += s.install_tail;
-    out += "\n";
-    return sanitize_report_paths(out, s.user_profile);
+    const std::string start = "mailto:" + address + "?subject=" + escaped(subject) + "&body=";
+    const std::string whole = start + escaped(body);
+    *copied = whole.size() > 1800;
+    return *copied ? start + escaped("The report is in the clipboard. Paste it here with Ctrl+V.") : whole;
 }

@@ -2,6 +2,14 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - redesign stage 9: report of a problem
+
+- Branch `redesign/09-diagnostics`. Settings, Help has a field for what happened, a preview and Copy, which gives a GitHub issue ready to paste. The log can be left out.
+- The old report is gone: the new one is shorter, has no preset name in the system part, hides the folder of any user, and leaves out the header of the installation log, which had the names of the user and of the computer (the released version copies them).
+- Send report is written and tested, but hidden: `kReportEmail` in `page_help.cpp` is empty. A long text goes through the clipboard because some mail apps cut long links.
+- The message loop uses the `W` functions; with the `A` ones the text boxes lose letters of other languages.
+- Verified: engine and UI tests, the six themes, and the report with the real data of one computer. Not verified: the draft in real mail apps.
+
 ## 2026-12-22 - redesign stage 8: microphone, connectors and other drivers
 
 - Branch `redesign/08-devices`. The Microphone and Connectors pages have a list of devices. Before, the microphone page only looked for Realtek.

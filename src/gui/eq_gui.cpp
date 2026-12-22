@@ -39,6 +39,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "spectrum.h"
 #include "update_check.h"
 #include "diagnostics.h"
+#include "eq_modes.h"
 #include "tray.h"
 #include "recordings_window.h"
 
@@ -1479,66 +1480,35 @@ void update_pressed()
 
 // ---- Diagnostics ----
 
-static const char* recorder_source_name(int source)
-{
-    return source == RECORDER_SOURCE_MIC ? "Microphone" : source == RECORDER_SOURCE_BOTH ? "Both" : "PC audio";
-}
-
-static DiagnosticsSnapshot collect_diagnostics_snapshot()
+DiagnosticsSnapshot diagnostics_snapshot()
 {
     DiagnosticsSnapshot s;
     s.ui_scale = g_scale;
-    s.dark = g_theme.dark;
+    s.theme = kThemeNames[theme_choice().theme];
+    const OutputInfo output = default_output();
+    s.output = output.name;
+    s.output_rate = output.sample_rate;
+    s.output_bits = output.bits;
+    s.output_channels = output.channels;
+    s.effect_working = g_out.active;
+    for (const SoundCard& card : sound_cards())
+        s.cards.push_back(card.name + (card.link == CardLink::Usb ? " (USB)" : card.link == CardLink::Bluetooth ? " (Bluetooth)" : ""));
+    s.realtek_driver = g_driver_version;
     s.eq_enabled = g_cfg.enabled;
+    s.eq_mode = g_cfg.mode == EQ_SIMPLE ? "Simple" : g_cfg.mode == EQ_ADVANCED ? "Advanced" : "Original";
+    s.band_count = g_cfg.mode == EQ_ORIGINAL ? (int)g_cfg.bands.size() : (int)eq_points(g_cfg).size();
     s.preamp_db = g_cfg.preamp_db;
-    s.lowshelf_gain_db = g_cfg.lowshelf_gain_db;
-    s.lowshelf_fc = g_cfg.lowshelf_fc;
-    s.band_count = (int)g_cfg.bands.size();
+    s.bass_db = g_cfg.lowshelf_gain_db;
+    s.bass_hz = g_cfg.lowshelf_fc;
+    s.auto_clip = g_auto_clip;
     s.limiter_enabled = g_cfg.limiter_enabled;
     s.limiter_ceiling_db = g_cfg.limiter_ceiling_db;
     s.limiter_release_ms = g_cfg.limiter_release_ms;
-    s.profile = g_profile;
-    s.profile_count = (int)g_profiles.size();
-    s.clip_guard = g_auto_clip;
-    s.startup_enabled = is_startup_enabled();
-    s.minimize_on_close = g_close_to_tray;
-    s.always_on_top = g_always_on_top;
-    s.start_minimized = g_start_minimized;
-    s.remember_pos = g_remember_pos;
-    s.mpo_disabled = mpo_disabled();
-    s.realtek_detected = g_realtek_detected;
-    s.driver_name = g_driver_name;
-    s.driver_version = g_driver_version;
-    s.mic_available = g_mic.chosen >= 0;
-    s.realtek_popup_disabled = g_realtek_detected ? rtk_popup_disabled() : false;
-    s.connector_count = g_card < (int)g_cards.size() ? (int)g_cards[g_card].connectors.size() : 0;
-    s.pin_config_present = rtk_pin_config_present();
-    s.mic_format_ok = g_mic.format_ok;
-    s.mic_sample_rate = g_mic.format.sample_rate;
-    s.mic_bits = g_mic.format.bits;
-    s.mic_channels = g_mic.format.channels;
-    s.mic_boost_db = g_mic.boost;
-    s.recorder_source = recorder_source_name(g_rec_source);
-    s.rec_auto_level = g_rec_auto_level;
-    s.rec_mic_db = g_rec_mic_db;
-    s.rec_stereo_db = g_rec_pc_db;
-    s.update_auto = g_update_auto;
-    s.update_checking = g_update_checking;
-    s.update_error = g_update_error;
-    s.update_available = update_available();
-    s.update_checked = g_update_checked;
-    s.update_last_check = (unsigned long)reg_get_dword(L"UpdateLastCheck", 0);
-    s.update_latest = g_update_latest;
-    s.update_url = g_update_url;
+    s.recorder_source = g_rec_source == RECORDER_SOURCE_MIC ? "microphone" : g_rec_source == RECORDER_SOURCE_BOTH
+        ? std::string("microphone and PC audio, auto level ") + (g_rec_auto_level ? "on" : "off") : "PC audio";
+    s.latest_version = g_update_latest;
+    add_system_details(&s);
     return s;
-}
-
-void copy_report()
-{
-    const bool ok = copy_text_to_clipboard(g_main_hwnd, build_diagnostics_report(collect_diagnostics_snapshot()));
-    if (ok)
-        log_line("diagnostics copied to clipboard");
-    set_status(ok ? "Copied" : "Could not copy");
 }
 
 // ---- Recorder ----
@@ -1962,6 +1932,7 @@ static void theme_changed()
     g_theme = make_theme(theme_choice());
     load_fonts();
     apply_title_bar(g_main_hwnd);
+    help_boxes(g_main_hwnd);
     repaint();
 }
 
@@ -2049,17 +2020,23 @@ static std::vector<Control> page_items()
 }
 
 // In Tab order, for the keyboard, screen readers and UI tests.
-static std::vector<AccControl> page_controls()
+// Windows adds the text boxes by itself, so only the keyboard needs them here.
+static std::vector<AccControl> page_list(bool boxes)
 {
     std::vector<AccControl> out;
     for (const Control& c : page_items())
-        if (c.look != Look::Node || c.on) // the keyboard moves only the chosen point
+        if ((c.look != Look::Node || c.on) && (c.look != Look::Window || boxes)) // the keyboard moves only the chosen point
             out.push_back(c);
     if (g_status[0]) {
         const int l = kClientW / 2 - 150, t = kClientH - 50;
         out.push_back(make_control(Look::Text, "status", g_status, l, t, 300, 32));
     }
     return out;
+}
+
+static std::vector<AccControl> page_controls()
+{
+    return page_list(false);
 }
 
 static void paint_page(HDC dc)
@@ -2075,7 +2052,8 @@ static void paint_page(HDC dc)
     ui.hot = g_hot;
     ui.down = g_down;
     build_page(ui);
-    const Control* focused = g_focus_visible && GetFocus() == g_main_hwnd ? find_control(ui.controls, g_focus_id) : nullptr;
+    const HWND focus = GetFocus();
+    const Control* focused = g_focus_visible && (focus == g_main_hwnd || IsChild(g_main_hwnd, focus)) ? find_control(ui.controls, g_focus_id) : nullptr;
     if (focused)
         draw_focus(dc, *focused);
     const Control* tip = g_tip_id && !g_down ? find_control(ui.controls, g_tip_id) : nullptr;
@@ -2110,6 +2088,19 @@ static void focus_control(HWND hwnd, int id)
     g_hot = 0;
     set_tip(id, 700);
     InvalidateRect(hwnd, nullptr, FALSE);
+    const std::vector<Control> all = page_items();
+    const Control* c = find_control(all, id);
+    if (c && c->look == Look::Window)
+        c->press();
+}
+
+void text_box_focused(int id)
+{
+    if (id == g_focus_id && g_focus_visible)
+        return;
+    g_focus_id = id;
+    g_focus_visible = false;
+    repaint();
 }
 
 // What the page on screen shows of the sound devices.
@@ -2140,6 +2131,9 @@ void show_page(int page)
     }
     g_hot = 0;
     set_tip(0, 0);
+    if (IsChild(g_main_hwnd, GetFocus()))
+        SetFocus(g_main_hwnd);
+    help_boxes(g_main_hwnd);
     repaint();
 }
 
@@ -2169,7 +2163,7 @@ static bool handle_control_key(HWND hwnd, WPARAM key, bool repeated)
 {
     if (GetCapture() == hwnd)
         return false;
-    const std::vector<AccControl> stops = page_controls();
+    const std::vector<AccControl> stops = page_list(true);
     if (key == VK_TAB) {
         focus_control(hwnd, acc_next_stop(stops, g_focus_id, GetKeyState(VK_SHIFT) < 0 ? -1 : 1));
         return true;
@@ -2711,7 +2705,15 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
 
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORSTATIC:
+        return help_colors((HDC)wp);
+
     case WM_COMMAND:
+        if (lp) {
+            help_command((HWND)lp, HIWORD(wp));
+            return 0;
+        }
         // Setup asks for a clean exit: it ends a recording and restores apps muted by solo.
         if (LOWORD(wp) == TRAY_ID_QUIT) {
             g_really_quit = true;
@@ -2780,6 +2782,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         const UINT dpi = HIWORD(wp);
         g_scale = fit_scale(dpi, mi.rcWork);
         load_fonts();
+        help_boxes(hwnd);
         const SIZE s = window_size((DWORD)GetWindowLongA(hwnd, GWL_STYLE), dpi);
         SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, s.cx, s.cy, SWP_NOZORDER | SWP_NOACTIVATE);
         InvalidateRect(hwnd, nullptr, FALSE);
@@ -2965,7 +2968,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     if (!RegisterClassA(&wc))
         return 1;
 
-    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 
     RECT work;
     if (!SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0)) {
@@ -3008,9 +3011,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
         UpdateWindow(hwnd);
 
     MSG msg;
-    while (GetMessageA(&msg, nullptr, 0, 0) > 0) {
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) { // W, or the text boxes lose letters of other languages
         TranslateMessage(&msg);
-        DispatchMessageA(&msg);
+        DispatchMessageW(&msg);
     }
     destroy_tray_state_icons();
     if (g_icon_big)

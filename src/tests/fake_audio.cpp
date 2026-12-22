@@ -56,6 +56,11 @@ void output_changed()
 {
 }
 
+OutputInfo default_output()
+{
+    return { "Speakers (Realtek(R) Audio)", 48000, 24, 2 };
+}
+
 std::vector<MicDevice> microphones()
 {
     switch (card()) {
@@ -199,8 +204,6 @@ bool rtk_get_jack_pins(std::vector<Jack>* pins)
     *pins = g_pins;
     return !pins->empty();
 }
-
-bool rtk_pin_config_present() { return card() == 0; }
 
 bool rtk_retask_jack(unsigned widget, unsigned role)
 {
