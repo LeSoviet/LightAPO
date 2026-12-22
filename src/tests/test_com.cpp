@@ -6,6 +6,12 @@
 #include <ksmedia.h>
 #include <audiomediatype.h>
 #include <audioenginebaseapo.h>
+#if defined(__has_include)
+#  if __has_include(<audioengineextensionapo.h>)
+#    include <audioengineextensionapo.h>
+#    define LIGHTAPO_HAVE_APO_INIT_SYSTEM_EFFECTS_3 1
+#  endif
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -77,6 +83,40 @@ static bool test_flat_capture(IAudioProcessingObjectRT* rt, const std::wstring& 
     }
     if (map) CloseHandle(map);
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    return ok;
+}
+
+static bool test_init_sizes(IClassFactory* factory, const CLSID& clsid)
+{
+    bool ok = true;
+    auto check_init = [&](const char* name, UINT32 size, BYTE* data) {
+        IAudioProcessingObject* apo = nullptr;
+        HRESULT hr = factory->CreateInstance(
+            nullptr, __uuidof(IAudioProcessingObject), (void**)&apo);
+        if (FAILED(hr) || !apo) {
+            printf("CreateInstance failed for %s: 0x%08lX\n", name, hr);
+            return check_flat(false, name);
+        }
+        hr = apo->Initialize(size, data);
+        apo->Release();
+        if (FAILED(hr))
+            printf("Initialize failed for %s: 0x%08lX\n", name, hr);
+        bool pass = SUCCEEDED(hr);
+        ok &= check_flat(pass, name);
+        return pass;
+    };
+
+    APOInitSystemEffects2 init2 = {};
+    init2.APOInit.cbSize = sizeof(init2);
+    init2.APOInit.clsid = clsid;
+    check_init("Initialize accepts APOInitSystemEffects2", sizeof(init2), (BYTE*)&init2);
+
+#if defined(LIGHTAPO_HAVE_APO_INIT_SYSTEM_EFFECTS_3)
+    APOInitSystemEffects3 init3 = {};
+    init3.APOInit.cbSize = sizeof(init3);
+    init3.APOInit.clsid = clsid;
+    check_init("Initialize accepts APOInitSystemEffects3", sizeof(init3), (BYTE*)&init3);
+#endif
     return ok;
 }
 
@@ -196,6 +236,8 @@ int main(int argc, char** argv)
     printf("output energy: %.6g\n", energy);
     if (energy <= 0.0) { printf("output is silent\n"); return 1; }
 
+    const bool init_sizes_ok = test_init_sizes(factory, kClsid);
+
     rt->Release();
     cfg->Release();
     apo->Release();
@@ -206,5 +248,5 @@ int main(int argc, char** argv)
     DeleteFileW((data + L"\\meter.bin").c_str());
     RemoveDirectoryW(data.c_str());
     RemoveDirectoryW(base.c_str());
-    return flat_ok ? 0 : 1;
+    return (flat_ok && init_sizes_ok) ? 0 : 1;
 }

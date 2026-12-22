@@ -4,8 +4,15 @@
 #include <mmdeviceapi.h>
 #include <audioenginebaseapo.h>
 #include <baseaudioprocessingobject.h>
+#if defined(__has_include)
+#  if __has_include(<audioengineextensionapo.h>)
+#    include <audioengineextensionapo.h>
+#    define LIGHTAPO_HAVE_APO_INIT_SYSTEM_EFFECTS_3 1
+#  endif
+#endif
 
 #include <algorithm>
+#include <cstddef>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -466,6 +473,21 @@ HRESULT LightEqAPO::GetLatency(HNSTIME* pTime)
     return S_OK;
 }
 
+// APOInitSystemEffects2 and APOInitSystemEffects3 (Windows 11 CAPX) both keep
+// APOInit and pAPOEndpointProperties at the same offsets as APOInitSystemEffects.
+static_assert(offsetof(APOInitSystemEffects2, pAPOEndpointProperties) ==
+                  offsetof(APOInitSystemEffects, pAPOEndpointProperties),
+              "APOInitSystemEffects2 endpoint properties offset changed");
+static_assert(sizeof(APOInitSystemEffects2) >= sizeof(APOInitSystemEffects),
+              "APOInitSystemEffects2 is smaller than APOInitSystemEffects");
+#if defined(LIGHTAPO_HAVE_APO_INIT_SYSTEM_EFFECTS_3)
+static_assert(offsetof(APOInitSystemEffects3, pAPOEndpointProperties) ==
+                  offsetof(APOInitSystemEffects, pAPOEndpointProperties),
+              "APOInitSystemEffects3 endpoint properties offset changed");
+static_assert(sizeof(APOInitSystemEffects3) >= sizeof(APOInitSystemEffects),
+              "APOInitSystemEffects3 is smaller than APOInitSystemEffects");
+#endif
+
 HRESULT LightEqAPO::Initialize(UINT32 cbDataSize, BYTE* pbyData)
 {
     if (!pbyData && cbDataSize != 0)
@@ -480,6 +502,10 @@ HRESULT LightEqAPO::Initialize(UINT32 cbDataSize, BYTE* pbyData)
     have_file_stamp_ = false;
 
     flat_path_.clear();
+    // Accept APOInitSystemEffects, APOInitSystemEffects2 and (when the SDK
+    // defines it) APOInitSystemEffects3. Only the shared prefix is read here;
+    // the base class validates the rest. Legacy initialization on Windows 10
+    // remains unchanged.
     if (cbDataSize >= sizeof(APOInitSystemEffects)) {
         const APOInitSystemEffects* se =
             reinterpret_cast<const APOInitSystemEffects*>(pbyData);
