@@ -250,9 +250,35 @@ static class Program
         readonly MemoryMappedViewAccessor view;
         readonly System.Threading.Timer timer;
         double time;
+        readonly string flat;
+        readonly MemoryMappedFile flatFile;
+        readonly MemoryMappedViewAccessor flatView;
+        const int Ring = 240000, Header = 28;
+        int frames;
+
+        // The spectrum asks for the sound while it is on screen and erases it when it stops.
+        public bool Asked => flatView.ReadInt32(24) != 0;
+        public bool Erased
+        {
+            get
+            {
+                for (int i = 0; i < Ring * 2; i += 97)
+                    if (flatView.ReadSingle(Header + i * 4L) != 0)
+                        return false;
+                return true;
+            }
+        }
 
         public Sound(string config)
         {
+            flat = Directory.GetFiles(Path.GetDirectoryName(config)!, "meter*.bin").Single().Replace("meter", "flat");
+            flatFile = MemoryMappedFile.CreateFromFile(new FileStream(flat, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite),
+                null, Header + Ring * 8, MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, false);
+            flatView = flatFile.CreateViewAccessor();
+            flatView.Write(0, 0x4C454633); // LIGHTEQ_FLAT_MAGIC
+            flatView.Write(4, 1);
+            flatView.Write(8, 48000);
+            flatView.Write(12, 2);
             string path = Directory.GetFiles(Path.GetDirectoryName(config)!, "meter*.bin").Single();
             file = MemoryMappedFile.CreateFromFile(new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite),
                 null, 0, MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, false);
@@ -263,6 +289,18 @@ static class Program
         void Write()
         {
             time += 0.01;
+            if (Asked)
+            {
+                for (int i = 0; i < 480; i++, frames++)
+                {
+                    double t = frames / 48000.0, v = 0;
+                    for (double f = 55; f < 16000; f *= 1.7)
+                        v += 0.12 * Math.Sqrt(55 / f) * Math.Sin(2 * Math.PI * f * t) * (1 + 0.5 * Math.Sin(t * 5 + f));
+                    flatView.Write(Header + frames % Ring * 8L, (float)v);
+                    flatView.Write(Header + frames % Ring * 8L + 4, (float)v);
+                }
+                flatView.Write(16, frames);
+            }
             float level = (float)(0.35 + 0.2 * Math.Sin(time * 7) + 0.1 * Math.Sin(time * 31));
             foreach (var (field, value) in new[] { (2, level), (3, level * 0.8f), (4, 0.71f), (5, 0.6f), (9, -1.8f), (10, level * 0.4f),
                                                    (11, level * 0.3f), (12, (float)(-14 + Math.Sin(time))), (13, -16.2f) })
@@ -274,7 +312,13 @@ static class Program
 
         public void Dispose()
         {
-            timer.Dispose();
+            using (var done = new ManualResetEvent(false))
+            {
+                timer.Dispose(done);
+                done.WaitOne();
+            }
+            flatView.Dispose();
+            flatFile.Dispose();
             view.Dispose();
             file.Dispose();
         }
@@ -304,6 +348,16 @@ static class Program
             Mouse(0x201, 400, 698, 1); // the line of the mixer
             Mouse(0x202, 400, 698);
             Measure("mixer open, sound");
+            Mouse(0x201, 400, 474, 1);
+            Mouse(0x202, 400, 474);
+            Mouse(0x201, 560, 30, 1); // Advanced
+            Mouse(0x202, 560, 30);
+            for (int i = 0; i < 6; i++)
+            {
+                Mouse(0x203, 150 + i * 130, 200 + i % 2 * 80, 1);
+                Mouse(0x202, 150 + i * 130, 200 + i % 2 * 80);
+            }
+            Measure("Advanced, spectrum");
         }
         Native.SendMessage(hwnd, 0x10, 0, 0);
         Measure("in the tray");
@@ -600,6 +654,22 @@ static class Program
         {
             Check(Until(() => Find("meter").Name.Contains("-3.0 dB") && Find("loudness").Name.Contains("-16.2 LUFS")), "the meter shows levels and loudness");
             Shot(Path.Combine(shots, "meter.png")).Dispose();
+        }
+
+        // Spectrum: asks for the sound only while it is on screen.
+        Click("mode-advanced");
+        Until(() => window.FindFirstChild("spectrum") != null);
+        using (var sound = new Sound(config))
+        {
+            Check(Until(() => sound.Asked && !sound.Erased), "the spectrum asks for the sound");
+            Thread.Sleep(400);
+            Shot(Path.Combine(shots, "spectrum.png")).Dispose();
+            Click("spectrum");
+            Check(Until(() => !sound.Asked && sound.Erased), "turning it off stops and erases the sound");
+            Click("spectrum");
+            Check(Until(() => sound.Asked), "turning it on asks again");
+            Click("mode-original");
+            Check(Until(() => !sound.Asked && sound.Erased), "leaving Advanced stops and erases the sound");
         }
 
         // Recorder.

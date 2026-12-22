@@ -336,11 +336,13 @@ static void equalizer_settings(Ui& ui)
             [](int i) { set_simple_bands(4 + i * 2); });
     bands_preview(ui, kX + 16, y + kRowH + 8, kW - 32, 116);
 
-    y = section(ui, kX, section_end(y, kRowH + 128), kW, "Advanced", kRowH);
+    y = section(ui, kX, section_end(y, kRowH + 128), kW, "Advanced", kRowH * 2);
     row_label(ui, kX + 16, y, 500, "Bands", "Double-click the curve to add one");
     ui.text(format_text("Up to %d", kEqAdvancedMax), right - 200, y, 200, kRowH, 13, false, g_theme.text, DT_RIGHT);
 
-    y = section(ui, kX, section_end(y, kRowH), kW, "Original", kRowH);
+    setting_switch(ui, y + kRowH, SETTING_SPECTRUM, "spectrum", "Show the spectrum");
+
+    y = section(ui, kX, section_end(y, kRowH * 2), kW, "Original", kRowH);
     row_label(ui, kX + 16, y, 500, "Bands", "Keeps its own values");
     ui.text("31, fixed", right - 200, y, 200, kRowH, 13, false, g_theme.text, DT_RIGHT);
 }

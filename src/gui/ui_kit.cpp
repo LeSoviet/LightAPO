@@ -145,6 +145,23 @@ void fill_panel(HDC dc, float l, float t, float r, float b, float radius, COLORR
 {
     if (r <= l || b <= t || !visible(dc, l, t, r, b))
         return;
+    if (top == bottom) {
+        // Square shapes, and the inside of big ones when only that is being painted.
+        RECT area = { px(l), px(t), px(r), px(b) }, clip;
+        GetClipBox(dc, &clip);
+        const int edge = px(radius + 3.0f);
+        const bool inside = clip.left >= area.left + edge && clip.top >= area.top + edge &&
+                            clip.right <= area.right - edge && clip.bottom <= area.bottom - edge;
+        if (inside || (radius <= 0.0f && !border && (relief == Relief::None || !g_theme.raised))) {
+            if (inside)
+                area = clip;
+            area.right = std::max(area.right, area.left + 1);
+            area.bottom = std::max(area.bottom, area.top + 1);
+            SetDCBrushColor(dc, top);
+            FillRect(dc, &area, (HBRUSH)GetStockObject(DC_BRUSH));
+            return;
+        }
+    }
     Canvas g(dc);
     Gdiplus::GraphicsPath path;
     rounded_path(path, l, t, r - l, b - t, radius);

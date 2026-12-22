@@ -16,6 +16,7 @@
 #include "presets_logic.h"
 #include "update_check.h"
 #include "mixer_logic.h"
+#include "spectrum_logic.h"
 #include "diagnostics_logic.h"
 #include "flat_fallback.h"
 #include "tray_logic.h"
@@ -1353,6 +1354,39 @@ static void run_loudness_checks()
     check(percent < 1.0, "loudness uses under 1 % of one core, test tone included", percent);
 }
 
+static void run_spectrum_checks()
+{
+    const double pi = 3.14159265358979323846;
+    for (double rate : { 44100.0, 48000.0, 96000.0, 192000.0 }) {
+        const int n = SpectrumLevels::frames(rate);
+        std::vector<float> sound(n * 2);
+        for (double hz : { 50.0, 1000.0, 12000.0 }) {
+            for (int i = 0; i < n; i++)
+                sound[i * 2] = sound[i * 2 + 1] = (float)(0.1 * std::sin(2.0 * pi * hz * i / rate));
+            SpectrumLevels s;
+            s.update(sound.data(), rate, 0.03);
+            const std::vector<float>& db = s.db();
+            const int top = (int)(std::max_element(db.begin(), db.end()) - db.begin());
+            const double found = SpectrumLevels::freq(top);
+            check(std::fabs(std::log2(found / hz)) < 0.15, "the spectrum finds the frequency of a tone", found);
+            check(std::fabs(db[top] + 20.0) < 1.6, "a tone at -20 dB reads -20 dB", db[top]);
+            check(db[hz < 500.0 ? 200 : 20] < -75.0, "a tone does not spread to the other end", db[hz < 500.0 ? 200 : 20]);
+        }
+    }
+    std::vector<float> sound(4096 * 2);
+    for (int i = 0; i < 4096; i++)
+        sound[i * 2] = (float)std::sin(2.0 * pi * 1000.0 * i / 48000.0); // left only
+    SpectrumLevels s;
+    s.update(sound.data(), 48000.0, 0.03);
+    const float loud = *std::max_element(s.db().begin(), s.db().end());
+    check(std::fabs(loud + 3.0) < 1.6, "one channel alone counts half of the power", loud);
+    s.fall(0.1);
+    check(std::fabs(*std::max_element(s.db().begin(), s.db().end()) - (loud - 6.0)) < 0.01, "it falls 60 dB per second", 0.0);
+    s.fall(1.0);
+    s.fall(1.0);
+    check(s.empty(), "silence leaves nothing to draw", 0.0);
+}
+
 int main(int argc, char** argv)
 {
     run_checks();
@@ -1369,6 +1403,7 @@ int main(int argc, char** argv)
     run_theme_checks();
     run_mode_checks();
     run_loudness_checks();
+    run_spectrum_checks();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

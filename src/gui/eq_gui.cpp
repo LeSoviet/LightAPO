@@ -36,6 +36,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "preset_utils.h"
 #include "presets_logic.h"
 #include "presets_window.h"
+#include "spectrum.h"
 #include "update_check.h"
 #include "diagnostics.h"
 #include "tray.h"
@@ -126,6 +127,7 @@ static UINT g_msg_taskbar_created = 0;
 static DWORD g_last_tray_dblclick = 0;
 static bool g_really_quit = false;
 bool g_mixer_open = false;
+static bool g_spectrum = true;
 
 // Mouse and keyboard
 static int g_hot = 0;              // control under the mouse
@@ -241,6 +243,7 @@ static void follow_default_output()
     if (g_meter && default_output_guid() == g_meter_guid)
         return;
     output_changed();
+    spectrum_stop();
     close_meter_shared();
     open_meter_shared();
 }
@@ -930,6 +933,7 @@ static void load_settings()
     g_rec_auto_level = reg_get_dword(L"RecorderAutoLevel", 1) != 0;
     g_auto_clip = reg_get_dword(L"AutoClip", 0) != 0;
     g_mixer_open = reg_get_dword(L"MixerOpen", 0) != 0;
+    g_spectrum = reg_get_dword(L"Spectrum", 1) != 0;
     g_rec_mic_db = saved_tenths(L"RecorderMicDb") / 10.0f;
     g_rec_pc_db = saved_tenths(L"RecorderStereoDb") / 10.0f;
     g_update_auto = reg_get_dword(L"UpdateCheckEnabled", 1) != 0;
@@ -1020,6 +1024,7 @@ bool read_setting(int setting)
     case SETTING_REMEMBER_POSITION: return g_remember_pos;
     case SETTING_UPDATES: return g_update_auto;
     case SETTING_MPO: return mpo_disabled();
+    case SETTING_SPECTRUM: return g_spectrum;
     case SETTING_WINDOWS_ACCENT: return reg_get_dword(L"ThemeWindowsAccent", 0) != 0;
     }
     return false;
@@ -1058,6 +1063,9 @@ void toggle_setting(int setting)
     case SETTING_UPDATES:
         if (flip(&g_update_auto, L"UpdateCheckEnabled"))
             maybe_auto_update_check(hwnd);
+        break;
+    case SETTING_SPECTRUM:
+        flip(&g_spectrum, L"Spectrum");
         break;
     case SETTING_WINDOWS_ACCENT:
         reg_set_dword(L"ThemeWindowsAccent", read_setting(setting) ? 0 : 1);
@@ -2382,6 +2390,15 @@ static void update_meters(HWND hwnd)
         invalidate_logical(hwnd, 932, 92, kClientW, 566);
 }
 
+// The audio engine shares the sound only while the spectrum is on screen.
+static void update_spectrum(HWND hwnd)
+{
+    if (!g_spectrum || g_cfg.mode != EQ_ADVANCED || g_page != PAGE_MAIN || !IsWindowVisible(hwnd) || IsIconic(hwnd))
+        spectrum_stop();
+    else if (spectrum_update())
+        invalidate_logical(hwnd, 13, 61, 923, recorder_top() - 8 - 75);
+}
+
 static void update_recorder(HWND hwnd)
 {
     const bool recording = recorder_is_recording();
@@ -2437,6 +2454,7 @@ static void handle_timer(HWND hwnd, WPARAM id)
     case TIMER_METER:
         acc_sync();
         update_meters(hwnd);
+        update_spectrum(hwnd);
         if (g_mixer_open && g_page == PAGE_MAIN && IsWindowVisible(hwnd) && !IsIconic(hwnd))
             mixer_update_levels(hwnd, recorder_top() + kRecorderH + 8);
         if (g_status[0] && GetTickCount64() >= g_status_until) {
@@ -2474,17 +2492,32 @@ static void handle_timer(HWND hwnd, WPARAM id)
 
 static void paint_window(HWND hwnd)
 {
+    HRGN changed = CreateRectRgn(0, 0, 0, 0);
+    GetUpdateRgn(hwnd, changed, FALSE);
     PAINTSTRUCT ps;
     HDC hdc = BeginPaint(hwnd, &ps);
-    RECT client;
-    GetClientRect(hwnd, &client);
+    const RECT& part = ps.rcPaint;
+    const int w = part.right - part.left, h = part.bottom - part.top;
     HDC mem = CreateCompatibleDC(hdc);
-    HBITMAP bmp = CreateCompatibleBitmap(hdc, client.right, client.bottom);
+    BITMAPINFO info = {}; // GDI+ is several times faster on this kind of bitmap
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = std::max(1, w);
+    info.bmiHeader.biHeight = -std::max(1, h);
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(hdc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
     HGDIOBJ old = SelectObject(mem, bmp);
-    IntersectClipRect(mem, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
-    paint_page(mem);
-    BitBlt(hdc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right - ps.rcPaint.left,
-           ps.rcPaint.bottom - ps.rcPaint.top, mem, ps.rcPaint.left, ps.rcPaint.top, SRCCOPY);
+    SetViewportOrgEx(mem, -part.left, -part.top, nullptr);
+    RECT box;
+    if (GetRgnBox(changed, &box) != NULLREGION) { // two separate parts do not paint what is between them
+        OffsetRgn(changed, -part.left, -part.top);
+        SelectClipRgn(mem, changed);
+    }
+    DeleteObject(changed);
+    if (w > 0 && h > 0)
+        paint_page(mem);
+    BitBlt(hdc, part.left, part.top, w, h, mem, part.left, part.top, SRCCOPY);
     SelectObject(mem, old);
     DeleteObject(bmp);
     DeleteDC(mem);
@@ -2691,6 +2724,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             save_pending_change(hwnd);
             recorder_stop();
             mixer_end_solo();
+            spectrum_stop();
         }
         return 0;
 
@@ -2702,6 +2736,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         save_pending_change(hwnd);
         recorder_stop();
         mixer_shutdown();
+        spectrum_stop();
         for (UINT_PTR id : { TIMER_METER, TIMER_RECORDER, TIMER_UPDATE_START, TIMER_UPDATE_POLL, TIMER_CONFIG_WATCH })
             KillTimer(hwnd, id);
         close_meter_shared();

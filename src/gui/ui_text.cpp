@@ -241,14 +241,12 @@ bool ui_text_draw(HDC dc, const std::wstring& text, const RECT& rect, UINT flags
         box_bottom = rect.bottom;
     }
 
-    BITMAP bmp{};
-    HGDIOBJ current = GetCurrentObject(dc, OBJ_BITMAP);
-    if (current && GetObjectW(current, sizeof(bmp), &bmp) > 0 && bmp.bmWidth > 0 &&
-        bmp.bmHeight > 0) {
-        box_left = std::max(0, std::min(box_left, static_cast<int>(bmp.bmWidth)));
-        box_top = std::max(0, std::min(box_top, static_cast<int>(bmp.bmHeight)));
-        box_right = std::max(0, std::min(box_right, static_cast<int>(bmp.bmWidth)));
-        box_bottom = std::max(0, std::min(box_bottom, static_cast<int>(bmp.bmHeight)));
+    RECT clip{};
+    if (GetClipBox(dc, &clip) != ERROR) {
+        box_left = std::max(static_cast<int>(clip.left), box_left);
+        box_top = std::max(static_cast<int>(clip.top), box_top);
+        box_right = std::min(static_cast<int>(clip.right), box_right);
+        box_bottom = std::min(static_cast<int>(clip.bottom), box_bottom);
     }
     if (box_right <= box_left || box_bottom <= box_top) {
         layout->Release();

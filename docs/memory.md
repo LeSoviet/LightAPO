@@ -2,6 +2,14 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - redesign stage 7: Spectrum
+
+- Branch `redesign/07-spectrum`. In `Advanced`, the sound that comes out of the equalizer is drawn behind the curve (input spectrum plus the curve). A button and a switch in Settings turn it off.
+- Uses the `flat.bin` tap of the recorder, only while visible, and erases it when it stops. The audio engine did not change.
+- Painting got cheaper: `WM_PAINT` uses a DIB section with the size of what changed and skips what is between two separate parts; square shapes use `FillRect`.
+- Weight with sound: 0.193 % CPU in `Original`, 0.462 % with the spectrum (it was 1.0 % before the cheaper painting).
+- Not verified: the spectrum with real sound in the installed app.
+
 ## 2026-12-22 - redesign stage 6: Simple and Advanced on screen
 
 - Branch `redesign/06-simple-advanced`. `page_eq.cpp` draws the three modes; the selector is in the top bar and Settings has an Equalizer page with 4, 6 or 8 bands for Simple.

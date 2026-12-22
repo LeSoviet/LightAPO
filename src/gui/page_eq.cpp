@@ -2,6 +2,8 @@
 #include "app.h"
 #include "app_identity.h"
 #include "eq_modes.h"
+#include "spectrum.h"
+#include "spectrum_logic.h"
 
 #include <algorithm>
 
@@ -268,6 +270,44 @@ struct CurveArea {
     double db(double px_y) const { return std::max(-1.0, std::min(1.0, (middle() - px_y) / half())) * range; }
 };
 
+// The total response every 2 pixels. Kept, because the spectrum paints many times a second.
+static const std::vector<double>& response(const CurveArea& a)
+{
+    static std::vector<double> kept, key;
+    std::vector<double> now = { g_cfg.lowshelf_fc, g_cfg.lowshelf_gain_db };
+    for (const EqPoint& p : eq_points(g_cfg))
+        for (double v : { (double)p.shape, p.freq, p.gain, p.q, p.on ? 1.0 : 0.0 })
+            now.push_back(v);
+    if (now != key || kept.empty()) {
+        key = now;
+        kept.clear();
+        for (int x = 0; x <= a.w; x += 2)
+            kept.push_back(eq_response_db(g_cfg, a.freq(a.l + x)));
+    }
+    return kept;
+}
+
+// What comes out of the equalizer: the sound that goes in plus the curve.
+static void draw_spectrum(HDC dc, const CurveArea& a, const std::vector<double>& curve)
+{
+    const std::vector<float>& level = spectrum_db();
+    if (level.empty())
+        return;
+    const float bottom = (float)(a.t + a.h - 22);
+    std::vector<float> shape = { (float)a.l, bottom };
+    for (int i = 0; i < SpectrumLevels::kPoints; i++) {
+        const double part = i / (SpectrumLevels::kPoints - 1.0);
+        double db = level[i] + 3.0 * std::log2(SpectrumLevels::freq(i) / 1000.0); // music falls 3 dB per octave
+        if (g_cfg.enabled)
+            db += curve[(size_t)std::lround(part * (curve.size() - 1))] + g_cfg.preamp_db;
+        shape.push_back((float)(a.l + part * a.w));
+        shape.push_back((float)(a.t + std::max(0.0, std::min(1.0, -db / 80.0)) * (a.h - 22)));
+    }
+    shape.push_back((float)(a.l + a.w));
+    shape.push_back(bottom);
+    fill_area(dc, shape, g_theme.disp_text2, 64);
+}
+
 static void draw_curve_area(Ui& ui, const CurveArea& a, int chosen)
 {
     if (!ui.shows(a.l, a.t, a.l + a.w, a.t + a.h))
@@ -283,6 +323,9 @@ static void draw_curve_area(Ui& ui, const CurveArea& a, int chosen)
 
     const int saved = SaveDC(ui.dc);
     IntersectClipRect(ui.dc, px((float)a.l), px((float)a.t), px((float)(a.l + a.w)), px(bottom - 22.0f));
+    const std::vector<double>& total = response(a);
+    if (g_cfg.mode == EQ_ADVANCED)
+        draw_spectrum(ui.dc, a, total);
     std::vector<float> line, own;
     const EqPoint p = read_point(chosen);
     own = { (float)a.l, (float)a.y(0.0) };
@@ -290,7 +333,7 @@ static void draw_curve_area(Ui& ui, const CurveArea& a, int chosen)
         const double f = a.freq(a.l + x);
         const auto place = [&](double db) { return (float)std::max(a.t - 50.0, std::min(bottom + 50.0, a.y(db))); };
         line.push_back((float)(a.l + x));
-        line.push_back(place(eq_response_db(g_cfg, f)));
+        line.push_back(place(total[x / 2]));
         own.push_back((float)(a.l + x));
         own.push_back(place(chosen == kBass ? eq_bass_db(p.freq, p.gain, f) : eq_point_db(p, f)));
     }
@@ -461,7 +504,10 @@ static void advanced_strip(Ui& ui, int l, int y, int w, int chosen)
     scale.label = format_text("\xC2\xB1%d dB", range);
     scale.tip = "Height of the curve";
     ui.put(scale);
-    (void)w;
+    Control spectrum = make_button("spectrum", "Spectrum", l + w - 98, y + 17, 82, 40, [] { toggle_setting(SETTING_SPECTRUM); }, Look::Toggle);
+    spectrum.on = read_setting(SETTING_SPECTRUM);
+    spectrum.tip = "Shows the sound behind the curve";
+    ui.put(spectrum);
 }
 
 static void curve_page(Ui& ui, int l, int t, int w, int h)
