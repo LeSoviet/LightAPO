@@ -87,10 +87,20 @@ static class Program
     {
         int width = area.Width;
         var wrong = new List<string>();
+        var boxes = Controls().Where(c => c.ControlType == ControlType.Edit || c.ControlType == ControlType.Document).Select(c =>
+        {
+            var r = c.BoundingRectangle;
+            r.Offset(-area.X, -area.Y);
+            return Rectangle.Intersect(r, new Rectangle(0, 0, area.Width, area.Height));
+        }).ToArray();
         int[] Picture()
         {
             using var shot = Shot();
-            return Pixels(shot);
+            var dots = Pixels(shot);
+            foreach (var box in boxes) // painted by Windows, and a picture can catch it half way
+                for (int y = box.Top; y < box.Bottom; y++)
+                    Array.Clear(dots, y * width + box.Left, box.Width);
+            return dots;
         }
         Mouse(0x200, 2, 2);
         Until(() => window.FindFirstChild("status") == null); // a message that leaves is a change too
