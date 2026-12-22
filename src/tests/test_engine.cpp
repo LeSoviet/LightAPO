@@ -272,6 +272,13 @@ static void run_checks()
           "history label with duplicate suffix", 0);
     check(history_label("GPRO", "20261222", 1, 1) == "GPRO - 2026-12-22",
           "history label single entry", 0);
+
+    std::wstring ep_path =
+        lighteq_flat_path_for_endpoint(L"{19FA7E5E-575C-4D03-B8B2-5AB94650F157}");
+    check(ep_path.find(L"flat-19FA7E5E-575C-4D03-B8B2-5AB94650F157.bin") != std::wstring::npos,
+          "endpoint flat path uses sanitized GUID", 0);
+    check(lighteq_flat_path_for_endpoint(nullptr) == std::wstring(lighteq_flat_path()),
+          "endpoint flat path falls back to legacy", 0);
 }
 
 static std::vector<float> run_limiter(double release_ms, const std::vector<float>& in)

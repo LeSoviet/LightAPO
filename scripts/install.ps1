@@ -91,10 +91,14 @@ $meterPath = Join-Path $DataDir "meter.bin"
 if (-not (Test-Path $meterPath)) {
     New-Item -ItemType File -Path $meterPath | Out-Null
 }
+# flat.bin and flat-<endpoint>.bin hold captured audio; clear stale copies on install/upgrade.
+Get-ChildItem -LiteralPath $DataDir -Filter "flat-*.bin" -Force -ErrorAction SilentlyContinue |
+    Remove-Item -Force -ErrorAction SilentlyContinue
 $flatPath = Join-Path $DataDir "flat.bin"
-if (-not (Test-Path $flatPath)) {
-    New-Item -ItemType File -Path $flatPath | Out-Null
+if (Test-Path -LiteralPath $flatPath) {
+    Remove-Item -LiteralPath $flatPath -Force -ErrorAction SilentlyContinue
 }
+New-Item -ItemType File -Path $flatPath -Force | Out-Null
 & icacls $DataDir /grant "*S-1-5-32-545:(OI)(CI)M" | Out-Null
 & icacls $DataDir /grant "*S-1-5-19:(OI)(CI)R" | Out-Null
 & icacls $configPath /grant "*S-1-5-32-545:M" | Out-Null

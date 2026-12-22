@@ -82,6 +82,22 @@ const wchar_t* lighteq_flat_path()
     return path.c_str();
 }
 
+std::wstring lighteq_flat_path_for_endpoint(const wchar_t* endpoint_guid)
+{
+    std::wstring safe;
+    if (endpoint_guid) {
+        for (const wchar_t* p = endpoint_guid; *p && safe.size() < 64; p++) {
+            wchar_t c = *p;
+            if ((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f') ||
+                (c >= L'A' && c <= L'F') || c == L'-')
+                safe.push_back(c);
+        }
+    }
+    if (safe.empty())
+        return lighteq_flat_path();
+    return data_dir_ref() + L"\\flat-" + safe + L".bin";
+}
+
 LightEqConfig default_lighteq_config()
 {
     LightEqConfig cfg;
