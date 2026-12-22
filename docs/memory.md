@@ -2,6 +2,13 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - v1.2.19 issue 16 refactor merged
+
+- Merged PRs #44 (presets/history), #45 (diagnostics report), #46 (tray icon/menu), #47 (recordings window), rebasing each onto main to resolve shared-file conflicts (`eq_gui.cpp`, `scripts/build.bat`, `src/tests/test_engine.cpp`).
+- `src/gui/eq_gui.cpp` reduced from 6921 to 5196 lines; modules live in `presets_window.*`/`presets_logic.*`, `diagnostics.*`/`diagnostics_logic.*`, `tray.*`/`tray_logic.h`, `recordings_window.*`/`recordings_window_logic.h`.
+- Rebase integration: recordings `open_recordings_window` and `copy_file_to_clipboard` now use the recordings module from tray/recorder paths (`tray_open_recordings`, `recordings_host()`); tray host callback signature unchanged.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine` 183 PASS / 0 FAIL (presets, diagnostics, tray, recordings checks all in one binary), `test_com` PASS, GUI smoke (main + More render correctly). Closed issue #16 with v1.2.19 release.
+
 ## 2026-12-22 - #16 refactor PRs (pending review)
 
 - Four independent PRs from `main` (`cef1502`), each moving one module out of `src/gui/eq_gui.cpp` with no behavior changes and Win32-free logic covered by `test_engine` (all built with `scripts\build.bat`, `test_engine` + `test_com` green):
