@@ -27,6 +27,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "rtk_audio.h"
 #include "audio_recorder.h"
 #include "app_version.h"
+#include "update_check.h"
 
 #ifdef _MSC_VER
 #pragma comment(lib, "gdiplus.lib")
@@ -2222,12 +2223,6 @@ static void show_native_notification(HWND hwnd, const char* title, const char* b
     Shell_NotifyIconA(NIM_MODIFY, &nid);
 }
 
-struct SemVer {
-    int major;
-    int minor;
-    int patch;
-};
-
 struct UpdateResult {
     bool manual;
     bool ok;
@@ -2240,86 +2235,12 @@ struct UpdateJob {
     bool manual;
 };
 
-static bool parse_semver(const char* s, SemVer& out)
-{
-    if (!s)
-        return false;
-    while (*s == ' ' || *s == 'v' || *s == 'V')
-        s++;
-    char* end = nullptr;
-    long major = strtol(s, &end, 10);
-    if (end == s || *end != '.')
-        return false;
-    s = end + 1;
-    long minor = strtol(s, &end, 10);
-    if (end == s || *end != '.')
-        return false;
-    s = end + 1;
-    long patch = strtol(s, &end, 10);
-    if (end == s)
-        return false;
-    out.major = (int)major;
-    out.minor = (int)minor;
-    out.patch = (int)patch;
-    return true;
-}
-
-static bool is_newer_version(const std::string& version)
-{
-    SemVer latest = {};
-    if (!parse_semver(version.c_str(), latest))
-        return false;
-    if (latest.major != LIGHTAPO_VERSION_MAJOR)
-        return latest.major > LIGHTAPO_VERSION_MAJOR;
-    if (latest.minor != LIGHTAPO_VERSION_MINOR)
-        return latest.minor > LIGHTAPO_VERSION_MINOR;
-    return latest.patch > LIGHTAPO_VERSION_PATCH;
-}
-
 static bool update_available()
 {
-    return !g_update_latest.empty() && is_newer_version(g_update_latest);
-}
-
-static bool extract_json_string(const std::string& body, const char* key, std::string& out)
-{
-    std::string pattern = std::string("\"") + key + "\"";
-    size_t pos = body.find(pattern);
-    if (pos == std::string::npos)
+    if (g_update_latest.empty())
         return false;
-    pos = body.find(':', pos + pattern.size());
-    if (pos == std::string::npos)
-        return false;
-    pos++;
-    while (pos < body.size() &&
-           (body[pos] == ' ' || body[pos] == '\t' || body[pos] == '\r' || body[pos] == '\n'))
-        pos++;
-    if (pos >= body.size() || body[pos] != '"')
-        return false;
-    pos++;
-    std::string result;
-    while (pos < body.size()) {
-        char c = body[pos++];
-        if (c == '"') {
-            out = result;
-            return true;
-        }
-        if (c == '\\' && pos < body.size()) {
-            char esc = body[pos++];
-            if (esc == 'n') result.push_back('\n');
-            else if (esc == 'r') result.push_back('\r');
-            else if (esc == 't') result.push_back('\t');
-            else if (esc == 'u') {
-                if (pos + 4 <= body.size())
-                    pos += 4;
-            } else {
-                result.push_back(esc);
-            }
-        } else {
-            result.push_back(c);
-        }
-    }
-    return false;
+    AppVersion current{ LIGHTAPO_VERSION_MAJOR, LIGHTAPO_VERSION_MINOR, LIGHTAPO_VERSION_PATCH };
+    return version_is_newer(g_update_latest.c_str(), current);
 }
 
 static bool http_get_latest_release(std::string& body)
@@ -2385,18 +2306,11 @@ static DWORD WINAPI update_check_thread(LPVOID param)
 
     std::string body;
     if (http_get_latest_release(body)) {
-        std::string tag, url;
-        if (extract_json_string(body, "tag_name", tag) &&
-            extract_json_string(body, "html_url", url)) {
-            if (!tag.empty() && (tag[0] == 'v' || tag[0] == 'V'))
-                tag.erase(0, 1);
-            SemVer parsed = {};
-            if (parse_semver(tag.c_str(), parsed) &&
-                url.rfind("https://github.com/LeSoviet/LightAPO/releases/", 0) == 0) {
-                res->ok = true;
-                res->latest = tag;
-                res->url = url;
-            }
+        std::string version, url;
+        if (parse_latest_release(body, &version, &url)) {
+            res->ok = true;
+            res->latest = version;
+            res->url = url;
         }
     }
     if (!PostMessageA(hwnd, WM_UPDATE_RESULT, 0, (LPARAM)res))
