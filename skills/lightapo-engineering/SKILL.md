@@ -54,9 +54,10 @@ description: Work safely on LightAPO's APO DSP, Win32 GUI, recorder pipeline, Re
 
 ## Verification Checklist
 
+- **Delivery (every edit/fix/feature):** deploy the new build to `%ProgramFiles%\LightAPO` (run `scripts\release-local.ps1 -BackupDir <dir>` or the built `LightAPO-Setup.exe`, accepting UAC), verify the installed executable hash matches `build\LightAPO.exe`, and leave the installed `LightAPO.exe` running for the user to inspect. `build\LightAPO.exe` alone is not a deliverable; if UAC is blocked, report plainly which installed version remains.
 - `scripts\build.bat` → ends with `BUILD_OK`.
 - `build\test_engine.exe` → exit 0.
 - For COM/APO work: `build\test_com.exe` (offline processing and flat capture check; uses a temporary data folder).
-- GUI smoke test: launch `build\LightAPO.exe`, verify title, buttons, presets list, bypass/clip states, recorder sources and pause/resume.
+- GUI smoke test: launch the installed `%ProgramFiles%\LightAPO\LightAPO.exe`, verify title, buttons, presets list, bypass/clip states, recorder sources and pause/resume.
 - Installer smoke test: run `scripts\release-local.ps1 -BackupDir <dir>`; verify installed executable hash matches build and window title shows the expected version.
 - Do not leave test recordings, test presets or test registry values behind.

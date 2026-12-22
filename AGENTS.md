@@ -102,6 +102,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 - Never commit, push, tag or publish releases unless the user explicitly asks.
 - Never expose local user paths, personal data or machine-specific configuration in docs, tests, comments or code.
 - After code changes run `scripts\build.bat` and `build\test_engine.exe`; for UI/recorder changes also verify the affected flows manually or with controlled smoke tests.
+- **Delivery is mandatory for every edit/fix/feature, not only releases:** install the new build over `%ProgramFiles%\LightAPO` (`scripts\release-local.ps1` or `LightAPO-Setup.exe`, accepting UAC), verify the installed `LightAPO.exe`/`LightAPO.dll` hashes match `build\`, and leave the installed `LightAPO.exe` open for the user to test. Leaving only `build\LightAPO.exe` or uninstalled artifacts is not a deliverable; if UAC/install is blocked, report plainly which version remains installed.
 - When releasing: update `app_version.h`, run `release-local.ps1 -BackupDir <backup-dir>` (installs the same build locally), then commit/tag/push/publish with clean repo status.
 
 ## Memory

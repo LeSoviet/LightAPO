@@ -2,6 +2,11 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - delivery rule clarified
+
+- Updated the workspace `AGENTS.md`, LightAPO `AGENTS.md` and `skills\lightapo-engineering\SKILL.md` to require delivering the updated installed LightAPO build running and visible for the user after every edit/fix/feature (not only releases); build/test artifacts or `build\LightAPO.exe` alone are not a deliverable. Same delivery rule clarified for LightAPM and LightMonitor docs.
+- Docs/rule files only; no code changes.
+
 ## 2026-12-22 - v1.2.24 release
 
 - Release `v1.2.24` packages the installer security checks (`install.ps1`, setup error path, diagnostics log path), complete-profile presets with explicit limiter defaults, main header Mixer button, themed horizontal-bar mixer with shared preset controls and crisp alpha icons, and the DirectWrite ellipsis lifetime fix.
