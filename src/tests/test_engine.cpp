@@ -5,10 +5,12 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <string>
 #include <vector>
 
 #include "apo_engine.h"
 #include "config_format.h"
+#include "eq_modes.h"
 #include "preset_utils.h"
 #include "presets_logic.h"
 #include "update_check.h"
@@ -1150,6 +1152,143 @@ static void run_theme_checks()
           "a damaged theme setting falls back to Dark and violet", 0);
 }
 
+static std::string read_text(const wchar_t* path)
+{
+    std::string text;
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path, L"rb") != 0 || !f)
+        return text;
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
+        text.append(buf, n);
+    fclose(f);
+    return text;
+}
+
+static bool write_text(const wchar_t* path, const std::string& text)
+{
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path, L"wb") != 0 || !f)
+        return false;
+    const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+    fclose(f);
+    return ok;
+}
+
+static void run_mode_checks()
+{
+    const wchar_t* path = L"test_modes.txt";
+
+    // Original: nothing new in the file, and an old file means Original.
+    LightEqConfig cfg = default_lighteq_config();
+    cfg.bands[10].gain = 4.5;
+    save_lighteq_config(path, cfg);
+    const std::string original = read_text(path);
+    check(original.find("eq_mode") == std::string::npos && original.find("simple") == std::string::npos &&
+              original.find("original_eq") == std::string::npos,
+          "an Original preset is written as before", (double)original.size());
+    LightEqConfig back;
+    check(load_lighteq_config(path, &back) && back.mode == EQ_ORIGINAL && back.bands.size() == 31 &&
+              back.bands[10].gain == 4.5 && back.curve.empty(),
+          "an old preset opens in Original", (double)back.bands.size());
+
+    // Every mode keeps its own bands in the same file.
+    cfg.mode = EQ_ADVANCED;
+    cfg.lowshelf_gain_db = 3.0;
+    cfg.simple = eq_simple_defaults(4);
+    cfg.simple[1].gain = -2.5;
+    cfg.advanced = { { EqShape::LowCut, 35.0, 0.0, 0.71, true }, { EqShape::Bell, 1000.0, 6.0, 1.4, true },
+                     { EqShape::Notch, 3000.0, 0.0, 4.0, true }, { EqShape::HighShelf, 9000.0, -4.0, 0.71, true },
+                     { EqShape::Bell, 200.0, 12.0, 2.0, false } };
+    save_lighteq_config(path, cfg);
+    bool same = load_lighteq_config(path, &back) && back.mode == EQ_ADVANCED && back.advanced.size() == 5 &&
+                back.simple.size() == 4 && back.simple[1].gain == -2.5 && back.bands[10].gain == 4.5 &&
+                back.curve.size() == (size_t)kEqCurvePoints;
+    for (size_t i = 0; same && i < 5; i++)
+        same = back.advanced[i].shape == cfg.advanced[i].shape && back.advanced[i].freq == cfg.advanced[i].freq &&
+               back.advanced[i].q == cfg.advanced[i].q && back.advanced[i].on == cfg.advanced[i].on;
+    check(same, "a preset keeps the bands of the three modes", (double)back.advanced.size());
+    check(read_text(path).size() < 16384, "a preset with 512 points stays small", (double)read_text(path).size());
+
+    // What was asked for against what the engine really does.
+    double worst = 0.0;
+    for (double f : { 60.0, 100.0, 200.0, 500.0, 1000.0, 1600.0, 4000.0, 8000.0, 14000.0 })
+        worst = (std::max)(worst, std::fabs(gain_db(back, f) - eq_response_db(cfg, f)));
+    check(worst < 0.15, "Advanced sounds like its curve", worst);
+    cfg.mode = EQ_SIMPLE;
+    worst = 0.0;
+    for (double f : { 40.0, 70.0, 200.0, 1200.0, 3000.0, 10000.0, 15000.0 })
+        worst = (std::max)(worst, std::fabs(gain_db(cfg, f) - eq_response_db(cfg, f)));
+    check(worst < 0.15, "Simple sounds like its curve", worst);
+    cfg.mode = EQ_ORIGINAL;
+    worst = 0.0;
+    for (double f : { 40.0, 70.0, 200.0, 220.0, 1200.0, 3000.0, 15000.0 })
+        worst = (std::max)(worst, std::fabs(gain_db(cfg, f) - eq_response_db(cfg, f)));
+    check(worst < 0.15, "Original is drawn as it sounds", worst);
+
+    // Known values of each shape.
+    EqPoint p = { EqShape::Bell, 1000.0, 6.0, 1.0, true };
+    check(std::fabs(eq_point_db(p, 1000.0) - 6.0) < 0.001 && std::fabs(eq_point_db(p, 20.0)) < 0.02, "bell", eq_point_db(p, 1000.0));
+    p.shape = EqShape::LowShelf;
+    check(std::fabs(eq_point_db(p, 20.0) - 6.0) < 0.05 && std::fabs(eq_point_db(p, 20000.0)) < 0.05, "low shelf", eq_point_db(p, 20.0));
+    p.shape = EqShape::HighShelf;
+    check(std::fabs(eq_point_db(p, 20000.0) - 6.0) < 0.05 && std::fabs(eq_point_db(p, 20.0)) < 0.05, "high shelf", eq_point_db(p, 20000.0));
+    p.shape = EqShape::LowCut;
+    p.q = 0.7071;
+    check(std::fabs(eq_point_db(p, 1000.0) + 3.01) < 0.05 && std::fabs(eq_point_db(p, 500.0) + 12.3) < 0.5, "low cut", eq_point_db(p, 500.0));
+    p.shape = EqShape::HighCut;
+    check(std::fabs(eq_point_db(p, 1000.0) + 3.01) < 0.05 && eq_point_db(p, 4000.0) < -23.0, "high cut", eq_point_db(p, 4000.0));
+    p.shape = EqShape::Notch;
+    check(eq_point_db(p, 1000.0) < -80.0 && std::fabs(eq_point_db(p, 50.0)) < 0.1, "notch", eq_point_db(p, 1000.0));
+
+    // Flat points keep the engine on its cheap path.
+    LightEqConfig flat = default_lighteq_config();
+    flat.mode = EQ_SIMPLE;
+    flat.simple = eq_simple_defaults(8);
+    bool zero = true;
+    for (const EqBand& b : eq_played_bands(flat))
+        zero = zero && b.gain == 0.0;
+    check(zero, "flat points are exactly 0 dB", 0);
+
+    // Damaged files.
+    LightEqConfig d;
+    write_text(path, "eq_mode=simple\nsimple_eq=bell:100:2:1:1,rubbish,bell:nan:9:1:1,bell:99999:99:0:1\ngraphic_eq=20:0,20000:0\n");
+    check(load_lighteq_config(path, &d) && d.simple.size() == 3 && std::isfinite(d.simple[1].freq) &&
+              d.simple[2].freq <= kEqFreqMax && d.simple[2].gain <= kBandMax && d.simple[2].q >= kEqQMin,
+          "damaged points are skipped or limited", (double)d.simple.size());
+    write_text(path, "eq_mode=simple\ngraphic_eq=20:0,20000:0\n");
+    check(load_lighteq_config(path, &d) && d.simple.size() == 6, "Simple without points starts flat", (double)d.simple.size());
+    write_text(path, "eq_mode=future\ngraphic_eq=20:1,20000:1\n");
+    check(load_lighteq_config(path, &d) && d.mode == EQ_ORIGINAL && d.bands.size() == 2, "an unknown mode opens as Original", d.mode);
+    std::string many = "eq_mode=advanced\ngraphic_eq=20:0\nadvanced_eq=";
+    for (int i = 0; i < 100; i++)
+        many += "bell:100:1:1:1,";
+    write_text(path, many);
+    check(load_lighteq_config(path, &d) && d.advanced.size() == (size_t)kEqAdvancedMax, "Advanced never goes over 24 bands", (double)d.advanced.size());
+    _wremove(path);
+
+    // Changing the number of bands in Simple.
+    std::vector<EqPoint> v = eq_simple_defaults(6);
+    eq_simple_resize(&v, 8);
+    check(v.size() == 8 && v[0].freq == 160.0, "untouched points become the defaults of the new count", (double)v.size());
+    v[2].gain = 5.0;
+    v[5].gain = -1.0;
+    check(eq_simple_loss(v, 4) == 0, "flat points can go without asking", eq_simple_loss(v, 4));
+    eq_simple_resize(&v, 4);
+    int kept = 0;
+    for (const EqPoint& q : v)
+        kept += q.gain != 0.0 ? 1 : 0;
+    check(v.size() == 4 && kept == 2, "bands with changes stay", kept);
+    for (EqPoint& q : v)
+        q.gain = 2.0;
+    eq_simple_resize(&v, 6);
+    check(v.size() == 6 && v[0].freq < v[1].freq && v[4].freq < v[5].freq, "new points go in the gaps, in order", (double)v.size());
+    for (EqPoint& q : v)
+        q.gain = 2.0;
+    check(eq_simple_loss(v, 4) == 2, "the app knows how many changes would be lost", eq_simple_loss(v, 4));
+}
+
 int main(int argc, char** argv)
 {
     run_checks();
@@ -1164,6 +1303,7 @@ int main(int argc, char** argv)
     run_row_hit_checks();
     run_accessibility_checks();
     run_theme_checks();
+    run_mode_checks();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

@@ -1,4 +1,5 @@
 #include "config_format.h"
+#include "eq_modes.h"
 
 #include <windows.h>
 
@@ -156,12 +157,111 @@ void clamp_lighteq_config(LightEqConfig* cfg)
     cfg->lowshelf_fc = limit(cfg->lowshelf_fc, kBassFreqMin, kBassFreqMax, 70.0);
     for (EqBand& b : cfg->bands)
         b.gain = limit(b.gain, kBandMin, kBandMax, 0.0);
+    for (EqBand& b : cfg->curve)
+        b.gain = limit(b.gain, kBandMin, kBandMax, 0.0);
+    if (cfg->mode < EQ_ORIGINAL || cfg->mode > EQ_ADVANCED)
+        cfg->mode = EQ_ORIGINAL;
+    eq_clamp_points(&cfg->simple, 8);
+    eq_clamp_points(&cfg->advanced, (size_t)kEqAdvancedMax);
     cfg->limiter_ceiling_db = limit(cfg->limiter_ceiling_db, kLimiterCeilingMin,
                                     kLimiterCeilingMax, -1.0);
     cfg->limiter_release_ms = limit(cfg->limiter_release_ms, kLimiterReleaseMin,
                                     kLimiterReleaseMax, 0.0);
     cfg->limiter_lookahead_ms = limit(cfg->limiter_lookahead_ms, kLimiterLookaheadMin,
                                       kLimiterLookaheadMax, 3.0);
+}
+
+// "freq:gain,freq:gain". Any damaged item makes the whole file invalid.
+static bool parse_bands(const std::string& val, std::vector<EqBand>* out)
+{
+    out->clear();
+    size_t start = 0;
+    while (start <= val.size()) {
+        size_t cut = val.find_first_of(",;", start);
+        if (cut == std::string::npos)
+            cut = val.size();
+        std::string item = trim(val.substr(start, cut - start));
+        start = cut + 1;
+        if (item.empty())
+            continue;
+        char* end = nullptr;
+        double freq = strtod(item.c_str(), &end);
+        if (end == item.c_str() || !(freq > 0.0))
+            return false;
+        while (*end == ' ' || *end == '\t')
+            end++;
+        if (*end != ':' && *end != ' ')
+            return false;
+        char* end2 = nullptr;
+        double gain = strtod(end + 1, &end2);
+        if (end2 == end + 1)
+            return false;
+        while (*end2 == ' ' || *end2 == '\t')
+            end2++;
+        if (*end2 != '\0')
+            return false;
+        if (!std::isfinite(freq) || !std::isfinite(gain))
+            return false;
+        out->push_back({ freq, gain });
+    }
+    std::sort(out->begin(), out->end(),
+              [](const EqBand& a, const EqBand& b) { return a.freq < b.freq; });
+    return true;
+}
+
+static const char* const kShapeKeys[] = { "bell", "lowshelf", "highshelf", "lowcut", "highcut", "notch" };
+
+// "shape:freq:gain:q:on". The sound is already in graphic_eq, so a damaged point is only skipped.
+static void parse_points(const std::string& val, std::vector<EqPoint>* out)
+{
+    out->clear();
+    size_t start = 0;
+    while (start < val.size()) {
+        size_t cut = val.find(',', start);
+        if (cut == std::string::npos)
+            cut = val.size();
+        std::string item = trim(val.substr(start, cut - start));
+        start = cut + 1;
+        char shape[16] = {};
+        EqPoint p;
+        int on = 1;
+        if (sscanf(item.c_str(), "%15[a-z]:%lf:%lf:%lf:%d", shape, &p.freq, &p.gain, &p.q, &on) != 5)
+            continue;
+        p.on = on != 0;
+        for (int i = 0; i < 6; i++)
+            if (strcmp(shape, kShapeKeys[i]) == 0) {
+                p.shape = (EqShape)i;
+                out->push_back(p);
+            }
+    }
+}
+
+static void write_bands(const char* key, const std::vector<EqBand>& bands, std::string* out)
+{
+    char buf[64];
+    *out += key;
+    *out += '=';
+    for (size_t i = 0; i < bands.size(); i++) {
+        snprintf(buf, sizeof(buf), "%s%.6g:%.6g", i ? "," : "", bands[i].freq, bands[i].gain);
+        *out += buf;
+    }
+    *out += '\n';
+}
+
+static void write_points(const char* key, const std::vector<EqPoint>& points, std::string* out)
+{
+    if (points.empty())
+        return;
+    char buf[96];
+    *out += key;
+    *out += '=';
+    for (size_t i = 0; i < points.size(); i++) {
+        const EqPoint& p = points[i];
+        snprintf(buf, sizeof(buf), "%s%s:%.6g:%.6g:%.6g:%d", i ? "," : "", kShapeKeys[(int)p.shape],
+                 p.freq, p.gain, p.q, p.on ? 1 : 0);
+        *out += buf;
+    }
+    *out += '\n';
 }
 
 // The audio service reads this file and any user can write it. A real one is under 1 KB.
@@ -183,6 +283,7 @@ bool load_lighteq_config(const wchar_t* path, LightEqConfig* out)
         return false;
 
     LightEqConfig cfg = default_lighteq_config();
+    std::vector<EqBand> original;
     bool saw_graphic = false;
 
     size_t pos = 0;
@@ -236,42 +337,33 @@ bool load_lighteq_config(const wchar_t* path, LightEqConfig* out)
                 return false;
         } else if (key == "graphic_eq") {
             saw_graphic = true;
-            cfg.bands.clear();
-            size_t start = 0;
-            while (start <= val.size()) {
-                size_t cut = val.find_first_of(",;", start);
-                if (cut == std::string::npos)
-                    cut = val.size();
-                std::string item = trim(val.substr(start, cut - start));
-                start = cut + 1;
-                if (item.empty())
-                    continue;
-                char* end = nullptr;
-                double freq = strtod(item.c_str(), &end);
-                if (end == item.c_str() || !(freq > 0.0))
-                    return false;
-                while (*end == ' ' || *end == '\t')
-                    end++;
-                if (*end != ':' && *end != ' ')
-                    return false;
-                char* end2 = nullptr;
-                double gain = strtod(end + 1, &end2);
-                if (end2 == end + 1)
-                    return false;
-                while (*end2 == ' ' || *end2 == '\t')
-                    end2++;
-                if (*end2 != '\0')
-                    return false;
-                if (!std::isfinite(freq) || !std::isfinite(gain))
-                    return false;
-                cfg.bands.push_back({ freq, gain });
-            }
-            std::sort(cfg.bands.begin(), cfg.bands.end(),
-                      [](const EqBand& a, const EqBand& b) { return a.freq < b.freq; });
+            if (!parse_bands(val, &cfg.curve))
+                return false;
+        } else if (key == "original_eq") {
+            if (!parse_bands(val, &original))
+                return false;
+        } else if (key == "eq_mode") {
+            if (_stricmp(val.c_str(), "simple") == 0)
+                cfg.mode = EQ_SIMPLE;
+            else if (_stricmp(val.c_str(), "advanced") == 0)
+                cfg.mode = EQ_ADVANCED;
+        } else if (key == "simple_eq") {
+            parse_points(val, &cfg.simple);
+        } else if (key == "advanced_eq") {
+            parse_points(val, &cfg.advanced);
         }
     }
 
-    (void)saw_graphic;
+    if (cfg.mode == EQ_ORIGINAL) {
+        if (saw_graphic)
+            cfg.bands.swap(cfg.curve);
+        cfg.curve.clear();
+    } else {
+        if (!original.empty())
+            cfg.bands = original;
+        if (cfg.mode == EQ_SIMPLE && cfg.simple.empty())
+            cfg.simple = eq_simple_defaults(6);
+    }
     clamp_lighteq_config(&cfg);
     *out = cfg;
     return true;
@@ -297,14 +389,13 @@ bool save_lighteq_config(const wchar_t* path, const LightEqConfig& cfg)
     out += buf;
     snprintf(buf, sizeof(buf), "limiter_lookahead_ms=%.6g\n", cfg.limiter_lookahead_ms);
     out += buf;
-    out += "graphic_eq=";
-    for (size_t i = 0; i < cfg.bands.size(); i++) {
-        if (i)
-            out += ",";
-        snprintf(buf, sizeof(buf), "%.6g:%.6g", cfg.bands[i].freq, cfg.bands[i].gain);
-        out += buf;
+    write_bands("graphic_eq", eq_played_bands(cfg), &out);
+    if (cfg.mode != EQ_ORIGINAL) {
+        out += cfg.mode == EQ_SIMPLE ? "eq_mode=simple\n" : "eq_mode=advanced\n";
+        write_bands("original_eq", cfg.bands, &out);
     }
-    out += "\n";
+    write_points("simple_eq", cfg.simple, &out);
+    write_points("advanced_eq", cfg.advanced, &out);
 
     FILE* f = nullptr;
     if (_wfopen_s(&f, path, L"wb") != 0 || !f)

@@ -17,12 +17,30 @@ struct EqBand {
     double gain;
 };
 
+enum EqMode { EQ_ORIGINAL, EQ_SIMPLE, EQ_ADVANCED };
+
+enum class EqShape { Bell, LowShelf, HighShelf, LowCut, HighCut, Notch };
+
+// One point of the Simple and Advanced modes.
+struct EqPoint {
+    EqShape shape = EqShape::Bell;
+    double freq = 1000.0;
+    double gain = 0.0;
+    double q = 1.0;
+    bool on = true;
+};
+
+// Each mode keeps its own bands. The low shelf (Bass), the preamp and the limiter are common.
 struct LightEqConfig {
     bool enabled = true;
     double preamp_db;
     double lowshelf_fc;
     double lowshelf_gain_db;
-    std::vector<EqBand> bands;
+    int mode = EQ_ORIGINAL;
+    std::vector<EqBand> bands;      // Original
+    std::vector<EqPoint> simple;    // empty: not used yet
+    std::vector<EqPoint> advanced;
+    std::vector<EqBand> curve;      // graphic_eq as read from the file, when it is not "bands"
     bool limiter_enabled = false;
     double limiter_ceiling_db = -1.0;
     double limiter_release_ms = 0.0; // 0 = automatic
@@ -39,5 +57,6 @@ const wchar_t* lighteq_flat_path();
 std::wstring lighteq_flat_path_for_endpoint(const wchar_t* endpoint_guid);
 LightEqConfig default_lighteq_config();
 void clamp_lighteq_config(LightEqConfig* cfg);
+// "graphic_eq" is always what the engine plays, so any version of LightAPO can play any preset.
 bool load_lighteq_config(const wchar_t* path, LightEqConfig* out);
 bool save_lighteq_config(const wchar_t* path, const LightEqConfig& cfg);

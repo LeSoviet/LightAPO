@@ -1,4 +1,5 @@
 #include "apo_engine.h"
+#include "eq_modes.h"
 
 #include <algorithm>
 #include <cmath>
@@ -236,20 +237,21 @@ bool EqEngine::init(const LightEqConfig& config, double sampleRate, int channels
         ls_proto_.reset();
     }
 
-    bool graphic_flat = !cfg.bands.empty();
-    for (const EqBand& b : cfg.bands) {
+    const std::vector<EqBand> bands = cfg.curve.empty() ? eq_played_bands(cfg) : cfg.curve;
+    bool graphic_flat = !bands.empty();
+    for (const EqBand& b : bands) {
         if (std::fabs(b.gain) > 1e-9) {
             graphic_flat = false;
             break;
         }
     }
-    has_graphic_ = !cfg.bands.empty() && !graphic_flat;
-    delay_only_ = !cfg.bands.empty() && graphic_flat;
+    has_graphic_ = !bands.empty() && !graphic_flat;
+    delay_only_ = !bands.empty() && graphic_flat;
     fir_.clear();
     h_spec_.clear();
     partitions_ = 0;
     if (has_graphic_) {
-        generate_minphase_fir(cfg.bands, sampleRate, &fir_);
+        generate_minphase_fir(bands, sampleRate, &fir_);
         block_size_ = kBlockSize;
         fft_size_ = block_size_ * 2;
         partitions_ = (kFirLength + block_size_ - 1) / block_size_;
