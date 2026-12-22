@@ -202,8 +202,13 @@ std::string build_diagnostics_report(DiagnosticsSnapshot snapshot)
     std::wstring data_dir = lighteq_data_dir();
     std::wstring log_path = data_dir + L"\\lightapo.log";
     snapshot.log_tail = tail_of_file(log_path, 8192, 40);
-    std::wstring install_log = data_dir + L"\\install.log";
-    snapshot.install_tail = tail_of_file(install_log, 4096, 20);
+    wchar_t windows_dir[MAX_PATH] = {};
+    const UINT windows_len = GetWindowsDirectoryW(windows_dir, MAX_PATH);
+    if (windows_len > 0 && windows_len < MAX_PATH)
+        snapshot.install_tail = tail_of_file(std::wstring(windows_dir) + L"\\Logs\\LightAPO-install.log",
+                                             4096, 20);
+    if (snapshot.install_tail.empty())
+        snapshot.install_tail = tail_of_file(data_dir + L"\\install.log", 4096, 20);
 
     wchar_t profile_w[MAX_PATH] = {};
     DWORD n = GetEnvironmentVariableW(L"USERPROFILE", profile_w, MAX_PATH);

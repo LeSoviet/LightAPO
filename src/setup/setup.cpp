@@ -479,7 +479,11 @@ static int do_install(HINSTANCE inst)
     if (rc != 0) {
         remove_tree(tmp);
         std::wstring msg = L"LightAPO installation failed.\n\nCheck ";
-        msg += program_data_dir() + L"\\LightAPO\\install.log for details.";
+        wchar_t windows_dir[MAX_PATH] = {};
+        if (GetWindowsDirectoryW(windows_dir, MAX_PATH) > 0)
+            msg += std::wstring(windows_dir) + L"\\Logs\\LightAPO-install.log for details.";
+        else
+            msg += L"the Windows Logs folder for details.";
         MessageBoxW(nullptr, msg.c_str(), L"LightAPO Setup", MB_ICONERROR | MB_OK);
         return rc;
     }

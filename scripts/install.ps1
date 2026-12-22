@@ -21,8 +21,40 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     throw "Run this script as Administrator."
 }
 
-New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
-$logPath = Join-Path $DataDir "install.log"
+function Assert-NoReparsePoint([string]$path, [string]$label) {
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "$label must not be a junction or symbolic link: $path"
+    }
+}
+
+function Assert-AdminOwnedDirectory([string]$path, [string]$label) {
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    if (-not $item.PSIsContainer) {
+        throw "$label is not a directory: $path"
+    }
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "$label must not be a junction or symbolic link: $path"
+    }
+    $acl = Get-Acl -LiteralPath $path
+    $ownerSid = $null
+    try {
+        $ownerSid = (New-Object System.Security.Principal.NTAccount($acl.Owner)).Translate(
+            [System.Security.Principal.SecurityIdentifier]).Value
+    } catch {
+        throw "Cannot determine the owner of $label ($path): $($acl.Owner)"
+    }
+    if ($ownerSid -ne "S-1-5-32-544" -and $ownerSid -ne "S-1-5-18") {
+        throw "$label owner must be Administrators or SYSTEM (found $($acl.Owner)): $path"
+    }
+}
+
+# Keep the transcript in an administrator-only Windows directory.
+$LogDir = Join-Path $env:SystemRoot "Logs"
+$logPath = Join-Path $LogDir "LightAPO-install.log"
+Assert-AdminOwnedDirectory $LogDir "Windows Logs directory"
 Start-Transcript -Path $logPath -Force | Out-Null
 trap {
     Write-Output ("ERROR: " + ($_ | Out-String))
@@ -32,6 +64,11 @@ trap {
     try { Stop-Transcript -ErrorAction SilentlyContinue | Out-Null } catch {}
     exit 1
 }
+
+# ProgramData is writable by standard users; reject a pre-created link or foreign owner.
+Assert-AdminOwnedDirectory $DataDir "LightAPO data directory"
+New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+Assert-AdminOwnedDirectory $DataDir "LightAPO data directory"
 
 $dllSource = Join-Path $SourceDir "build\LightAPO.dll"
 $exeSource = Join-Path $SourceDir "build\LightAPO.exe"
@@ -71,30 +108,38 @@ function Copy-WithRetry([string]$source, [string]$destination) {
 Copy-WithRetry $dllSource (Join-Path $InstallDir "LightAPO.dll")
 Copy-WithRetry $exeSource (Join-Path $InstallDir "LightAPO.exe")
 
-New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+Assert-AdminOwnedDirectory $DataDir "LightAPO data directory"
 $configPath = Join-Path $DataDir "config.txt"
+$profilesSource = Join-Path $SourceDir "resources\profiles"
+$profilesDest = Join-Path $DataDir "profiles"
+$meterPath = Join-Path $DataDir "meter.bin"
+$flatPath = Join-Path $DataDir "flat.bin"
+$backupPath = Join-Path $DataDir "backup.json"
+foreach ($fixedPath in @($configPath, $profilesDest, $meterPath, $flatPath, $backupPath)) {
+    Assert-NoReparsePoint $fixedPath "LightAPO data path"
+}
 if (-not (Test-Path $configPath)) {
     Copy-Item (Join-Path $SourceDir "resources\default_config.txt") $configPath -Force
 }
-$profilesSource = Join-Path $SourceDir "resources\profiles"
-$profilesDest = Join-Path $DataDir "profiles"
 New-Item -ItemType Directory -Force -Path $profilesDest | Out-Null
 if (Test-Path $profilesSource) {
     Get-ChildItem $profilesSource -Filter "*.txt" | ForEach-Object {
         $dst = Join-Path $profilesDest $_.Name
+        Assert-NoReparsePoint $dst "LightAPO profile file"
         if (-not (Test-Path $dst)) {
             Copy-Item $_.FullName $dst -Force
         }
     }
 }
-$meterPath = Join-Path $DataDir "meter.bin"
 if (-not (Test-Path $meterPath)) {
     New-Item -ItemType File -Path $meterPath | Out-Null
 }
 # flat.bin and flat-<endpoint>.bin hold captured audio; clear stale copies on install/upgrade.
 Get-ChildItem -LiteralPath $DataDir -Filter "flat-*.bin" -Force -ErrorAction SilentlyContinue |
+    ForEach-Object { Assert-NoReparsePoint $_.FullName "LightAPO capture file" } |
+    Out-Null
+Get-ChildItem -LiteralPath $DataDir -Filter "flat-*.bin" -Force -ErrorAction SilentlyContinue |
     Remove-Item -Force -ErrorAction SilentlyContinue
-$flatPath = Join-Path $DataDir "flat.bin"
 if (Test-Path -LiteralPath $flatPath) {
     Remove-Item -LiteralPath $flatPath -Force -ErrorAction SilentlyContinue
 }
@@ -118,9 +163,9 @@ if (-not (Test-Path $apoRegPath)) {
     throw "APO registration was not written to the registry."
 }
 
-$backupPath = Join-Path $DataDir "backup.json"
 $backup = @{}
 if (Test-Path $backupPath) {
+    Assert-NoReparsePoint $backupPath "LightAPO backup file"
     $raw = Get-Content $backupPath -Raw
     if ($raw) {
         $obj = $raw | ConvertFrom-Json
