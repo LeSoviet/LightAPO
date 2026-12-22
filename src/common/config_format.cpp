@@ -162,6 +162,14 @@ void clamp_lighteq_config(LightEqConfig* cfg)
                                     kLimiterReleaseMax, 0.0);
     cfg->limiter_lookahead_ms = limit(cfg->limiter_lookahead_ms, kLimiterLookaheadMin,
                                       kLimiterLookaheadMax, 3.0);
+    cfg->normalizer_target_db = limit(cfg->normalizer_target_db, kNormalizerTargetMin,
+                                      kNormalizerTargetMax, 0.0);
+    cfg->normalizer_max_boost_db = limit(cfg->normalizer_max_boost_db, kNormalizerBoostMin,
+                                         kNormalizerBoostMax, 10.0);
+    cfg->normalizer_max_cut_db = limit(cfg->normalizer_max_cut_db, kNormalizerCutMin,
+                                       kNormalizerCutMax, 25.0);
+    cfg->normalizer_response_ms = limit(cfg->normalizer_response_ms, kNormalizerResponseMin,
+                                        kNormalizerResponseMax, 1000.0);
 }
 
 bool load_lighteq_config(const wchar_t* path, LightEqConfig* out)
@@ -229,6 +237,25 @@ bool load_lighteq_config(const wchar_t* path, LightEqConfig* out)
         } else if (key == "limiter_lookahead_ms") {
             if (!parse_double(val, &cfg.limiter_lookahead_ms))
                 return false;
+        } else if (key == "normalizer_enabled") {
+            if (val == "0" || _stricmp(val.c_str(), "false") == 0)
+                cfg.normalizer_enabled = false;
+            else if (val == "1" || _stricmp(val.c_str(), "true") == 0)
+                cfg.normalizer_enabled = true;
+            else
+                return false;
+        } else if (key == "normalizer_target_db") {
+            if (!parse_double(val, &cfg.normalizer_target_db))
+                return false;
+        } else if (key == "normalizer_max_boost_db") {
+            if (!parse_double(val, &cfg.normalizer_max_boost_db))
+                return false;
+        } else if (key == "normalizer_max_cut_db") {
+            if (!parse_double(val, &cfg.normalizer_max_cut_db))
+                return false;
+        } else if (key == "normalizer_response_ms") {
+            if (!parse_double(val, &cfg.normalizer_response_ms))
+                return false;
         } else if (key == "graphic_eq") {
             saw_graphic = true;
             cfg.bands.clear();
@@ -291,6 +318,16 @@ bool save_lighteq_config(const wchar_t* path, const LightEqConfig& cfg)
     snprintf(buf, sizeof(buf), "limiter_release_ms=%.6g\n", cfg.limiter_release_ms);
     out += buf;
     snprintf(buf, sizeof(buf), "limiter_lookahead_ms=%.6g\n", cfg.limiter_lookahead_ms);
+    out += buf;
+    snprintf(buf, sizeof(buf), "normalizer_enabled=%d\n", cfg.normalizer_enabled ? 1 : 0);
+    out += buf;
+    snprintf(buf, sizeof(buf), "normalizer_target_db=%.6g\n", cfg.normalizer_target_db);
+    out += buf;
+    snprintf(buf, sizeof(buf), "normalizer_max_boost_db=%.6g\n", cfg.normalizer_max_boost_db);
+    out += buf;
+    snprintf(buf, sizeof(buf), "normalizer_max_cut_db=%.6g\n", cfg.normalizer_max_cut_db);
+    out += buf;
+    snprintf(buf, sizeof(buf), "normalizer_response_ms=%.6g\n", cfg.normalizer_response_ms);
     out += buf;
     out += "graphic_eq=";
     for (size_t i = 0; i < cfg.bands.size(); i++) {

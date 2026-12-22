@@ -14,9 +14,10 @@ struct LightEqMeterShared {
     volatile LONG update_tick;
     volatile LONG serial;
     volatile LONG limiter_gr_bits;
+    volatile LONG normalizer_gain_bits;
 };
 
-static const LONG LIGHTEQ_METER_MAGIC = 0x4C45514D; // 'LEQM'
+static const LONG LIGHTEQ_METER_MAGIC = 0x4C45514E; // 'LEQN'
 // Bump the magic when the shared layout changes so old files are reinitialized.
 // One ring per endpoint; no persistent write lock or reference count.
 static const LONG LIGHTEQ_FLAT_MAGIC = 0x4C454633; // 'LEF3'

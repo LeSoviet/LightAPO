@@ -204,6 +204,11 @@ bool EqEngine::init(const LightEqConfig& config, double sampleRate, int channels
     bypass_ = !cfg.enabled;
     delay_only_ = false;
 
+    normalizer_enabled_ = cfg.normalizer_enabled;
+    if (normalizer_enabled_)
+        normalizer_.init(sampleRate, channels_, cfg.normalizer_target_db,
+                         cfg.normalizer_max_boost_db, cfg.normalizer_max_cut_db,
+                         cfg.normalizer_response_ms);
     limiter_enabled_ = cfg.limiter_enabled;
     if (limiter_enabled_)
         limiter_.init(sampleRate, channels_, cfg.limiter_ceiling_db, cfg.limiter_lookahead_ms,
@@ -315,6 +320,8 @@ void EqEngine::reset()
             c.out_count = 0;
         }
     }
+    if (normalizer_enabled_)
+        normalizer_.reset();
     if (limiter_enabled_)
         limiter_.reset();
     std::fill(frame_buf_.begin(), frame_buf_.end(), 0.0f);
@@ -390,7 +397,7 @@ void EqEngine::process(float* out, const float* in, unsigned frames)
                     st.bypass_pos = 0;
                 frame_buf_[c] = y;
             }
-            apply_limiter(op);
+            apply_output(op);
         }
         return;
     }
@@ -429,12 +436,14 @@ void EqEngine::process(float* out, const float* in, unsigned frames)
             }
             frame_buf_[c] = (float)y;
         }
-        apply_limiter(op);
+        apply_output(op);
     }
 }
 
-void EqEngine::apply_limiter(float* out_frame)
+void EqEngine::apply_output(float* out_frame)
 {
+    if (normalizer_enabled_)
+        normalizer_.process_frame(frame_buf_.data());
     if (limiter_enabled_)
         limiter_.process_frame(frame_buf_.data());
     std::copy(frame_buf_.begin(), frame_buf_.end(), out_frame);
@@ -445,4 +454,11 @@ float EqEngine::current_limiter_gr_db() const
     if (!limiter_enabled_ || limiter_.gain() >= 0.999999)
         return 0.0f;
     return (float)(20.0 * std::log10(limiter_.gain()));
+}
+
+float EqEngine::current_normalizer_gain_db() const
+{
+    if (!normalizer_enabled_)
+        return 0.0f;
+    return (float)normalizer_.gain_db();
 }

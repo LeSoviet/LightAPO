@@ -105,6 +105,7 @@ private:
     EqEngine* active_;
     EqEngine* old_engine_;
     int warmup_left_;
+    float safety_gain_;
     int fade_pos_;
     int fade_len_;
     std::atomic<EqEngine*> pending_;
@@ -158,6 +159,7 @@ LightEqAPO::LightEqAPO(IUnknown* pUnkOuter)
       active_(nullptr),
       old_engine_(nullptr),
       warmup_left_(0),
+      safety_gain_(1.0f),
       fade_pos_(0),
       fade_len_(1536),
       pending_(nullptr),
@@ -327,6 +329,7 @@ void LightEqAPO::open_meter()
     meter_->update_tick = (LONG)GetTickCount();
     meter_->serial = 0;
     meter_->limiter_gr_bits = leqm_float_to_bits(0.0f);
+    meter_->normalizer_gain_bits = leqm_float_to_bits(0.0f);
     meter_peak_l_ = 0.0f;
     meter_peak_r_ = 0.0f;
     meter_max_l_ = 0.0f;
@@ -400,11 +403,16 @@ void LightEqAPO::publish_meter(const float* frames, UINT32 frame_count, UINT32 c
     if (pk_l >= 1.0f || pk_r >= 1.0f)
         InterlockedExchange(&meter_->clip_tick, clip_tick);
     float gr_db = 0.0f;
-    if (active_)
+    float norm_db = 0.0f;
+    if (active_) {
         gr_db = active_->current_limiter_gr_db();
-    else if (old_engine_)
+        norm_db = active_->current_normalizer_gain_db();
+    } else if (old_engine_) {
         gr_db = old_engine_->current_limiter_gr_db();
+        norm_db = old_engine_->current_normalizer_gain_db();
+    }
     InterlockedExchange(&meter_->limiter_gr_bits, leqm_float_to_bits(gr_db));
+    InterlockedExchange(&meter_->normalizer_gain_bits, leqm_float_to_bits(norm_db));
     InterlockedExchange(&meter_->update_tick, (LONG)GetTickCount());
     InterlockedIncrement(&meter_->serial);
     meter_->magic = LIGHTEQ_METER_MAGIC;
@@ -718,6 +726,7 @@ HRESULT LightEqAPO::LockForProcess(UINT32 u32NumInputConnections,
 
     warmup_left_ = 0;
     fade_pos_ = 0;
+    safety_gain_ = 1.0f;
     have_file_stamp_ = false;
     open_meter();
     open_flat();
@@ -772,12 +781,15 @@ void LightEqAPO::APOProcess(UINT32 u32NumInputConnections,
         } else if (!old_engine_) {
             old_engine_ = active_;
             active_ = pending;
-            warmup_left_ = active_->latency_samples();
+            active_->adopt_state(*old_engine_);
+            // At least 100 ms, so the new filters are not cold when the fade starts.
+            warmup_left_ = (std::max)(active_->latency_samples(), (int)(sample_rate_ * 0.1));
             fade_pos_ = 0;
         } else {
-            EqEngine* prev = pending_.exchange(pending, std::memory_order_acq_rel);
-            if (prev)
-                retire_engine(prev);
+            // Put it back unless the watcher already published a newer one.
+            EqEngine* expected = nullptr;
+            if (!pending_.compare_exchange_strong(expected, pending, std::memory_order_acq_rel))
+                retire_engine(pending);
         }
     }
 
@@ -860,22 +872,23 @@ void LightEqAPO::APOProcess(UINT32 u32NumInputConnections,
     // then a final safety limiter keeps the emitted audio within full scale.
     publish_meter(outFrames, frames, ch, silent);
     if (!silent) {
-        const size_t total = (size_t)frames * ch;
-        float peak = 0.0f;
-        for (size_t i = 0; i < total; i++) {
-            float v = outFrames[i];
-            if (!std::isfinite(v)) {
-                outFrames[i] = 0.0f;
-                continue;
+        // Instant attack, 50 ms release: the gain never jumps back up between buffers.
+        const float release = 1.0f - (float)std::exp(-1.0 / (0.05 * sample_rate_));
+        for (UINT32 i = 0; i < frames; i++) {
+            float* f = outFrames + (size_t)i * ch;
+            float peak = 0.0f;
+            for (UINT32 c = 0; c < ch; c++) {
+                if (!std::isfinite(f[c]))
+                    f[c] = 0.0f;
+                const float a = std::fabs(f[c]);
+                if (a > peak)
+                    peak = a;
             }
-            float a = v < 0.0f ? -v : v;
-            if (a > peak)
-                peak = a;
-        }
-        if (peak > 1.0f) {
-            const float gain = 1.0f / peak;
-            for (size_t i = 0; i < total; i++)
-                outFrames[i] *= gain;
+            safety_gain_ += (1.0f - safety_gain_) * release;
+            if (peak * safety_gain_ > 1.0f)
+                safety_gain_ = 1.0f / peak;
+            for (UINT32 c = 0; c < ch; c++)
+                f[c] *= safety_gain_;
         }
     }
     outProp->u32ValidFrameCount = frames;
