@@ -17,7 +17,7 @@ Comprobación hecha con un script sobre todas las combinaciones de tema, fondo y
 | Texto secundario | `#C8C8C8` | `#5A5463` | `#D2D2E0` | `#3C4D74` | `#303030` | `#4A4D4C` |
 | Selección | `#DB9EE5` | `#8B3A9C` | `#E8B53A` | `#1F5FD0` | `#FFAD33` | `#111111` |
 | Texto sobre selección | `#151515` | `#FFFFFF` | `#1A1400` | `#FFFFFF` | `#1A1000` | `#FFFFFF` |
-| Acento | `#DB9EE5` | `#8B3A9C` | `#F0C04A` | `#1F5FD0` | `#8F3B00` | `#CF3A00` |
+| Acento | `#DB9EE5` | `#8B3A9C` | `#F0C04A` | `#1F5FD0` | `#853600` | `#CC3900` |
 | Fondo de la curva | `#171717` | `#FFFFFF` | `#000000` | `#0B1C4C` a `#12367C` | `#262626` | `#FFFFFF` |
 | Texto sobre la curva | `#FFFFFF` | `#1B1720` | `#26E626` | `#EEF5FF` | `#F4F4F4` | `#111111` |
 | Cuadrícula | `#2C2C2C` | `#E6E3EB` | `#143418` | `#26498F` | `#3D3D3D` | `#DFE2E1` |

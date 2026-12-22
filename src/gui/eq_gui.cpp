@@ -273,7 +273,6 @@ static float g_scale = 1.0f;
 static ULONG_PTR g_gdiplus_token = 0;
 
 static Theme g_theme;
-static bool g_dark = false;
 
 static HANDLE g_meter_file = INVALID_HANDLE_VALUE;
 static HANDLE g_meter_map = nullptr;
@@ -2125,7 +2124,7 @@ static DiagnosticsSnapshot collect_diagnostics_snapshot()
 {
     DiagnosticsSnapshot s;
     s.ui_scale = g_scale;
-    s.dark = g_dark;
+    s.dark = g_theme.dark;
     s.eq_enabled = g_cfg.enabled;
     s.preamp_db = g_cfg.preamp_db;
     s.lowshelf_gain_db = g_cfg.lowshelf_gain_db;
@@ -2924,7 +2923,7 @@ static void draw_bypass_button(HDC dc)
         fill = g_bypass_pressed && g_bypass_hover ? shade_color(g_theme.green, 0.82f)
                : g_bypass_hover ? shade_color(g_theme.green, 1.10f) : g_theme.green;
         border = shade_color(g_theme.green, 0.78f);
-        text = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+        text = g_theme.on_green;
     } else {
         fill = g_bypass_pressed && g_bypass_hover ? g_theme.control_pressed
                : g_bypass_hover ? g_theme.control_hover : g_theme.control;
@@ -2989,7 +2988,7 @@ static void draw_action_button(HDC dc, int l, int t, int r, int b, const char* t
                     : hover ? shade_color(base, 1.10f) : base;
     COLORREF border = shade_color(base, 0.78f);
     fill_round(dc, (float)l, (float)t, (float)r, (float)b, 4, fill, &border);
-    COLORREF text_color = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    COLORREF text_color = g_theme.on_green;
     draw_text(dc, text, l, t, r - l, b - t, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
               g_font, text_color);
 }
@@ -3003,7 +3002,7 @@ static void draw_save_button(HDC dc)
                     : g_save_hover ? shade_color(base, 1.10f) : base;
     fill_round(dc, (float)kSaveL, (float)kSaveT, (float)kSaveR, (float)kSaveB, 4,
                fill, &g_theme.green);
-    COLORREF icon = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    COLORREF icon = g_theme.on_green;
     float cx = (float)(kSaveL + kSaveR) * 0.5f;
     float cy = (float)(kSaveT + kSaveB) * 0.5f;
     float x = cx - 7.0f, y = cy - 7.0f;
@@ -3034,7 +3033,7 @@ static void draw_ignore_button(HDC dc)
                     : g_ignore_hover ? shade_color(base, 1.10f) : base;
     fill_round(dc, (float)kIgnoreL, (float)kIgnoreT, (float)kIgnoreR, (float)kIgnoreB, 4,
                fill, &g_theme.red);
-    COLORREF icon = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    COLORREF icon = g_theme.on_green;
     float cx = (float)(kIgnoreL + kIgnoreR) * 0.5f;
     float cy = (float)(kIgnoreT + kIgnoreB) * 0.5f;
     Gdiplus::Graphics g(dc);
@@ -3248,12 +3247,12 @@ static void draw_meter(HDC dc)
     if (clip) {
         clip_fill = g_theme.red;
         clip_border = shade_color(g_theme.red, 0.78f);
-        clip_text = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+        clip_text = g_theme.on_green;
     } else if (g_clip_guard) {
         clip_fill = g_clip_pressed ? shade_color(g_theme.green, 0.82f)
                     : g_clip_hover ? shade_color(g_theme.green, 1.10f) : g_theme.green;
         clip_border = shade_color(g_theme.green, 0.78f);
-        clip_text = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+        clip_text = g_theme.on_green;
     } else {
         clip_fill = g_clip_pressed ? g_theme.control_pressed
                     : g_clip_hover ? g_theme.control_hover : g_theme.control;
@@ -3952,44 +3951,28 @@ static void paint_all(HDC dc)
     paint_recorder_module(dc);
 }
 
-// ---- Windows theme, accent color and DPI ------------------------------------
+// ---- Theme, title bar and DPI ------------------------------------
 
 static void load_theme()
 {
-    DWORD light = 1, size = sizeof(light);
-    RegGetValueW(HKEY_CURRENT_USER,
-                 L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                 L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
-    g_dark = light == 0;
-
-    if (g_dark) {
-        g_theme = { RGB(32, 32, 32), RGB(43, 43, 43), RGB(29, 29, 29),
-                    RGB(255, 255, 255), RGB(200, 200, 200),
-                    RGB(96, 205, 255), RGB(0, 0, 0),
-                    RGB(55, 55, 55), RGB(61, 61, 61), RGB(50, 50, 50), RGB(72, 72, 72),
-                    RGB(69, 69, 69), RGB(84, 84, 84), RGB(58, 58, 58), RGB(56, 56, 56),
-                    RGB(108, 203, 95), RGB(252, 225, 0), RGB(255, 153, 164),
-                    RGB(150, 150, 150) };
-    } else {
-        g_theme = { RGB(243, 243, 243), RGB(251, 251, 251), RGB(229, 229, 229),
-                    RGB(26, 26, 26), RGB(96, 96, 96),
-                    RGB(0, 95, 184), RGB(255, 255, 255),
-                    RGB(255, 255, 255), RGB(246, 246, 246), RGB(240, 240, 240), RGB(210, 210, 210),
-                    RGB(255, 255, 255), RGB(196, 196, 196), RGB(234, 234, 234), RGB(240, 240, 240),
-                    RGB(15, 123, 15), RGB(157, 93, 0), RGB(196, 43, 28),
-                    RGB(118, 118, 118) };
+    ThemeChoice c;
+    c.theme = (int)reg_get_dword(L"Theme", THEME_DARK);
+    c.tone = (int)reg_get_dword(L"ThemeTone", TONE_NEUTRAL);
+    c.accent = (int)reg_get_dword(L"ThemeAccent", ACCENT_VIOLET);
+    if (reg_get_dword(L"ThemeWindowsAccent", 0)) {
+        // Windows uses "Light 2" on dark and "Dark 1" on light.
+        BYTE palette[32];
+        DWORD bytes = sizeof(palette);
+        if (RegGetValueW(HKEY_CURRENT_USER,
+                         L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
+                         L"AccentPalette", RRF_RT_REG_BINARY, nullptr, palette, &bytes) == ERROR_SUCCESS &&
+            bytes == sizeof(palette)) {
+            const BYTE* p = palette + (c.theme == THEME_LIGHT ? 4 : 1) * 4;
+            c.use_windows_accent = true;
+            c.windows_accent = RGB(p[0], p[1], p[2]);
+        }
     }
-
-    // User accent color. Windows uses "Light 2" on dark and "Dark 1" on light.
-    BYTE palette[32];
-    DWORD bytes = sizeof(palette);
-    if (RegGetValueW(HKEY_CURRENT_USER,
-                     L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
-                     L"AccentPalette", RRF_RT_REG_BINARY, nullptr, palette, &bytes) == ERROR_SUCCESS &&
-        bytes == sizeof(palette)) {
-        const BYTE* c = palette + (g_dark ? 1 : 4) * 4;
-        g_theme.accent = RGB(c[0], c[1], c[2]);
-    }
+    g_theme = make_theme(c);
 }
 
 // Title bar matching the window. Loaded at run time; ignored on older Windows.
@@ -4002,10 +3985,10 @@ static void apply_title_bar(HWND hwnd)
     SetAttr set_attr = reinterpret_cast<SetAttr>(
         reinterpret_cast<void*>(GetProcAddress(dwm, "DwmSetWindowAttribute")));
     if (set_attr) {
-        BOOL dark = g_dark ? TRUE : FALSE;
+        BOOL dark = g_theme.dark ? TRUE : FALSE;
         set_attr(hwnd, 20, &dark, sizeof(dark));                   // immersive dark mode
-        set_attr(hwnd, 35, &g_theme.bg, sizeof(g_theme.bg));       // caption color
-        set_attr(hwnd, 36, &g_theme.text, sizeof(g_theme.text));   // caption text
+        set_attr(hwnd, 35, &g_theme.title, sizeof(g_theme.title)); // caption color
+        set_attr(hwnd, 36, &g_theme.title_text, sizeof(g_theme.title_text)); // caption text
     }
     FreeLibrary(dwm);
 }

@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include <windows.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -18,6 +19,7 @@
 #include "accessibility_logic.h"
 #include "hit_test.h"
 #include "app_version.h"
+#include "ui_theme.h"
 #include "recordings_window_logic.h"
 
 static const double kTwoPi = 6.28318530717958647692;
@@ -1081,6 +1083,73 @@ static void run_accessibility_checks()
     check(acc_next_in_group(page, 2, 1) == 2, "a control without group does not move", 0);
 }
 
+// Lowest contrast of a theme divided by its required minimum: 1 or more is readable.
+static double theme_contrast_margin(const Theme& t)
+{
+    double worst = 100.0;
+    auto need = [&worst](double minimum, COLORREF ink, std::initializer_list<COLORREF> surfaces) {
+        for (COLORREF s : surfaces)
+            worst = (std::min)(worst, contrast_ratio(ink, s) / minimum);
+    };
+    need(4.5, t.text, { t.bg, t.card, t.card2, t.control, t.control2, t.control_hover, t.control_pressed });
+    need(4.5, t.text2, { t.bg, t.card, t.card2, t.control, t.control2 });
+    need(4.5, t.accent, { t.card, t.card2 }); // text in the accent color goes only on cards
+    need(3.0, t.accent, { t.control, t.control2 });
+    need(4.5, t.disp_text, { t.disp, t.disp2 });
+    need(4.5, t.disp_text2, { t.disp, t.disp2 });
+    need(4.5, t.on_fill, { t.fill });
+    need(4.5, t.on_accent, { t.accent });
+    need(4.5, t.on_green, { t.green });
+    need(4.5, t.on_rec, { t.rec });
+    need(4.5, t.title_text, { t.title });
+    need(3.0, t.mark, { t.bg, t.card, t.card2, t.control, t.control2 });
+    need(3.0, t.curve, { t.disp, t.disp2 });
+    need(3.0, t.green, { t.disp, t.disp2 });
+    need(3.0, t.yellow, { t.disp, t.disp2 });
+    need(3.0, t.red, { t.disp, t.disp2 });
+    need(3.0, t.rec, { t.card, t.card2, t.control, t.control2 });
+    return worst;
+}
+
+static void run_theme_checks()
+{
+    double worst = 100.0;
+    for (int theme = 0; theme < THEME_COUNT; theme++)
+        for (int tone = 0; tone < TONE_COUNT; tone++)
+            for (int accent = 0; accent < ACCENT_COUNT; accent++) {
+                ThemeChoice c;
+                c.theme = theme;
+                c.tone = tone;
+                c.accent = accent;
+                const double margin = theme_contrast_margin(make_theme(c));
+                if (margin < 1.0)
+                    printf("     %s, %s, %s: %.3f\n", kThemeNames[theme], kToneNames[tone], kAccentNames[accent], margin);
+                worst = (std::min)(worst, margin);
+            }
+    check(worst >= 1.0, "every theme can be read", worst);
+
+    worst = 100.0;
+    for (int theme = THEME_DARK; theme <= THEME_LIGHT; theme++)
+        for (int tone = 0; tone < TONE_COUNT; tone++)
+            for (int i = 0; i < 27; i++) {
+                ThemeChoice c;
+                c.theme = theme;
+                c.tone = tone;
+                c.use_windows_accent = true;
+                c.windows_accent = RGB(i % 3 * 127, i / 3 % 3 * 127, i / 9 * 127);
+                worst = (std::min)(worst, theme_contrast_margin(make_theme(c)));
+            }
+    check(worst >= 1.0, "any Windows accent can be read", worst);
+
+    ThemeChoice broken;
+    broken.theme = 99;
+    broken.tone = -4;
+    broken.accent = 1000;
+    check(make_theme(broken).bg == make_theme(ThemeChoice()).bg &&
+              make_theme(broken).accent == RGB(0xdb, 0x9e, 0xe5),
+          "a damaged theme setting falls back to Dark and violet", 0);
+}
+
 int main(int argc, char** argv)
 {
     run_checks();
@@ -1094,6 +1163,7 @@ int main(int argc, char** argv)
     run_flat_fallback_checks();
     run_row_hit_checks();
     run_accessibility_checks();
+    run_theme_checks();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;
