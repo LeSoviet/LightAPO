@@ -1,0 +1,839 @@
+#define _WIN32_WINNT 0x0A00
+#define NOMINMAX
+
+#include <windows.h>
+#include <objbase.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <mferror.h>
+#include <shlobj.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "audio_recorder.h"
+#include "config_format.h"
+#include "meter_shared.h"
+
+static const int kOutRate = 44100;
+static const int kBars = 64;
+static const int kFramesPerChunk = 4410; // 100 ms at 44.1 kHz
+
+static std::atomic<bool> g_recording{false};
+static std::atomic<bool> g_stop{false};
+static std::atomic<bool> g_paused{false};
+static std::atomic<ULONGLONG> g_pause_started{0};
+static std::atomic<ULONGLONG> g_paused_total_ms{0};
+static std::atomic<bool> g_init_ok{false};
+static HANDLE g_init_event = nullptr;
+static std::thread g_thread;
+static std::atomic<float> g_peak_l{0.0f};
+static std::atomic<float> g_peak_r{0.0f};
+static ULONGLONG g_start_ms = 0;
+
+static std::mutex g_state_mutex;
+static std::wstring g_last_file;
+static std::string g_error;
+
+static std::mutex g_vis_mutex;
+static float g_bars[kBars] = {};
+static int g_bar_pos = 0;
+
+static void set_error(const std::string& text)
+{
+    std::lock_guard<std::mutex> lock(g_state_mutex);
+    g_error = text;
+}
+
+static std::wstring save_folder_wide()
+{
+    wchar_t music[MAX_PATH] = L"";
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_MYMUSIC, nullptr, SHGFP_TYPE_CURRENT, music))) {
+        wchar_t profile[MAX_PATH] = L"";
+        if (GetEnvironmentVariableW(L"USERPROFILE", profile, MAX_PATH) > 0) {
+            swprintf_s(music, MAX_PATH, L"%s\\Music", profile);
+        } else {
+            GetTempPathW(MAX_PATH, music);
+        }
+    }
+    std::wstring folder = std::wstring(music) + L"\\LightAPO Recordings";
+    SHCreateDirectoryExW(nullptr, folder.c_str(), nullptr);
+    return folder;
+}
+
+static std::string wide_to_acp(const std::wstring& s)
+{
+    if (s.empty())
+        return std::string();
+    int n = WideCharToMultiByte(CP_ACP, 0, s.c_str(), (int)s.size(), nullptr, 0, nullptr, nullptr);
+    if (n <= 0)
+        return std::string();
+    std::string out((size_t)n, '\0');
+    WideCharToMultiByte(CP_ACP, 0, s.c_str(), (int)s.size(), &out[0], n, nullptr, nullptr);
+    return out;
+}
+
+static std::wstring make_recording_path(const std::wstring& folder)
+{
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    wchar_t base[MAX_PATH];
+    swprintf_s(base, MAX_PATH, L"%s\\LightAPO-%04u%02u%02u-%02u%02u%02u.mp3",
+               folder.c_str(), st.wYear, st.wMonth, st.wDay,
+               st.wHour, st.wMinute, st.wSecond);
+    std::wstring path = base;
+    for (int i = 2; GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES && i < 1000; i++) {
+        swprintf_s(base, MAX_PATH, L"%s\\LightAPO-%04u%02u%02u-%02u%02u%02u-%d.mp3",
+                   folder.c_str(), st.wYear, st.wMonth, st.wDay,
+                   st.wHour, st.wMinute, st.wSecond, i);
+        path = base;
+    }
+    return path;
+}
+
+static void clear_visualizer()
+{
+    std::lock_guard<std::mutex> lock(g_vis_mutex);
+    std::memset(g_bars, 0, sizeof(g_bars));
+    g_bar_pos = 0;
+    g_peak_l.store(0.0f);
+    g_peak_r.store(0.0f);
+}
+
+static void push_visualizer_bar(float peak)
+{
+    std::lock_guard<std::mutex> lock(g_vis_mutex);
+    g_bars[g_bar_pos] = peak;
+    g_bar_pos = (g_bar_pos + 1) % kBars;
+}
+
+struct StereoResampler {
+    double step = 1.0;
+    double pos = 0.0;
+    bool have_prev = false;
+    float prev_l = 0.0f;
+    float prev_r = 0.0f;
+
+    void init(int in_rate)
+    {
+        step = (double)in_rate / (double)kOutRate;
+        pos = 0.0;
+        have_prev = false;
+        prev_l = prev_r = 0.0f;
+    }
+
+    void process(const float* in_l, const float* in_r, size_t n, std::vector<float>& out)
+    {
+        for (size_t i = 0; i < n; i++) {
+            float cl = in_l[i];
+            float cr = in_r[i];
+            if (!have_prev) {
+                prev_l = cl;
+                prev_r = cr;
+                have_prev = true;
+                pos = 0.0;
+                continue;
+            }
+            while (pos < 1.0) {
+                float t = (float)pos;
+                out.push_back(prev_l + (cl - prev_l) * t);
+                out.push_back(prev_r + (cr - prev_r) * t);
+                pos += step;
+            }
+            pos -= 1.0;
+            prev_l = cl;
+            prev_r = cr;
+        }
+    }
+};
+
+struct WasapiCapture {
+    bool loopback = false;
+    IMMDeviceEnumerator* enumerator = nullptr;
+    IMMDevice* device = nullptr;
+    IAudioClient* client = nullptr;
+    IAudioCaptureClient* capture = nullptr;
+    WAVEFORMATEX* format = nullptr;
+    int channels = 0;
+    int rate = 0;
+    int bits = 0;
+    bool is_float = false;
+    StereoResampler resampler;
+
+    ~WasapiCapture() { close(); }
+
+    void close()
+    {
+        if (client)
+            client->Stop();
+        if (capture) { capture->Release(); capture = nullptr; }
+        if (client) { client->Release(); client = nullptr; }
+        if (device) { device->Release(); device = nullptr; }
+        if (enumerator) { enumerator->Release(); enumerator = nullptr; }
+        if (format) { CoTaskMemFree(format); format = nullptr; }
+    }
+
+    bool open(bool use_loopback, std::string* err)
+    {
+        loopback = use_loopback;
+        HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                      __uuidof(IMMDeviceEnumerator), (void**)&enumerator);
+        if (FAILED(hr) || !enumerator) {
+            *err = "Could not access audio devices";
+            return false;
+        }
+        hr = enumerator->GetDefaultAudioEndpoint(loopback ? eRender : eCapture, eConsole, &device);
+        if (FAILED(hr) || !device) {
+            *err = loopback ? "No playback device found" : "No microphone device found";
+            return false;
+        }
+        hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&client);
+        if (FAILED(hr) || !client) {
+            *err = "Could not activate audio device";
+            return false;
+        }
+        hr = client->GetMixFormat(&format);
+        if (FAILED(hr) || !format) {
+            *err = "Could not read audio format";
+            return false;
+        }
+        channels = format->nChannels;
+        rate = format->nSamplesPerSec;
+        bits = format->wBitsPerSample;
+        WORD tag = format->wFormatTag;
+        if (tag == WAVE_FORMAT_EXTENSIBLE) {
+            WAVEFORMATEXTENSIBLE* ext = (WAVEFORMATEXTENSIBLE*)format;
+            is_float = (ext->SubFormat.Data1 == WAVE_FORMAT_IEEE_FLOAT);
+        } else {
+            is_float = (tag == WAVE_FORMAT_IEEE_FLOAT);
+        }
+        if (channels <= 0 || rate <= 0) {
+            *err = "Unsupported audio format";
+            return false;
+        }
+        DWORD flags = loopback ? AUDCLNT_STREAMFLAGS_LOOPBACK : 0;
+        hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 0, 0, format, nullptr);
+        if (FAILED(hr)) {
+            *err = "Could not initialize audio capture";
+            return false;
+        }
+        hr = client->GetService(__uuidof(IAudioCaptureClient), (void**)&capture);
+        if (FAILED(hr) || !capture) {
+            *err = "Could not open capture stream";
+            return false;
+        }
+        hr = client->Start();
+        if (FAILED(hr)) {
+            *err = "Could not start audio capture";
+            return false;
+        }
+        resampler.init(rate);
+        return true;
+    }
+
+    float read_sample(const BYTE* p) const
+    {
+        if (is_float && bits == 32) {
+            float v = 0.0f;
+            std::memcpy(&v, p, sizeof(v));
+            return v;
+        }
+        int bytes = bits / 8;
+        if (bytes == 2) {
+            int16_t v = 0;
+            std::memcpy(&v, p, sizeof(v));
+            return (float)v / 32768.0f;
+        }
+        if (bytes == 4) {
+            int32_t v = 0;
+            std::memcpy(&v, p, sizeof(v));
+            return (float)((double)v / 2147483648.0);
+        }
+        if (bytes == 3) {
+            int32_t v = (int32_t)p[0] | ((int32_t)p[1] << 8) | ((int32_t)(int8_t)p[2] << 16);
+            return (float)v / 8388608.0f;
+        }
+        return 0.0f;
+    }
+
+    void poll(std::vector<float>& out)
+    {
+        if (!capture)
+            return;
+        UINT32 packet = 0;
+        while (SUCCEEDED(capture->GetNextPacketSize(&packet)) && packet > 0) {
+            BYTE* data = nullptr;
+            UINT32 frames = 0;
+            DWORD flags = 0;
+            HRESULT hr = capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
+            if (FAILED(hr))
+                break;
+            if (frames > 0) {
+                std::vector<float> in_l(frames), in_r(frames);
+                bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || !data;
+                if (silent) {
+                    std::fill(in_l.begin(), in_l.end(), 0.0f);
+                    std::fill(in_r.begin(), in_r.end(), 0.0f);
+                } else {
+                    for (UINT32 f = 0; f < frames; f++) {
+                        const BYTE* frame = data + (size_t)f * format->nBlockAlign;
+                        float l = read_sample(frame);
+                        float r = channels > 1 ? read_sample(frame + (size_t)(bits / 8)) : l;
+                        in_l[f] = l;
+                        in_r[f] = r;
+                    }
+                }
+                resampler.process(in_l.data(), in_r.data(), frames, out);
+            }
+            capture->ReleaseBuffer(frames);
+        }
+    }
+};
+
+struct FlatTap {
+    HANDLE file = INVALID_HANDLE_VALUE;
+    HANDLE map = nullptr;
+    LightEqFlatShared* shared = nullptr;
+    LONG last_seq = 0;
+    int current_rate = 0;
+    StereoResampler resampler;
+
+    ~FlatTap() { close(); }
+
+    void close()
+    {
+        if (shared) { UnmapViewOfFile(shared); shared = nullptr; }
+        if (map) { CloseHandle(map); map = nullptr; }
+        if (file != INVALID_HANDLE_VALUE) {
+            CloseHandle(file);
+            file = INVALID_HANDLE_VALUE;
+        }
+    }
+
+    bool open()
+    {
+        close();
+        file = CreateFileW(lighteq_flat_path(), GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+            return false;
+        LARGE_INTEGER size = {};
+        if (!GetFileSizeEx(file, &size) || size.QuadPart < (LONGLONG)sizeof(LightEqFlatShared)) {
+            close();
+            return false;
+        }
+        map = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0,
+                                 sizeof(LightEqFlatShared), nullptr);
+        if (!map) {
+            close();
+            return false;
+        }
+        shared = reinterpret_cast<LightEqFlatShared*>(
+            MapViewOfFile(map, FILE_MAP_READ, 0, 0, sizeof(LightEqFlatShared)));
+        if (!shared) {
+            close();
+            return false;
+        }
+        MemoryBarrier();
+        LONG rate = shared->sample_rate;
+        if (shared->magic != LIGHTEQ_FLAT_MAGIC || shared->active == 0 ||
+            rate < 8000 || rate > 192000) {
+            close();
+            return false;
+        }
+        current_rate = (int)rate;
+        last_seq = shared->sequence;
+        resampler.init(current_rate);
+        return true;
+    }
+
+    bool poll(std::vector<float>& out)
+    {
+        if (!shared)
+            return false;
+        LONG rate = shared->sample_rate;
+        if (rate >= 8000 && rate <= 192000 && rate != current_rate) {
+            current_rate = (int)rate;
+            resampler.init(current_rate);
+        }
+        LONG seq = shared->sequence;
+        MemoryBarrier();
+        LONG diff = seq - last_seq;
+        if (diff <= 0)
+            return false;
+        if (diff > LIGHTEQ_FLAT_RING_FRAMES) {
+            last_seq = seq - LIGHTEQ_FLAT_RING_FRAMES;
+            diff = LIGHTEQ_FLAT_RING_FRAMES;
+        }
+        std::vector<float> in_l((size_t)diff), in_r((size_t)diff);
+        UINT32 start = (UINT32)last_seq % (UINT32)LIGHTEQ_FLAT_RING_FRAMES;
+        for (LONG i = 0; i < diff; i++) {
+            UINT32 idx = (start + (UINT32)i) % (UINT32)LIGHTEQ_FLAT_RING_FRAMES;
+            in_l[(size_t)i] = shared->samples[(size_t)idx * 2];
+            in_r[(size_t)i] = shared->samples[(size_t)idx * 2 + 1];
+        }
+        last_seq += diff;
+        resampler.process(in_l.data(), in_r.data(), (size_t)diff, out);
+        return true;
+    }
+};
+
+static HRESULT write_pcm_sample(IMFSinkWriter* writer, DWORD stream,
+                                const int16_t* pcm, UINT32 frames, LONGLONG start_frame)
+{
+    DWORD bytes = frames * 2 * (DWORD)sizeof(int16_t);
+    IMFMediaBuffer* buffer = nullptr;
+    HRESULT hr = MFCreateMemoryBuffer(bytes, &buffer);
+    if (FAILED(hr))
+        return hr;
+    BYTE* dst = nullptr;
+    hr = buffer->Lock(&dst, nullptr, nullptr);
+    if (FAILED(hr)) {
+        buffer->Release();
+        return hr;
+    }
+    std::memcpy(dst, pcm, bytes);
+    buffer->Unlock();
+    buffer->SetCurrentLength(bytes);
+
+    IMFSample* sample = nullptr;
+    hr = MFCreateSample(&sample);
+    if (FAILED(hr)) {
+        buffer->Release();
+        return hr;
+    }
+    sample->AddBuffer(buffer);
+    sample->SetSampleTime(start_frame * 10000000LL / kOutRate);
+    sample->SetSampleDuration((LONGLONG)frames * 10000000LL / kOutRate);
+    hr = writer->WriteSample(stream, sample);
+    sample->Release();
+    buffer->Release();
+    return hr;
+}
+
+static void record_thread(int source, bool auto_level)
+{
+    std::string err;
+    HRESULT com_hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    bool com_init = SUCCEEDED(com_hr);
+    HRESULT mf_hr = MFStartup(MF_VERSION);
+    bool mf_init = SUCCEEDED(mf_hr);
+
+    WasapiCapture mic, stereo;
+    FlatTap flat;
+    bool use_flat = false;
+    IMFAttributes* attrs = nullptr;
+    IMFMediaType* out_type = nullptr;
+    IMFMediaType* in_type = nullptr;
+    IMFSinkWriter* writer = nullptr;
+    DWORD stream = 0;
+    std::wstring out_path;
+    bool started = false;
+    bool ok = true;
+
+    bool use_mic = (source == RECORDER_SOURCE_MIC || source == RECORDER_SOURCE_BOTH);
+    bool use_stereo = (source == RECORDER_SOURCE_STEREO || source == RECORDER_SOURCE_BOTH);
+
+    if (!mf_init) {
+        err = "Media Foundation is not available";
+        ok = false;
+    }
+    if (ok && use_mic && !mic.open(false, &err))
+        ok = false;
+    if (ok && use_stereo) {
+        if (flat.open()) {
+            use_flat = true;
+        } else if (!stereo.open(true, &err)) {
+            ok = false;
+        }
+    }
+
+    if (ok) {
+        std::wstring folder = save_folder_wide();
+        out_path = make_recording_path(folder);
+        if (FAILED(MFCreateAttributes(&attrs, 1)))
+            ok = false;
+        else if (FAILED(attrs->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MP3)))
+            ok = false;
+        if (ok && FAILED(MFCreateSinkWriterFromURL(out_path.c_str(), nullptr, attrs, &writer)))
+            ok = false;
+        if (ok && FAILED(MFCreateMediaType(&out_type)))
+            ok = false;
+        if (ok) {
+            out_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+            out_type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_MP3);
+            out_type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
+            out_type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kOutRate);
+            out_type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16000);
+            if (FAILED(writer->AddStream(out_type, &stream)))
+                ok = false;
+        }
+        if (ok && FAILED(MFCreateMediaType(&in_type)))
+            ok = false;
+        if (ok) {
+            in_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+            in_type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
+            in_type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
+            in_type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kOutRate);
+            in_type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+            in_type->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 4);
+            in_type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, kOutRate * 4);
+            if (FAILED(writer->SetInputMediaType(stream, in_type, nullptr)))
+                ok = false;
+        }
+        if (ok && FAILED(writer->BeginWriting()))
+            ok = false;
+        if (!ok && err.empty())
+            err = "Could not initialize MP3 encoder";
+    }
+
+    if (ok) {
+        clear_visualizer();
+        started = true;
+        g_init_ok.store(true);
+        SetEvent(g_init_event);
+    } else {
+        set_error(err);
+        g_init_ok.store(false);
+        SetEvent(g_init_event);
+    }
+
+    if (started) {
+        std::vector<float> mic_buf, stereo_buf;
+        std::vector<int16_t> pending;
+        pending.reserve((size_t)kFramesPerChunk * 2 * 2);
+        LONGLONG frames_written = 0;
+        ULONGLONG last_bar = GetTickCount64();
+        float peak_l = 0.0f, peak_r = 0.0f;
+        float mic_gain = 1.0f, stereo_gain = 1.0f;
+        float mic_env = 0.0f, stereo_env = 0.0f;
+        bool both_sources = use_mic && use_stereo;
+        bool auto_level_active = auto_level && both_sources;
+        bool write_failed = false;
+
+        while (!g_stop.load()) {
+            if (g_paused.load()) {
+                if (use_mic) {
+                    mic.poll(mic_buf);
+                    mic_buf.clear();
+                }
+                if (use_stereo) {
+                    if (use_flat)
+                        flat.poll(stereo_buf);
+                    else
+                        stereo.poll(stereo_buf);
+                    stereo_buf.clear();
+                }
+                g_peak_l.store(0.0f);
+                g_peak_r.store(0.0f);
+                peak_l = 0.0f;
+                peak_r = 0.0f;
+                Sleep(10);
+                continue;
+            }
+            if (use_mic)
+                mic.poll(mic_buf);
+            if (use_stereo) {
+                if (use_flat)
+                    flat.poll(stereo_buf);
+                else
+                    stereo.poll(stereo_buf);
+            }
+
+            size_t fm = mic_buf.size() / 2;
+            size_t fs = stereo_buf.size() / 2;
+            size_t take = 0;
+            if (use_mic && use_stereo) {
+                if (fm > 0 && fs > 0)
+                    take = std::min(fm, fs);
+                else
+                    take = std::max(fm, fs);
+            } else {
+                take = std::max(fm, fs);
+            }
+            if (take > (size_t)kFramesPerChunk)
+                take = (size_t)kFramesPerChunk;
+
+            if (take > 0) {
+                float applied_mic_gain = mic_gain;
+                if (auto_level_active) {
+                    double mic_sq = 0.0, stereo_sq = 0.0;
+                    size_t mic_n = 0, stereo_n = 0;
+                    for (size_t i = 0; i < take; i++) {
+                        if (use_mic && i < fm) {
+                            float ml = mic_buf[2 * i];
+                            float mr = mic_buf[2 * i + 1];
+                            mic_sq += (double)ml * ml + (double)mr * mr;
+                            mic_n += 2;
+                        }
+                        if (use_stereo && i < fs) {
+                            float sl = stereo_buf[2 * i];
+                            float sr = stereo_buf[2 * i + 1];
+                            stereo_sq += (double)sl * sl + (double)sr * sr;
+                            stereo_n += 2;
+                        }
+                    }
+                    float mic_rms = mic_n ? (float)std::sqrt(mic_sq / (double)mic_n) : 0.0f;
+                    float stereo_rms = stereo_n ? (float)std::sqrt(stereo_sq / (double)stereo_n) : 0.0f;
+                    float dt = (float)take / (float)kOutRate;
+                    float env_alpha = 1.0f - std::exp(-dt / 0.30f);
+                    mic_env += (mic_rms - mic_env) * env_alpha;
+                    stereo_env += (stereo_rms - stereo_env) * env_alpha;
+
+                    // Keep the stereo mix as the reference and balance only the microphone.
+                    float fast_down = 1.0f - std::exp(-dt / 0.05f);
+                    float slow_up = 1.0f - std::exp(-dt / 0.90f);
+                    if (mic_env > 0.0015f && stereo_env > 0.0015f) {
+                        float desired = stereo_env / mic_env;
+                        if (desired < 0.2f) desired = 0.2f;
+                        if (desired > 8.0f) desired = 8.0f;
+                        float alpha = desired < mic_gain ? fast_down : slow_up;
+                        mic_gain += (desired - mic_gain) * alpha;
+                    } else {
+                        mic_gain += (1.0f - mic_gain) * slow_up;
+                    }
+
+                    // Instant RMS limiter: never let the mic jump above the music level.
+                    if (mic_rms > 0.002f && stereo_env > 0.002f) {
+                        float limit = stereo_env / mic_rms;
+                        if (applied_mic_gain > limit) {
+                            applied_mic_gain = limit;
+                            if (mic_gain > limit)
+                                mic_gain += (limit - mic_gain) * fast_down;
+                        }
+                    }
+                } else {
+                    mic_gain = 1.0f;
+                    stereo_gain = 1.0f;
+                    applied_mic_gain = 1.0f;
+                }
+                for (size_t i = 0; i < take; i++) {
+                    float l = 0.0f, r = 0.0f;
+                    if (use_mic && i < fm) {
+                        l += mic_buf[2 * i] * applied_mic_gain;
+                        r += mic_buf[2 * i + 1] * applied_mic_gain;
+                    }
+                    if (use_stereo && i < fs) {
+                        l += stereo_buf[2 * i] * stereo_gain;
+                        r += stereo_buf[2 * i + 1] * stereo_gain;
+                    }
+                    if (both_sources) {
+                        l *= 0.8f;
+                        r *= 0.8f;
+                    }
+                    l = std::max(-1.0f, std::min(1.0f, l));
+                    r = std::max(-1.0f, std::min(1.0f, r));
+                    float al = std::fabs(l);
+                    float ar = std::fabs(r);
+                    if (al > peak_l) peak_l = al;
+                    if (ar > peak_r) peak_r = ar;
+                    pending.push_back((int16_t)std::lround(l * 32767.0f));
+                    pending.push_back((int16_t)std::lround(r * 32767.0f));
+                }
+                if (fm > 0) {
+                    size_t used = std::min(fm, take);
+                    mic_buf.erase(mic_buf.begin(), mic_buf.begin() + used * 2);
+                }
+                if (fs > 0) {
+                    size_t used = std::min(fs, take);
+                    stereo_buf.erase(stereo_buf.begin(), stereo_buf.begin() + used * 2);
+                }
+            }
+
+            while (pending.size() >= (size_t)kFramesPerChunk * 2) {
+                HRESULT hr = write_pcm_sample(writer, stream, pending.data(),
+                                              kFramesPerChunk, frames_written);
+                if (FAILED(hr)) {
+                    write_failed = true;
+                    set_error("Could not write MP3 file");
+                    break;
+                }
+                frames_written += kFramesPerChunk;
+                pending.erase(pending.begin(), pending.begin() + (size_t)kFramesPerChunk * 2);
+            }
+            if (write_failed)
+                break;
+
+            ULONGLONG now = GetTickCount64();
+            if (now - last_bar >= 33) {
+                g_peak_l.store(peak_l);
+                g_peak_r.store(peak_r);
+                push_visualizer_bar(std::max(peak_l, peak_r));
+                peak_l *= 0.45f;
+                peak_r *= 0.45f;
+                last_bar = now;
+            }
+            Sleep(10);
+        }
+
+        if (!pending.empty()) {
+            UINT32 frames = (UINT32)(pending.size() / 2);
+            if (FAILED(write_pcm_sample(writer, stream, pending.data(), frames, frames_written)))
+                set_error("Could not write MP3 file");
+            frames_written += frames;
+        }
+        if (FAILED(writer->Finalize())) {
+            if (g_error.empty())
+                set_error("Could not finalize MP3 file");
+        } else {
+            std::lock_guard<std::mutex> lock(g_state_mutex);
+            g_last_file = out_path;
+            g_error.clear();
+        }
+        g_peak_l.store(0.0f);
+        g_peak_r.store(0.0f);
+    }
+
+    if (in_type) in_type->Release();
+    if (out_type) out_type->Release();
+    if (writer) writer->Release();
+    if (attrs) attrs->Release();
+    mic.close();
+    stereo.close();
+    flat.close();
+    if (mf_init)
+        MFShutdown();
+    if (com_init)
+        CoUninitialize();
+    g_recording.store(false);
+}
+
+bool recorder_start(int source, bool auto_level)
+{
+    if (g_recording.load())
+        return false;
+    if (g_thread.joinable())
+        g_thread.join();
+    if (source < RECORDER_SOURCE_MIC || source > RECORDER_SOURCE_BOTH)
+        source = RECORDER_SOURCE_STEREO;
+    {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        g_error.clear();
+    }
+    g_stop.store(false);
+    g_paused.store(false);
+    g_pause_started.store(0);
+    g_paused_total_ms.store(0);
+    g_init_ok.store(false);
+    g_init_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!g_init_event) {
+        set_error("Could not initialize recorder");
+        return false;
+    }
+    g_thread = std::thread(record_thread, source, auto_level);
+    DWORD wr = WaitForSingleObject(g_init_event, 5000);
+    CloseHandle(g_init_event);
+    g_init_event = nullptr;
+    if (wr != WAIT_OBJECT_0 || !g_init_ok.load()) {
+        g_stop.store(true);
+        if (g_thread.joinable())
+            g_thread.join();
+        if (g_error.empty())
+            set_error("Recorder did not start");
+        return false;
+    }
+    g_start_ms = GetTickCount64();
+    g_recording.store(true);
+    return true;
+}
+
+void recorder_stop()
+{
+    g_paused.store(false);
+    if (!g_thread.joinable()) {
+        g_recording.store(false);
+        return;
+    }
+    g_stop.store(true);
+    g_thread.join();
+    g_recording.store(false);
+}
+
+void recorder_pause()
+{
+    if (!g_recording.load() || g_paused.load())
+        return;
+    g_pause_started.store(GetTickCount64());
+    g_paused.store(true);
+}
+
+void recorder_resume()
+{
+    if (!g_paused.load())
+        return;
+    ULONGLONG now = GetTickCount64();
+    ULONGLONG started = g_pause_started.load();
+    if (now > started)
+        g_paused_total_ms.fetch_add(now - started);
+    g_paused.store(false);
+}
+
+bool recorder_is_recording()
+{
+    return g_recording.load();
+}
+
+bool recorder_is_paused()
+{
+    return g_paused.load() && g_recording.load();
+}
+
+double recorder_elapsed_seconds()
+{
+    if (!g_recording.load())
+        return 0.0;
+    ULONGLONG now = GetTickCount64();
+    ULONGLONG paused_total = g_paused_total_ms.load();
+    if (g_paused.load()) {
+        ULONGLONG started = g_pause_started.load();
+        if (started > g_start_ms)
+            now = started;
+    }
+    ULONGLONG active = now > g_start_ms + paused_total ? now - g_start_ms - paused_total : 0;
+    return (double)active / 1000.0;
+}
+
+void recorder_get_visualizer(RecorderVisualizer* out)
+{
+    if (!out)
+        return;
+    out->peak_l = g_peak_l.load();
+    out->peak_r = g_peak_r.load();
+    out->bar_count = kBars;
+    std::lock_guard<std::mutex> lock(g_vis_mutex);
+    for (int i = 0; i < kBars; i++)
+        out->bars[i] = g_bars[(g_bar_pos + i) % kBars];
+}
+
+std::string recorder_last_file()
+{
+    std::lock_guard<std::mutex> lock(g_state_mutex);
+    return wide_to_acp(g_last_file);
+}
+
+std::string recorder_save_folder()
+{
+    return wide_to_acp(save_folder_wide());
+}
+
+std::wstring recorder_save_folder_wide()
+{
+    return save_folder_wide();
+}
+
+const char* recorder_last_error()
+{
+    std::lock_guard<std::mutex> lock(g_state_mutex);
+    return g_error.c_str();
+}

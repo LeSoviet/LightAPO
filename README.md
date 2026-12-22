@@ -12,13 +12,11 @@ A manual package (`LightAPO-v*-win64.zip`) is also available with the same setup
 
 ## Screenshots
 
-![LightAPO main window](docs/screenshots/main-window.png)
+![LightAPO main window and recent recordings](docs/screenshots/collage-main.png)
 
-![LightAPO settings](docs/screenshots/settings.png)
+![LightAPO settings, microphone and connectors pages](docs/screenshots/collage-pages.png)
 
-![LightAPO microphone page](docs/screenshots/microphone.png)
-
-![LightAPO connectors page](docs/screenshots/connectors.png)
+![LightAPO recorder module and recent recordings](docs/screenshots/collage-recorder.png)
 
 ## Features
 
@@ -26,6 +24,14 @@ A manual package (`LightAPO-v*-win64.zip`) is also available with the same setup
 - **Preamp**, **bass gain** and **bass frequency** controls.
 - **Presets** with save, save as, rename and delete, plus automatic EQ history snapshots.
 - **System tray** icon with quick enable/disable and preset switching.
+- **Sound Recorder** module on the main window (below the peak meter):
+  - Record from **Microphone**, **Stereo mix (system audio)** or **Microphone + Stereo mix**.
+  - Flat stereo capture: records the system audio **before the EQ**, so replaying the MP3 does not double the EQ curve.
+  - **Pause / Resume** and timer.
+  - Optional **Auto-level mic + stereo mix** so the microphone matches the music level.
+  - Live **L/R recording level meter** with dB scale.
+  - Automatic MP3 save on Stop (44.1 kHz stereo, 128 kbps) to `Music\LightAPO Recordings`.
+  - **Recordings** window listing recent files; click one to copy the file to the clipboard (`Ctrl+V` in Discord, WhatsApp or Explorer).
 - **Settings page**:
   - Disable the Realtek front panel popup.
   - Disable MPO (Multi-Plane Overlay) with a restart prompt.
@@ -92,6 +98,7 @@ Uninstall restores the original endpoint properties from `backup.json`, unregist
 
 - Use the sliders to adjust preamp, bass gain, bass frequency and each EQ band. Changes apply immediately to the system audio.
 - Use the preset dropdown for saved EQ curves; the preset menu also handles save, save as, rename, delete and history.
+- Use the **Recorder** panel below the peak meter: choose the source from **Source**, press **Record**, use **Pause / Resume**, and press **Stop** to save the MP3 automatically. **Recordings** opens the recent files list; click a file to copy it to the clipboard.
 - Click **Settings** for startup, tray, always-on-top, Realtek popup and MPO options.
 - From Settings, open **Microphone** or **Connectors** for the Realtek-specific controls.
 - Close the window to keep LightAPO in the tray (if enabled), or use the tray menu to enable/disable the EQ, switch presets, show the window or quit.
@@ -147,15 +154,17 @@ LightAPO\
 └── src\
     ├── apo\                   APO DLL, DSP engine and exports
     ├── common\                config parser/writer and shared meter struct
-    ├── gui\                   Win32 UI, tray icon and Realtek audio backend
+    ├── gui\                   Win32 UI, tray icon, Realtek backend and audio recorder
     ├── setup\                 self-contained installer executable
     └── tests\                 engine and COM tests
 ```
 
 ## Notes
 
-- Runtime data (config, profiles, history, meter file and installer backup) is stored in `C:\ProgramData\LightEQ`. The folder name is kept for compatibility with earlier builds.
+- Runtime data (config, profiles, history, meter file, flat-capture buffer and installer backup) is stored in `C:\ProgramData\LightEQ`. The folder name is kept for compatibility with earlier builds.
 - Settings are stored per user under `HKCU\Software\LightAPO`.
+- Flat recording uses a shared pre-EQ ring buffer published by the APO; if the buffer is unavailable (APO not loaded), the recorder falls back to standard WASAPI loopback.
+- Recordings are saved automatically in `Music\LightAPO Recordings` as timestamped MP3 files.
 - The Realtek controls use the Realtek COM policy/config interfaces directly; no Realtek Audio Console installation is required.
 - DDC/CI monitor control is a separate project: [LightMonitor](https://github.com/LeSoviet/LightMonitor).
 

@@ -17,6 +17,11 @@ const wchar_t* lighteq_meter_path()
     return L"C:\\ProgramData\\LightEQ\\meter.bin";
 }
 
+const wchar_t* lighteq_flat_path()
+{
+    return L"C:\\ProgramData\\LightEQ\\flat.bin";
+}
+
 LightEqConfig default_lighteq_config()
 {
     LightEqConfig cfg;

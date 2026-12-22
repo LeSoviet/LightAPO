@@ -80,6 +80,9 @@ private:
     void open_meter();
     void close_meter();
     void publish_meter(const float* frames, UINT32 frame_count, UINT32 ch, bool silent);
+    void open_flat();
+    void close_flat();
+    void publish_flat(const float* frames, UINT32 frame_count, UINT32 ch, bool silent);
 
     long refCount_;
     IUnknown* pUnkOuter_;
@@ -108,6 +111,10 @@ private:
     float meter_max_l_;
     float meter_max_r_;
     ULONGLONG meter_last_tick_;
+
+    HANDLE flat_file_;
+    HANDLE flat_map_;
+    LightEqFlatShared* flat_;
 
     FILETIME last_write_;
     ULONGLONG last_size_;
@@ -151,6 +158,9 @@ LightEqAPO::LightEqAPO(IUnknown* pUnkOuter)
       meter_max_l_(0.0f),
       meter_max_r_(0.0f),
       meter_last_tick_(0),
+      flat_file_(INVALID_HANDLE_VALUE),
+      flat_map_(nullptr),
+      flat_(nullptr),
       have_file_stamp_(false)
 {
     last_write_ = {};
@@ -161,9 +171,100 @@ LightEqAPO::LightEqAPO(IUnknown* pUnkOuter)
 LightEqAPO::~LightEqAPO()
 {
     stop_watcher();
+    close_flat();
     close_meter();
     drain_engines();
     InterlockedDecrement(&instCount);
+}
+
+void LightEqAPO::open_flat()
+{
+    close_flat();
+    flat_file_ = CreateFileW(lighteq_flat_path(),
+                             GENERIC_READ | GENERIC_WRITE,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE,
+                             nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (flat_file_ == INVALID_HANDLE_VALUE)
+        return;
+    flat_map_ = CreateFileMappingW(flat_file_, nullptr, PAGE_READWRITE, 0,
+                                   sizeof(LightEqFlatShared), nullptr);
+    if (!flat_map_) {
+        CloseHandle(flat_file_);
+        flat_file_ = INVALID_HANDLE_VALUE;
+        return;
+    }
+    flat_ = reinterpret_cast<LightEqFlatShared*>(
+        MapViewOfFile(flat_map_, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0,
+                      sizeof(LightEqFlatShared)));
+    if (!flat_) {
+        CloseHandle(flat_map_);
+        CloseHandle(flat_file_);
+        flat_map_ = nullptr;
+        flat_file_ = INVALID_HANDLE_VALUE;
+        return;
+    }
+    if (flat_->magic != LIGHTEQ_FLAT_MAGIC) {
+        InterlockedExchange(&flat_->active, 0);
+        InterlockedExchange(&flat_->sample_rate, (LONG)sample_rate_);
+        InterlockedExchange(&flat_->channels, 2);
+        InterlockedExchange(&flat_->sequence, 0);
+        InterlockedExchange(&flat_->update_tick, 0);
+        InterlockedExchange(&flat_->write_lock, 0);
+        InterlockedExchange(&flat_->ref_count, 0);
+        memset(flat_->samples, 0, sizeof(flat_->samples));
+        InterlockedExchange(&flat_->magic, LIGHTEQ_FLAT_MAGIC);
+    }
+    InterlockedExchange(&flat_->sample_rate, (LONG)sample_rate_);
+    InterlockedExchange(&flat_->channels, 2);
+    InterlockedIncrement(&flat_->ref_count);
+    InterlockedExchange(&flat_->active, 1);
+}
+
+void LightEqAPO::close_flat()
+{
+    if (flat_) {
+        LONG ref = InterlockedDecrement(&flat_->ref_count);
+        if (ref <= 0) {
+            InterlockedExchange(&flat_->ref_count, 0);
+            InterlockedExchange(&flat_->active, 0);
+            InterlockedExchange(&flat_->update_tick, (LONG)GetTickCount());
+        }
+        UnmapViewOfFile(flat_);
+        flat_ = nullptr;
+    }
+    if (flat_map_) {
+        CloseHandle(flat_map_);
+        flat_map_ = nullptr;
+    }
+    if (flat_file_ != INVALID_HANDLE_VALUE) {
+        CloseHandle(flat_file_);
+        flat_file_ = INVALID_HANDLE_VALUE;
+    }
+}
+
+void LightEqAPO::publish_flat(const float* frames, UINT32 frame_count, UINT32 ch, bool silent)
+{
+    if (!flat_ || frame_count == 0 || ch == 0)
+        return;
+    if (InterlockedCompareExchange(&flat_->write_lock, 1, 0) != 0)
+        return;
+    LONG seq = flat_->sequence;
+    UINT32 start = (UINT32)seq % (UINT32)LIGHTEQ_FLAT_RING_FRAMES;
+    for (UINT32 i = 0; i < frame_count; i++) {
+        float l = 0.0f, r = 0.0f;
+        if (!silent) {
+            const float* f = frames + (size_t)i * ch;
+            l = f[0];
+            r = (ch > 1) ? f[1] : l;
+        }
+        UINT32 idx = (start + i) % (UINT32)LIGHTEQ_FLAT_RING_FRAMES;
+        flat_->samples[(size_t)idx * 2] = l;
+        flat_->samples[(size_t)idx * 2 + 1] = r;
+    }
+    MemoryBarrier();
+    InterlockedExchange(&flat_->sequence, seq + (LONG)frame_count);
+    InterlockedExchange(&flat_->update_tick, (LONG)GetTickCount());
+    InterlockedExchange(&flat_->write_lock, 0);
 }
 
 void LightEqAPO::open_meter()
@@ -537,6 +638,7 @@ HRESULT LightEqAPO::LockForProcess(UINT32 u32NumInputConnections,
     fade_pos_ = 0;
     have_file_stamp_ = false;
     open_meter();
+    open_flat();
     start_watcher();
     return S_OK;
 }
@@ -544,6 +646,7 @@ HRESULT LightEqAPO::LockForProcess(UINT32 u32NumInputConnections,
 HRESULT LightEqAPO::UnlockForProcess()
 {
     stop_watcher();
+    close_flat();
     close_meter();
     drain_engines();
     locked_ = false;
@@ -599,6 +702,8 @@ void LightEqAPO::APOProcess(UINT32 u32NumInputConnections,
     const bool silent = (inProp->u32BufferFlags == BUFFER_SILENT);
     if (silent)
         memset(inFrames, 0, (size_t)frames * ch * sizeof(float));
+
+    publish_flat(inFrames, frames, ch, silent);
 
     if (!old_engine_) {
         if (active_) {

@@ -64,12 +64,18 @@ $meterPath = Join-Path $DataDir "meter.bin"
 if (-not (Test-Path $meterPath)) {
     New-Item -ItemType File -Path $meterPath | Out-Null
 }
+$flatPath = Join-Path $DataDir "flat.bin"
+if (-not (Test-Path $flatPath)) {
+    New-Item -ItemType File -Path $flatPath | Out-Null
+}
 & icacls $DataDir /grant "*S-1-5-32-545:(OI)(CI)M" | Out-Null
 & icacls $DataDir /grant "*S-1-5-19:(OI)(CI)R" | Out-Null
 & icacls $configPath /grant "*S-1-5-32-545:M" | Out-Null
 & icacls $configPath /grant "*S-1-5-19:R" | Out-Null
 & icacls $meterPath /grant "*S-1-5-32-545:M" | Out-Null
 & icacls $meterPath /grant "*S-1-5-19:M" | Out-Null
+& icacls $flatPath /grant "*S-1-5-32-545:M" | Out-Null
+& icacls $flatPath /grant "*S-1-5-19:M" | Out-Null
 
 $dll = Join-Path $InstallDir "LightAPO.dll"
 $regsvr = Start-Process -FilePath "$env:SystemRoot\System32\regsvr32.exe" -ArgumentList "/s `"$dll`"" -Wait -PassThru
