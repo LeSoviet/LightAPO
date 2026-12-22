@@ -24,6 +24,7 @@
 
 #include "audio_recorder.h"
 #include "config_format.h"
+#include "flat_fallback.h"
 #include "meter_shared.h"
 
 // PKEY_AudioEndpoint_GUID
@@ -349,6 +350,14 @@ struct WasapiCapture {
     }
 };
 
+static float buffer_peak(const std::vector<float>& buf)
+{
+    float peak = 0.0f;
+    for (float v : buf)
+        peak = std::max(peak, std::fabs(v));
+    return peak;
+}
+
 struct FlatTap {
     HANDLE file = INVALID_HANDLE_VALUE;
     HANDLE map = nullptr;
@@ -410,7 +419,8 @@ struct FlatTap {
         }
         MemoryBarrier();
         LONG rate = shared->sample_rate;
-        if (shared->magic != LIGHTEQ_FLAT_MAGIC || shared->active == 0 ||
+        // An inactive tap is still valid: the APO unlocks when nothing is playing.
+        if (shared->magic != LIGHTEQ_FLAT_MAGIC ||
             rate < 8000 || rate > 192000) {
             close();
             return false;
@@ -422,6 +432,8 @@ struct FlatTap {
         resampler.init(current_rate);
         return true;
     }
+
+    bool active() const { return shared && shared->active != 0; }
 
     bool poll(std::vector<float>& out)
     {
@@ -452,6 +464,78 @@ struct FlatTap {
         last_seq += diff;
         resampler.process(in_l.data(), in_r.data(), (size_t)diff, out);
         return true;
+    }
+};
+
+// Stereo mix source: the flat tap, with the loopback only while the tap is broken.
+struct StereoSource {
+    FlatTap flat;
+    WasapiCapture loopback;
+    bool has_flat = false;
+    bool loopback_open = false;
+    FlatFallback fallback;
+    std::vector<float> loop_buf;
+
+    bool open(std::string* err)
+    {
+        has_flat = flat.open();
+        fallback.start(GetTickCount64());
+        // An idle tap may also be a stale file, so listen to the loopback from the start.
+        if (!has_flat || !flat.active()) {
+            loopback_open = loopback.open(true, err);
+            return loopback_open;
+        }
+        return true;
+    }
+
+    void close_loopback()
+    {
+        loopback.close();
+        loopback_open = false;
+    }
+
+    void close()
+    {
+        close_loopback();
+        flat.close();
+    }
+
+    HRESULT poll(std::vector<float>& out)
+    {
+        if (!has_flat)
+            return loopback.poll(out);
+        ULONGLONG now = GetTickCount64();
+        if (flat.poll(out)) {
+            fallback.flat_advanced(now);
+            if (loopback_open)
+                close_loopback();
+            return S_OK;
+        }
+        if (!loopback_open) {
+            if (!fallback.should_open(now))
+                return S_OK;
+            std::string ignored;
+            loopback_open = loopback.open(true, &ignored);
+            if (!loopback_open) {
+                close_loopback();
+                fallback.open_failed(now);
+                return S_OK;
+            }
+        }
+        loop_buf.clear();
+        HRESULT hr = loopback.poll(loop_buf);
+        if (FAILED(hr)) {
+            if (fallback.use_loopback)
+                return hr;
+            // It was only listening, so losing it must not end the recording.
+            close_loopback();
+            fallback.open_failed(now);
+            return S_OK;
+        }
+        fallback.loopback_heard(now, buffer_peak(loop_buf));
+        if (fallback.use_loopback)
+            out.insert(out.end(), loop_buf.begin(), loop_buf.end());
+        return S_OK;
     }
 };
 
@@ -506,9 +590,8 @@ static void record_thread(int source)
     HRESULT mf_hr = MFStartup(MF_VERSION);
     bool mf_init = SUCCEEDED(mf_hr);
 
-    WasapiCapture mic, stereo;
-    FlatTap flat;
-    bool use_flat = false;
+    WasapiCapture mic;
+    StereoSource stereo;
     IMFAttributes* attrs = nullptr;
     IMFMediaType* out_type = nullptr;
     IMFMediaType* in_type = nullptr;
@@ -532,13 +615,8 @@ static void record_thread(int source)
     }
     if (ok && use_mic && !mic.open(false, &err))
         ok = false;
-    if (ok && use_stereo) {
-        if (flat.open()) {
-            use_flat = true;
-        } else if (!stereo.open(true, &err)) {
-            ok = false;
-        }
-    }
+    if (ok && use_stereo && !stereo.open(&err))
+        ok = false;
 
     if (ok) {
         std::wstring folder = save_folder_wide();
@@ -617,7 +695,6 @@ static void record_thread(int source)
         float stereo_gain = start_auto ? 1.0f : g_manual_stereo_gain.load();
         float mic_env = 0.0f, stereo_env = 0.0f;
         bool write_failed = false;
-        ULONGLONG flat_last_seq_tick = GetTickCount64();
 
         while (!g_stop.load()) {
             if (g_paused.load()) {
@@ -627,10 +704,7 @@ static void record_thread(int source)
                     mic_buf.clear();
                 }
                 if (SUCCEEDED(poll_hr) && use_stereo) {
-                    if (use_flat)
-                        flat.poll(stereo_buf);
-                    else
-                        poll_hr = stereo.poll(stereo_buf);
+                    poll_hr = stereo.poll(stereo_buf);
                     stereo_buf.clear();
                 }
                 if (FAILED(poll_hr)) {
@@ -647,27 +721,11 @@ static void record_thread(int source)
             HRESULT poll_hr = S_OK;
             if (use_mic)
                 poll_hr = mic.poll(mic_buf);
-            bool flat_advanced = false;
-            if (SUCCEEDED(poll_hr) && use_stereo) {
-                if (use_flat)
-                    flat_advanced = flat.poll(stereo_buf);
-                else
-                    poll_hr = stereo.poll(stereo_buf);
-            }
+            if (SUCCEEDED(poll_hr) && use_stereo)
+                poll_hr = stereo.poll(stereo_buf);
             if (FAILED(poll_hr)) {
                 set_error("Audio device disconnected");
                 break;
-            }
-            if (use_flat && flat_advanced)
-                flat_last_seq_tick = GetTickCount64();
-            if (use_flat && GetTickCount64() - flat_last_seq_tick > 1500) {
-                std::string fallback_err;
-                if (stereo.open(true, &fallback_err)) {
-                    use_flat = false;
-                    flat.close();
-                } else {
-                    flat_last_seq_tick = GetTickCount64();
-                }
             }
 
             size_t fm = mic_buf.size() / 2;
@@ -823,7 +881,6 @@ static void record_thread(int source)
     if (attrs) attrs->Release();
     mic.close();
     stereo.close();
-    flat.close();
     if (mf_init)
         MFShutdown();
     if (com_init)
