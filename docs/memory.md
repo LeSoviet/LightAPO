@@ -2,6 +2,11 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - README presentation polish
+
+- `README.md`, `docs/screenshots/icon.png`: centered icon/title/badge header with release, Windows, C++17, Win32, APO/WASAPI and Media Foundation badges, quick links, centered demo/screenshots and consistent Author section. Content/compatibility matrix preserved.
+- Docs only; no code or build changes. Verified all referenced image files exist.
+
 ## 2026-12-22 - v1.2.23 compatibility hardening release
 
 - Recorder (`src/gui/audio_recorder.cpp`): Media Foundation init failures now report the failed stage and HRESULT and mention installing the Media Feature Pack on Windows N/KN; MP3 flow unchanged.

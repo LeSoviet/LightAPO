@@ -1,10 +1,37 @@
-# LightAPO
+<p align="center">
+  <img src="docs/screenshots/icon.png" width="96" height="96" alt="LightAPO icon">
+</p>
+<h1 align="center">LightAPO</h1>
+<p align="center">
+  <strong>Native Windows audio toolkit in one lightweight Win32 app.</strong><br>
+  31-band graphic EQ, presets, per-app mixer, output limiter, flat MP3 recorder and Realtek controls.
+</p>
+<p align="center">
+  <a href="https://github.com/LeSoviet/LightAPO/releases/latest"><img src="https://img.shields.io/github/v/release/LeSoviet/LightAPO?style=for-the-badge&logo=github&label=release&color=2ea44f" alt="Latest release"></a>
+  <a href="#compatibility-and-limitations"><img src="https://img.shields.io/badge/Windows-10%2022H2%20%7C%2011%20x64-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 22H2 and Windows 11 x64"></a>
+  <a href="#building"><img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=for-the-badge&logo=c%2B%2B&logoColor=white" alt="C++17"></a>
+  <a href="#features"><img src="https://img.shields.io/badge/Framework-Win32-24292F?style=for-the-badge&logo=windows&logoColor=white" alt="Win32"></a>
+  <a href="#features"><img src="https://img.shields.io/badge/Audio-APO%20%2F%20WASAPI-7C3AED?style=for-the-badge" alt="Audio APO and WASAPI"></a>
+  <a href="#features"><img src="https://img.shields.io/badge/Recorder-Media%20Foundation-2563EB?style=for-the-badge" alt="Media Foundation recorder"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/LeSoviet/LightAPO?style=for-the-badge&color=blue" alt="MIT License"></a>
+</p>
+<p align="center">
+  <a href="#demo">Demo</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#download">Download</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#compatibility-and-limitations">Compatibility</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#building">Building</a>
+</p>
 
 Native Windows audio toolkit for sound control: 31-band graphic EQ, presets, per-app mixer, output limiter, flat MP3 recorder and Realtek controls in one lightweight Win32 app.
 
 ## Demo
 
-![LightAPO demo](docs/screenshots/demo.gif)
+<p align="center">
+  <img src="docs/screenshots/demo.gif" alt="LightAPO demo" width="640">
+</p>
 
 ## Features
 
@@ -64,9 +91,12 @@ Windows 11 APO note: LightAPO is a legacy `IAudioSystemEffects` APO. It handles 
 
 ## Screenshots
 
-![LightAPO main window and presets window](docs/screenshots/collage-main.png)
-
-![LightAPO settings, microphone and connectors pages](docs/screenshots/collage-pages.png)
+<p align="center">
+  <img src="docs/screenshots/collage-main.png" alt="LightAPO main window and presets window" width="900">
+</p>
+<p align="center">
+  <img src="docs/screenshots/collage-pages.png" alt="LightAPO settings, microphone and connectors pages" width="950">
+</p>
 
 ## Building
 
