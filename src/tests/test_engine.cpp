@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <vector>
 
 #include "apo_engine.h"
@@ -11,6 +12,8 @@
 #include "presets_logic.h"
 #include "update_check.h"
 #include "mixer_logic.h"
+#include "diagnostics_logic.h"
+#include "app_version.h"
 
 static const double kTwoPi = 6.28318530717958647692;
 static int g_failures = 0;
@@ -499,12 +502,213 @@ static void run_presets_checks()
           "history snapshot names carry timestamp and collision suffix", 0.0);
 }
 
+static void run_diagnostics_checks()
+{
+    const std::string profile = "C:\\Profile\\Example";
+    check(sanitize_report_paths("C:\\Profile\\Example\\lightapo.log", profile) ==
+              "%USERPROFILE%\\lightapo.log",
+          "diagnostics redacts the user profile path", 0.0);
+    check(sanitize_report_paths("c:\\profile\\example\\a and C:\\PROFILE\\EXAMPLE\\b", profile) ==
+              "%USERPROFILE%\\a and %USERPROFILE%\\b",
+          "diagnostics redaction is case-insensitive and repeated", 0.0);
+    check(sanitize_report_paths("C:\\Other\\file", profile) == "C:\\Other\\file" &&
+              sanitize_report_paths("C:\\Profile\\Example\\lightapo.log", "") ==
+                  "C:\\Profile\\Example\\lightapo.log",
+          "diagnostics redaction keeps non-matching text and empty profiles", 0.0);
+
+    check(format_unix_time(0) == "never", "diagnostics time zero renders never", 0.0);
+    const unsigned long stamp = 1700000000ul;
+    time_t tt = (time_t)stamp;
+    tm local = {};
+    char expected_time[64] = {};
+    bool formatted = localtime_s(&local, &tt) == 0 &&
+                     strftime(expected_time, sizeof(expected_time), "%Y-%m-%d %H:%M:%S",
+                              &local) > 0;
+    check(formatted && format_unix_time(stamp) == expected_time,
+          "diagnostics timestamp uses local date and time format", 0.0);
+
+    check(tail_of_text("line1\nline2\nline3\n", 1024, 40) == "line1\nline2\nline3",
+          "log tail trims trailing newlines", 0.0);
+    check(tail_of_text("aaaa\nbbbb\ncccc\n", 10, 40) == "cccc",
+          "log tail keeps the last bytes and drops the partial first line", 0.0);
+    check(tail_of_text("l1\nl2\nl3\nl4\nl5\n", 1024, 2) == "l4\nl5",
+          "log tail keeps the last requested lines", 0.0);
+    check(tail_of_text("", 64, 5) == "(empty)" &&
+              tail_of_text("\n\r\n", 64, 5) == "(empty)",
+          "log tail reports empty content", 0.0);
+
+    std::vector<AudioEndpointSnapshot> endpoints(2);
+    endpoints[0].guid = "{GUID-1}";
+    endpoints[0].state = 1;
+    endpoints[0].lightapo = true;
+    endpoints[0].name = "Speakers\tFront\nLine2";
+    endpoints[0].efx = "EFX-CLSID";
+    endpoints[1].guid = "{GUID-2}";
+    endpoints[1].state = 0xFFFFFFFEul;
+    std::string endpoint_text = format_audio_endpoints(endpoints);
+    const std::string expected_endpoints =
+        "Endpoint {GUID-1} | state=1 | LightAPO=yes | name=Speakers Front Line2 | "
+        "EFX=EFX-CLSID | SFX=(none)\n"
+        "Endpoint {GUID-2} | state=4294967294 | LightAPO=no | name=(unknown) | "
+        "EFX=(none) | SFX=(none)\n";
+    check(endpoint_text == expected_endpoints,
+          "diagnostics endpoint lines render state, driver and labels", 0.0);
+    check(format_audio_endpoints(std::vector<AudioEndpointSnapshot>()) ==
+              "Endpoints: none found\n",
+          "diagnostics endpoint list reports none found", 0.0);
+
+    DiagnosticsSnapshot s;
+    s.exe_path = "C:\\Profile\\Example\\App\\LightAPO.exe";
+    s.data_dir = "C:\\ProgramData\\LightAPO";
+    s.os_name = "Windows 11";
+    s.os_display = "23H2";
+    s.os_build = "22631";
+    s.os_ubr = 3155;
+    s.locale = "en-US";
+    s.ui_scale = 1.25;
+    s.dark = true;
+    s.eq_enabled = true;
+    s.preamp_db = -2.5;
+    s.lowshelf_gain_db = 3.0;
+    s.lowshelf_fc = 80.0;
+    s.band_count = 31;
+    s.limiter_enabled = true;
+    s.limiter_ceiling_db = -1.0;
+    s.limiter_release_ms = 0.0;
+    s.profile = "Default";
+    s.profile_count = 3;
+    s.clip_guard = true;
+    s.startup_enabled = false;
+    s.minimize_on_close = true;
+    s.always_on_top = false;
+    s.start_minimized = false;
+    s.remember_pos = true;
+    s.mpo_disabled = false;
+    s.realtek_detected = true;
+    s.driver_name = "Realtek Audio";
+    s.driver_version = "6.0.1.0";
+    s.mic_available = true;
+    s.realtek_popup_disabled = true;
+    s.connector_count = 4;
+    s.pin_config_present = true;
+    s.mic_format_ok = true;
+    s.mic_sample_rate = 48000;
+    s.mic_bits = 24;
+    s.mic_channels = 2;
+    s.mic_boost_db = 10.0;
+    s.recorder_source = "Stereo mix (system audio)";
+    s.rec_auto_level = true;
+    s.rec_mic_db = 0.0;
+    s.rec_stereo_db = -1.5;
+    s.dll_path_present = true;
+    s.dll_path = "C:\\Program Files\\LightAPO\\LightAPO.dll";
+    s.dll_exists = true;
+    s.apo_registered = true;
+    s.endpoints_text = "Endpoint A\n";
+    s.update_auto = true;
+    s.update_checking = false;
+    s.update_error = false;
+    s.update_available = true;
+    s.update_checked = true;
+    s.update_last_check = 0;
+    s.update_latest = "9.9.9";
+    s.update_url = "https://github.com/LeSoviet/LightAPO/releases/tag/v9.9.9";
+    s.log_tail = "LOG LINE";
+    s.install_tail = "INSTALL LINE";
+    s.user_profile = profile;
+
+    const std::string report = build_diagnostics_report_text(s);
+    bool order_ok = true;
+    size_t last = 0;
+    for (const char* token : { "LightAPO diagnostics\n", "====================\n",
+                               "Version: ", "Executable: ", "Data directory: ",
+                               "\n[Settings]\n", "\n[Realtek / audio]\n",
+                               "\n[APO registration]\n", "\n[Updates]\n",
+                               "\n[lightapo.log tail]\n", "\n[install.log tail]\n" }) {
+        size_t pos = report.find(token);
+        if (pos == std::string::npos || pos < last)
+            order_ok = false;
+        else
+            last = pos;
+    }
+    check(order_ok, "diagnostics report keeps sections in order", 0.0);
+    check(report.find("Executable: %USERPROFILE%\\App\\LightAPO.exe\n") != std::string::npos &&
+              report.find(profile) == std::string::npos,
+          "diagnostics report redacts paths after assembly", 0.0);
+    check(report.find("OS: Windows 11 23H2 build 22631.3155\n") != std::string::npos &&
+              report.find("Locale: en-US | UI scale: 1.25 | Theme: dark | DPI-aware x64\n") !=
+                  std::string::npos,
+          "diagnostics report renders OS and locale header", 0.0);
+    check(report.find("EQ: enabled | preamp=-2.50 dB | low shelf=3.00 dB @ 80 Hz | bands=31\n") !=
+                  std::string::npos &&
+              report.find("Limiter: on | ceiling=-1 dB | release=auto\n") != std::string::npos &&
+              report.find("Profile: Default | profiles available: 3\n") != std::string::npos,
+          "diagnostics report renders EQ, limiter and profile settings", 0.0);
+    check(report.find("Auto clip: on | Startup: off | Close to tray: on | Always on top: off\n") !=
+                  std::string::npos &&
+              report.find("Start minimized: off | Remember position: on | MPO disabled: no\n") !=
+                  std::string::npos,
+          "diagnostics report renders toggle settings", 0.0);
+    check(report.find("Realtek driver detected: yes | name=Realtek Audio | version=6.0.1.0\n") !=
+                  std::string::npos &&
+              report.find("Mic page available: yes | popup disabled: yes | connectors: 4\n") !=
+                  std::string::npos &&
+              report.find("PinConfigOverrideVerbs key: present\n") != std::string::npos &&
+              report.find("Mic format: 48000 Hz 24-bit 2 ch | mic boost: 10.0 dB\n") !=
+                  std::string::npos &&
+              report.find("Recorder: source=Stereo mix (system audio) | auto-level=on | "
+                          "mic=0.0 dB | stereo=-1.5 dB\n") != std::string::npos,
+          "diagnostics report renders Realtek and recorder state", 0.0);
+    check(report.find("CLSID DLL: C:\\Program Files\\LightAPO\\LightAPO.dll | exists: yes\n") !=
+                  std::string::npos &&
+              report.find("AudioProcessingObjects key: present\n") != std::string::npos &&
+              report.find("Endpoint A\n") > report.find("\n[APO registration]\n") &&
+              report.find("Endpoint A\n") < report.find("\n[Updates]\n"),
+          "diagnostics report renders APO registration and endpoints", 0.0);
+    check(report.find("Auto check: on | checking: no | last result: update available\n") !=
+                  std::string::npos &&
+              report.find("Last check: never | latest known: 9.9.9 | current: " +
+                          std::string(LIGHTAPO_VERSION_ANSI) + "\n") != std::string::npos &&
+              report.find("Release URL: https://github.com/LeSoviet/LightAPO/releases/tag/v9.9.9\n") !=
+                  std::string::npos,
+          "diagnostics report renders update state and release URL", 0.0);
+    const std::string tail =
+        "\n[lightapo.log tail]\nLOG LINE\n\n[install.log tail]\nINSTALL LINE\n";
+    check(report.size() >= tail.size() &&
+              report.compare(report.size() - tail.size(), tail.size(), tail) == 0,
+          "diagnostics report appends both log tails last", 0.0);
+
+    DiagnosticsSnapshot u = s;
+    u.update_auto = false;
+    u.update_checking = true;
+    u.update_available = false;
+    u.update_checked = false;
+    u.update_error = false;
+    u.update_url.clear();
+    const std::string unchecked = build_diagnostics_report_text(u);
+    check(unchecked.find("Auto check: off | checking: yes | last result: not checked\n") !=
+                  std::string::npos &&
+              unchecked.find("Release URL: ") == std::string::npos,
+          "diagnostics renders unchecked update state without URL", 0.0);
+    u.update_checking = false;
+    u.update_checked = true;
+    check(build_diagnostics_report_text(u).find(
+              "Auto check: off | checking: no | last result: up to date\n") != std::string::npos,
+          "diagnostics renders up-to-date update state", 0.0);
+    u.update_error = true;
+    u.update_available = true;
+    check(build_diagnostics_report_text(u).find(
+              "Auto check: off | checking: no | last result: error\n") != std::string::npos,
+          "diagnostics renders update error state", 0.0);
+}
+
 int main(int argc, char** argv)
 {
     run_checks();
     run_limiter_checks();
     run_mixer_checks();
     run_presets_checks();
+    run_diagnostics_checks();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;
