@@ -170,6 +170,7 @@ bool EqEngine::init(const LightEqConfig& config, double sampleRate, int channels
     sample_rate_ = sampleRate;
     channels_ = channels;
     bypass_ = !cfg.enabled;
+    delay_only_ = false;
     if (bypass_) {
         has_ls_ = false;
         has_graphic_ = false;
@@ -196,7 +197,15 @@ bool EqEngine::init(const LightEqConfig& config, double sampleRate, int channels
         ls_proto_.reset();
     }
 
-    has_graphic_ = cfg.bands.size() >= 1;
+    bool graphic_flat = !cfg.bands.empty();
+    for (const EqBand& b : cfg.bands) {
+        if (std::fabs(b.gain) > 1e-9) {
+            graphic_flat = false;
+            break;
+        }
+    }
+    has_graphic_ = !cfg.bands.empty() && !graphic_flat;
+    delay_only_ = !cfg.bands.empty() && graphic_flat;
     fir_.clear();
     h_spec_.clear();
     partitions_ = 0;
@@ -219,6 +228,10 @@ bool EqEngine::init(const LightEqConfig& config, double sampleRate, int channels
             memcpy(&h_spec_[(size_t)p * fft_size_], tmp.data(),
                    sizeof(Complex) * fft_size_);
         }
+    } else if (delay_only_) {
+        // Flat graphic curve: skip the FIR convolution but keep the same latency.
+        block_size_ = kBlockSize;
+        fft_size_ = block_size_ * 2;
     }
 
     ch_.assign(channels_, ChannelState());
@@ -235,6 +248,9 @@ bool EqEngine::init(const LightEqConfig& config, double sampleRate, int channels
             c.out_ring.assign(c.out_cap, 0.0);
             c.out_head = 0;
             c.out_count = 0;
+        } else if (delay_only_) {
+            c.bypass_delay.assign(block_size_ - 1, 0.0f);
+            c.bypass_pos = 0;
         }
     }
     return true;
@@ -246,7 +262,7 @@ void EqEngine::reset()
         c.ls = ls_proto_;
         c.ls.reset();
         c.in_count = 0;
-        if (bypass_) {
+        if (bypass_ || delay_only_) {
             std::fill(c.bypass_delay.begin(), c.bypass_delay.end(), 0.0f);
             c.bypass_pos = 0;
         }
@@ -360,6 +376,12 @@ void EqEngine::process(float* out, const float* in, unsigned frames)
                 } else {
                     y = 0.0;
                 }
+            } else if (delay_only_) {
+                y = st.bypass_delay[st.bypass_pos];
+                st.bypass_delay[st.bypass_pos] = (float)x;
+                st.bypass_pos++;
+                if (st.bypass_pos >= block_size_ - 1)
+                    st.bypass_pos = 0;
             }
             op[c] = (float)y;
         }
