@@ -772,8 +772,16 @@ static bool save_atomic(const LightEqConfig& cfg)
         wcscat_s(tmp_path, L".tmp");
     if (!save_lighteq_config(tmp_path, cfg))
         return false;
-    return MoveFileExW(tmp_path, final_path,
-                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    // The audio engine or an antivirus may be reading the file right now, so try for a moment.
+    for (int i = 0; i < 20; i++) {
+        if (MoveFileExW(tmp_path, final_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            return true;
+        const DWORD error = GetLastError();
+        if (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION)
+            return false;
+        Sleep(10);
+    }
+    return false;
 }
 
 struct PromptState {
