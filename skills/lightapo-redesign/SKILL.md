@@ -76,8 +76,8 @@ Measure before and after each stage, on the same PC:
 ## Checks for Each Stage
 
 1. `scripts\build.bat`, `build\test_engine.exe`, and `build\test_com.exe` if the APO changed.
-2. Every new control is listed in `page_controls()`, and the UI tests in `src\tests\ui` cover its click, hover and keyboard use.
-3. Screenshots in Dark and Light at 100 %, 150 % and 200 % scale. A theme stage needs every theme.
-4. Weight measured against the table above.
+2. Every new control goes on its page with `Ui::put()`, and the UI tests in `src\tests\ui` cover its click, hover and keyboard use.
+3. Look at the pictures that the UI tests leave in `build\ui-shots` at 125 %, 150 % and 200 %. `--tour` adds every page in every theme.
+4. Weight measured against the table above: `dotnet run --project src\tests\ui -c Release -- . --weight`.
 5. The old `Original` presets still produce the same curve.
 6. Update `AGENTS.md` in the same pull request when a stage replaces one of its rules, such as the header order.

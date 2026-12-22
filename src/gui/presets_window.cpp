@@ -214,7 +214,7 @@ bool select_profile(HWND hwnd, const std::string& name)
     LightEqConfig cfg;
     if (!load_profile_file(name, &cfg)) {
         g_host->log("profile load failed: %s", name.c_str());
-        g_host->set_status("Could not load profile");
+        g_host->set_status("The preset could not be opened");
         g_host->invalidate(hwnd);
         return false;
     }
@@ -229,7 +229,7 @@ bool select_profile(HWND hwnd, const std::string& name)
     bool ok = g_host->write_engine_config();
     if (ok) {
         char buf[160];
-        snprintf(buf, sizeof(buf), "Profile: %s", name.c_str());
+        snprintf(buf, sizeof(buf), "Preset: %s", name.c_str());
         g_host->set_status(buf);
     } else {
         g_host->set_status("Could not write config.txt");

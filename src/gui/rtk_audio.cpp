@@ -492,11 +492,6 @@ bool rtk_audio_init()
     return g_realtek_available;
 }
 
-bool rtk_realtek_available()
-{
-    return g_realtek_available;
-}
-
 const std::string& rtk_mic_endpoint_id()
 {
     return g_mic_id_utf8;
@@ -843,7 +838,7 @@ struct RegPinConfig {
 static const wchar_t* kAudioDriverClassPath =
     L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e96c-e325-11ce-bfc1-08002be10318}";
 
-static bool find_realtek_class_sub(std::wstring* out)
+static bool find_realtek_class_sub(std::wstring* out, RtkDriver* driver = nullptr)
 {
     HKEY cls = nullptr;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kAudioDriverClassPath, 0, KEY_READ, &cls) != ERROR_SUCCESS)
@@ -860,7 +855,14 @@ static bool find_realtek_class_sub(std::wstring* out)
         wchar_t desc[256] = {};
         DWORD size = sizeof(desc), type = 0;
         bool match = RegQueryValueExW(dev, L"DriverDesc", nullptr, &type, (BYTE*)desc, &size) == ERROR_SUCCESS &&
-                     type == REG_SZ && wcsstr(desc, L"Realtek");
+                     type == REG_SZ && contains_ci(desc, L"Realtek");
+        if (match && driver) {
+            wchar_t version[128] = {};
+            size = sizeof(version);
+            RegGetValueW(dev, nullptr, L"DriverVersion", RRF_RT_REG_SZ, nullptr, version, &size);
+            driver->name = wide_to_utf8(desc);
+            driver->version = wide_to_utf8(version);
+        }
         RegCloseKey(dev);
         if (match) {
             if (out)
@@ -871,6 +873,13 @@ static bool find_realtek_class_sub(std::wstring* out)
     }
     RegCloseKey(cls);
     return found;
+}
+
+RtkDriver rtk_driver()
+{
+    RtkDriver driver;
+    find_realtek_class_sub(nullptr, &driver);
+    return driver;
 }
 
 bool rtk_pin_config_present()
@@ -1018,20 +1027,6 @@ static unsigned role_from_hda_device(unsigned dev)
     }
 }
 
-const char* rtk_role_name(unsigned role)
-{
-    switch (role) {
-    case 0: return "Line In";
-    case 1: return "Mic In";
-    case 2: return "Headphone";
-    case 4: return "Front Speaker Out";
-    case 5: return "Rear Speaker Out";
-    case 6: return "Center / Subwoofer Out";
-    case 7: return "Side Speaker Out";
-    default: return "Unknown";
-    }
-}
-
 bool rtk_get_jack_pins(std::vector<RtkJackPin>* pins)
 {
     if (!pins)
@@ -1112,7 +1107,7 @@ bool rtk_get_jack_pins(std::vector<RtkJackPin>* pins)
                 continue;
             RtkJackPin pin;
             pin.widget = cj.widget;
-            pin.front = false;
+            pin.located = false;
             pin.role = role;
             pin.color = 0;
             pin.plugged = cj.plugged;

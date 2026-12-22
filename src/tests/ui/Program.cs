@@ -1,11 +1,16 @@
 // Drives build\LightAPOTest.exe (scripts\build.bat ui-test) the way a screen reader and a
 // keyboard would. That copy has its own window, mutex, registry key and data folder.
-// These tests never record audio and never press what changes Windows or the sound card:
-// MPO, front panel popup, Start with Windows, and the Microphone and Connectors controls.
+// Its sound card is made up (src\tests\fake_audio.cpp), so nothing here can reach the real one.
+// These tests never press what changes Windows: MPO and Start with Windows.
 // They run on a separate, invisible Windows desktop, so the real mouse and keyboard cannot
-// disturb them and no window appears. Add --visible to watch them on the normal desktop.
+// disturb them and no window appears. Add --visible to watch them on the normal desktop, and
+// --tour to save a picture of every page in every theme in build\ui-shots. --weight measures
+// processor and memory instead of testing: Windows does not draw on a desktop nobody sees, so the
+// app opens for half a minute on the normal one, behind the other windows.
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
@@ -21,6 +26,7 @@ static class Program
     static int failures;
     static IntPtr hwnd;
     static AutomationElement window = null!;
+    static Rectangle area; // of the page, on the screen
 
     static void Check(bool ok, string name)
     {
@@ -57,6 +63,69 @@ static class Program
     static ToggleState State(string id) => Find(id).Patterns.Toggle.Pattern.ToggleState.Value;
     static void Press(int key) => Native.PostMessage(hwnd, 0x100, key, 1);
     static bool OnPage(string title) => Until(() => Find("title").Name == title);
+    static readonly string[] Pages = { "microphone", "connectors", "recording", "appearance", "general", "help" };
+
+    static bool OpenPage(string page)
+    {
+        if (window.FindFirstChild(page) == null)
+            Find("settings").Patterns.Invoke.Pattern.Invoke();
+        Find(page).Patterns.Toggle.Pattern.Toggle();
+        return OnPage(char.ToUpper(page[0]) + page[1..]);
+    }
+
+    static string Problems()
+    {
+        var all = Controls();
+        var bad = all.Where(c => c.Name.Length == 0 || !area.Contains(c.BoundingRectangle)).Select(c => c.AutomationId);
+        return string.Join(" ", bad.Concat(all.GroupBy(c => c.AutomationId).Where(g => g.Count() > 1).Select(g => g.Key)));
+    }
+
+    static void Mouse(int message, int x, int y, int keys = 0) => Native.SendMessage(hwnd, message, keys, Native.Pack(x, y));
+
+    // The mouse over a control must change that control and nothing else.
+    static string WrongHover()
+    {
+        int width = area.Width;
+        var wrong = new List<string>();
+        int[] Picture()
+        {
+            using var shot = Shot();
+            return Pixels(shot);
+        }
+        Mouse(0x200, 2, 2);
+        Thread.Sleep(100);
+        int[] none = Picture();
+        foreach (var c in Controls().Where(c => c.IsEnabled && c.ControlType != ControlType.Text))
+        {
+            var r = c.BoundingRectangle;
+            r.Offset(-area.X, -area.Y);
+            Mouse(0x200, r.Left + r.Width / 2, r.Top + r.Height / 2);
+            r.Inflate(3, 3);
+            bool open = Pages.Contains(c.AutomationId) && c.Patterns.Toggle.Pattern.ToggleState.Value == ToggleState.On;
+            bool inside = false, outside = false;
+            // What Windows shows can be one picture behind, so look again before complaining.
+            for (int look = 0; look < 8 && (outside || !inside); look++)
+            {
+                if (look > 0)
+                    Thread.Sleep(open ? 0 : 20);
+                int[] over = Picture();
+                inside = outside = false;
+                for (int i = 0; i < none.Length; i++)
+                    if (none[i] != over[i])
+                    {
+                        bool own = r.Contains(i % width, i / width);
+                        inside |= own;
+                        outside |= !own;
+                    }
+                if (open && !outside)
+                    break;
+            }
+            if (outside || !inside && !open)
+                wrong.Add(c.AutomationId + (outside ? " lights up something else" : " does not light up"));
+        }
+        Mouse(0x200, 2, 2);
+        return string.Join(", ", wrong);
+    }
 
     static Bitmap Shot(string? file = null)
     {
@@ -73,46 +142,81 @@ static class Program
         return image;
     }
 
-    static int Different(Bitmap a, Bitmap b, Rectangle area)
+    static int[] Pixels(Bitmap image)
     {
-        int count = 0;
-        for (int y = area.Top; y < area.Bottom; y += 3)
-            for (int x = area.Left; x < area.Right; x += 3)
-                if (a.GetPixel(x, y) != b.GetPixel(x, y))
-                    count++;
-        return count;
+        var data = image.LockBits(new Rectangle(0, 0, image.Width, image.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+        var pixels = new int[image.Width * image.Height];
+        Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
+        image.UnlockBits(data);
+        return pixels;
     }
 
     static int Main(string[] args)
     {
         string root = Path.GetFullPath(args.FirstOrDefault(a => !a.StartsWith("--")) ?? ".");
+        if (args.Contains("--weight"))
+        {
+            Weight(root);
+            return 0;
+        }
         if (!args.Contains("--visible"))
         {
             string self = $"\"{Environment.ProcessPath}\" ";
             if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet")
                 self += $"\"{typeof(Program).Assembly.Location}\" ";
-            return Native.RunOnHiddenDesktop(self + $"\"{root}\" --visible");
+            return Native.RunOnHiddenDesktop(self + $"\"{root}\" --visible" + (args.Contains("--tour") ? " --tour" : ""));
         }
-        string exe = Path.Combine(root, "build", "LightAPOTest.exe");
         shots = Path.Combine(root, "build", "ui-shots");
+        Directory.CreateDirectory(shots);
+        bool tour = args.Contains("--tour");
+        Session(root, 0, 100, (app, config, automation) => Run(app, config, automation, tour));
+        Session(root, 1, 125, (_, _, _) => Look("125"));
+        Session(root, 2, 150, (_, _, _) => Look("150"));
+        Session(root, 3, 200, (_, _, _) => Look("200"));
+        Console.WriteLine(failures == 0 ? "UI_TESTS_OK" : $"{failures} UI test(s) failed");
+        return failures == 0 ? 0 : 1;
+    }
+
+    // Opens a clean copy of the app with one of the sound cards of fake_audio.cpp.
+    static void Session(string root, int card, int scale, Action<Process, string, UIA3Automation> run)
+    {
+        Open(root, card, scale, (app, config) =>
+        {
+            using var automation = new UIA3Automation();
+            automation.NativeAutomation2.AutoSetFocus = 0; // pressing a control must not wait for the focus
+            window = automation.FromHandle(hwnd);
+            run(app, config, automation);
+        });
+    }
+
+    static void Open(string root, int card, int scale, Action<Process, string> run)
+    {
         string data = Path.Combine(Path.GetTempPath(), "LightAPOTest-" + Guid.NewGuid().ToString("N"));
         string config = Path.Combine(data, "LightAPO", "config.txt");
         string profiles = Path.Combine(data, "LightAPO", "profiles");
-        Directory.CreateDirectory(shots);
         Directory.CreateDirectory(profiles);
         File.Copy(Path.Combine(root, "resources", "default_config.txt"), config);
         foreach (string file in Directory.GetFiles(Path.Combine(root, "resources", "profiles"), "*.txt"))
             File.Copy(file, Path.Combine(profiles, Path.GetFileName(file)));
         Registry.CurrentUser.DeleteSubKeyTree(RegKey, false);
         using (var key = Registry.CurrentUser.CreateSubKey(RegKey))
+        {
             key.SetValue("UpdateCheckEnabled", 0, RegistryValueKind.DWord); // no network in tests
+            key.SetValue("TestCard", card, RegistryValueKind.DWord);
+            key.SetValue("TestScale", scale, RegistryValueKind.DWord);
+        }
 
-        var start = new ProcessStartInfo(exe) { UseShellExecute = false };
-        start.Environment["ProgramData"] = data;
-        using var app = Process.Start(start)!;
+        using var app = Native.Start(Path.Combine(root, "build", "LightAPOTest.exe"), data);
         try
         {
-            Run(app, config);
+            hwnd = IntPtr.Zero;
+            Until(() => (hwnd = Native.FindWindow("LightAPOTestWindow", null)) != IntPtr.Zero);
+            Check(hwnd != IntPtr.Zero, $"the app opens at {scale}%");
+            Native.GetClientRect(hwnd, out var client);
+            Native.Point corner = default;
+            Native.ClientToScreen(hwnd, ref corner);
+            area = new Rectangle(corner.X, corner.Y, client.Right, client.Bottom);
+            run(app, config);
         }
         catch (Exception e)
         {
@@ -126,11 +230,85 @@ static class Program
             Registry.CurrentUser.DeleteSubKeyTree(RegKey, false);
             Directory.Delete(data, true);
         }
-        Console.WriteLine(failures == 0 ? "UI_TESTS_OK" : $"{failures} UI test(s) failed");
-        return failures == 0 ? 0 : 1;
     }
 
-    static void Run(Process app, string config)
+    // Plays the part of the audio engine: writes levels where the window reads them.
+    sealed class Sound : IDisposable
+    {
+        readonly MemoryMappedFile file;
+        readonly MemoryMappedViewAccessor view;
+        readonly System.Threading.Timer timer;
+        double time;
+
+        public Sound(string config)
+        {
+            string path = Directory.GetFiles(Path.GetDirectoryName(config)!, "meter*.bin").Single();
+            file = MemoryMappedFile.CreateFromFile(new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite),
+                null, 0, MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, false);
+            view = file.CreateViewAccessor();
+            timer = new System.Threading.Timer(_ => Write(), null, 0, 10);
+        }
+
+        void Write()
+        {
+            time += 0.01;
+            float level = (float)(0.35 + 0.2 * Math.Sin(time * 7) + 0.1 * Math.Sin(time * 31));
+            foreach (var (field, value) in new[] { (2, level), (3, level * 0.8f), (4, 0.71f), (5, 0.6f), (9, 0f), (10, level * 0.4f),
+                                                   (11, level * 0.3f), (12, (float)(-14 + Math.Sin(time))), (13, -16.2f) })
+                view.Write(field * 4, value);
+            view.Write(0, 0x4C455132); // LIGHTEQ_METER_MAGIC
+            view.Write(4, 1);
+            view.Write(7 * 4, Environment.TickCount);
+        }
+
+        public void Dispose()
+        {
+            timer.Dispose();
+            view.Dispose();
+            file.Dispose();
+        }
+    }
+
+    // Processor as Task Manager shows it: a part of the whole computer.
+    static void Weight(string root) => Open(root, 0, 100, (app, config) =>
+    {
+        // Cycles, because the time that Windows reports advances in steps of 15 ms.
+        int mhz = (int)Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0")!.GetValue("~MHz")!;
+        Native.SetWindowPos(hwnd, 1, 0, 0, 0, 0, 0x13); // to the bottom
+        void Measure(string what)
+        {
+            Thread.Sleep(2000);
+            Native.QueryProcessCycleTime(app.Handle, out ulong before);
+            var watch = Stopwatch.StartNew();
+            Thread.Sleep(8000);
+            Native.QueryProcessCycleTime(app.Handle, out ulong after);
+            app.Refresh();
+            double percent = 100.0 * (after - before) / (mhz * 1e6) / watch.Elapsed.TotalSeconds / Environment.ProcessorCount;
+            Console.WriteLine($"{what,-24} {percent:F3} % CPU, {app.PrivateMemorySize64 / 1048576.0:F1} MB private");
+        }
+        Measure("visible, silent");
+        using (new Sound(config))
+            Measure("visible, sound");
+        Native.SendMessage(hwnd, 0x10, 0, 0);
+        Measure("in the tray");
+    });
+
+    // Every page, with another sound card and another scale.
+    static void Look(string name)
+    {
+        string problems = Problems();
+        Check(problems == "", $"the main page fits at {name}% " + problems);
+        Shot(Path.Combine(shots, $"scale{name}-main.png")).Dispose();
+        foreach (string page in Pages)
+        {
+            OpenPage(page);
+            problems = Problems();
+            Check(problems == "", $"{page} fits at {name}% " + problems);
+            Shot(Path.Combine(shots, $"scale{name}-{page}.png")).Dispose();
+        }
+    }
+
+    static void Run(Process app, string config, UIA3Automation automation, bool tour)
     {
         // Shares the file fully, so that reading it here never gets in the way of the app.
         string Config()
@@ -140,43 +318,46 @@ static class Program
         }
         bool Saved(string line) => Until(() => Config().Split('\n').Contains(line));
 
-        Until(() => (hwnd = Native.FindWindow("LightAPOTestWindow", null)) != IntPtr.Zero);
-        Check(hwnd != IntPtr.Zero, "the app opens");
-        using var automation = new UIA3Automation();
-        automation.NativeAutomation2.AutoSetFocus = 0; // pressing a control must not wait for the focus
-        window = automation.FromHandle(hwnd);
-        Native.GetClientRect(hwnd, out var client);
-        double scale = client.Right / 960.0;
-        Native.Point origin = default;
-        Native.ClientToScreen(hwnd, ref origin);
-        var area = new Rectangle(origin.X, origin.Y, client.Right, client.Bottom);
-        int At(double logical) => (int)Math.Round(logical * scale);
+        var origin = area.Location;
+        Point Center(string id)
+        {
+            var r = Find(id).BoundingRectangle;
+            return new Point(r.Left + r.Width / 2 - origin.X, r.Top + r.Height / 2 - origin.Y);
+        }
+        void Click(string id)
+        {
+            var p = Center(id);
+            Mouse(0x201, p.X, p.Y, 1);
+            Mouse(0x202, p.X, p.Y);
+        }
 
         // What a screen reader finds on the main page.
-        var controls = Controls();
-        Check(controls.Count(c => c.AutomationId.StartsWith("band-")) == 31, "all 31 bands are visible to Windows");
-        Check(controls.All(c => c.Name.Length > 0), "every control has a name");
-        Check(controls.Select(c => c.AutomationId).Distinct().Count() == controls.Length, "every control has its own id");
-        Check(controls.All(c => area.Contains(c.BoundingRectangle)), "every control is inside the window");
+        Check(Controls().Count(c => c.AutomationId.StartsWith("band-")) == 31, "all 31 bands are visible to Windows");
+        string problems = Problems();
+        Check(problems == "", "controls of the main page have a name, their own id and fit in the window " + problems);
         var band = Find("band-1000");
         var middle = band.BoundingRectangle;
         Check(Native.WindowFromPoint(new Native.Point { X = middle.X + middle.Width / 2, Y = middle.Y + middle.Height / 2 }) != hwnd ||
               automation.FromPoint(new Point(middle.X + middle.Width / 2, middle.Y + middle.Height / 2)).AutomationId == "band-1000",
               "the control under a point is the right one");
         Shot(Path.Combine(shots, "main.png")).Dispose();
+        problems = WrongHover();
+        Check(problems == "", "the mouse lights up only the control under it on the main page " + problems);
 
         // Values and buttons.
-        Check(!Find("save").IsEnabled, "Save is disabled without changes");
+        Check(!Find("save").IsEnabled && !Find("revert").IsEnabled, "Save and Revert are disabled without changes");
         Find("preamp").Patterns.RangeValue.Pattern.SetValue(-3);
         Check(Saved("preamp_db=-3"), "a new preamp value reaches the config file");
         Check(Until(() => Find("save").IsEnabled), "Save is enabled after a change");
         bool refused = false;
         try { Find("preamp").Patterns.RangeValue.Pattern.SetValue(1000); } catch { refused = true; }
         Check(refused && Value("preamp") == -3, "a value outside the range is refused");
+        Click("revert");
+        Check(Until(() => !Find("save").IsEnabled) && Value("preamp") != -3, "Revert goes back to the saved preset");
         Find("eq").Patterns.Toggle.Pattern.Toggle();
         Check(Until(() => State("eq") == ToggleState.Off) && Saved("enabled=0"), "the equalizer turns off");
-        Find("eq").Patterns.Toggle.Pattern.Toggle();
-        Check(Until(() => State("eq") == ToggleState.On) && Saved("enabled=1"), "the equalizer turns on again");
+        Click("eq");
+        Check(Until(() => State("eq") == ToggleState.On) && Saved("enabled=1"), "a click turns it on again");
 
         using (new FileStream(config, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
@@ -187,14 +368,56 @@ static class Program
         Find("eq").Patterns.Toggle.Pattern.Toggle();
         Check(Saved("enabled=1"), "the equalizer is on for the next checks");
 
-        // Screen readers hear changes made with the mouse.
+        // Mouse: wheel, drag and double-click. Screen readers hear the changes.
+        double start = Value("preamp");
         int events = 0;
         using (Find("preamp").RegisterPropertyChangedEvent(TreeScope.Element, (_, _, _) => events++,
                    automation.PropertyLibrary.RangeValue.Value))
         {
-            Native.SendMessage(hwnd, 0x20A, 120 << 16, Native.Pack(origin.X + At(500), origin.Y + At(100)));
-            Check(Until(() => events > 0) && Value("preamp") > -3, "the mouse wheel changes a value and announces it");
+            var p = Center("preamp");
+            Native.SendMessage(hwnd, 0x20A, 120 << 16, Native.Pack(origin.X + p.X, origin.Y + p.Y));
+            Check(Until(() => events > 0) && Value("preamp") > start, "the mouse wheel changes a value and announces it");
+            start = Value("preamp");
+            Mouse(0x201, p.X, p.Y, 1);
+            Mouse(0x200, p.X, p.Y + 20, 1);
+            Mouse(0x202, p.X, p.Y + 20);
+            Check(Until(() => Value("preamp") < start), "dragging a knob down lowers it");
+            Mouse(0x203, p.X, p.Y, 1);
+            Mouse(0x202, p.X, p.Y);
+            Check(Until(() => Value("preamp") == 0), "a double-click goes back to 0 dB");
         }
+        var top = Find("band-200").BoundingRectangle;
+        int x = top.Left + top.Width / 2 - origin.X, y = top.Top - origin.Y;
+        Mouse(0x201, x, y + top.Height / 2, 1);
+        Check(Value("band-200") == 0, "taking a fader does not move it");
+        Mouse(0x200, x, y + top.Height / 4, 1);
+        Mouse(0x202, x, y + top.Height / 4);
+        Check(Value("band-200") > 5, "dragging a fader up raises it");
+        Click("flat");
+        Check(Until(() => Value("band-200") == 0), "Flat sets every band to 0 dB");
+        Click("bass-100");
+        Check(Until(() => Value("bass-freq") == 100) && State("bass-100") == ToggleState.On, "a bass button chooses its frequency");
+
+        // Meter. The sound is made up.
+        using (new Sound(config))
+        {
+            Check(Until(() => Find("meter").Name.Contains("-3.0 dB") && Find("loudness").Name.Contains("-16.2 LUFS")), "the meter shows levels and loudness");
+            Shot(Path.Combine(shots, "meter.png")).Dispose();
+        }
+
+        // Recorder.
+        Check(!Find("pause").IsEnabled && !Find("stop").IsEnabled, "Pause and Stop wait for a recording");
+        Click("record");
+        Check(Until(() => Find("stop").IsEnabled && Find("record-time").Name.StartsWith("Recording")), "Record starts");
+        Thread.Sleep(300);
+        Shot(Path.Combine(shots, "recording-now.png")).Dispose();
+        Click("pause");
+        Check(Until(() => Find("record-time").Name.StartsWith("Paused")), "Pause pauses");
+        Click("pause");
+        Check(Until(() => Find("record-time").Name.StartsWith("Recording")), "Pause again resumes");
+        Click("stop");
+        Check(Until(() => !Find("stop").IsEnabled && window.FindFirstChild("status")?.Name == "Saved in Recordings"), "Stop saves");
+        Shot(Path.Combine(shots, "recording-saved.png")).Dispose();
 
         // Keyboard only: arrows inside the bands, Tab to the next controls, Space to press.
         band.Focus();
@@ -205,40 +428,75 @@ static class Program
         Check(Until(() => Value("band-1250") == -0.5) && Value("band-1000") == 0.5, "Right moves to the next band and Down lowers it");
         Thread.Sleep(100);
         Shot(Path.Combine(shots, "main-focus.png")).Dispose();
+        Press(0x09);
+        Press(0x26);
+        Check(Until(() => Value("bass-gain") != 0), "Tab goes from the bands to the bass");
+        Find("auto-clip").Focus();
         var clip = State("auto-clip");
-        Press(0x09);
-        Press(0x09);
         Press(0x20);
-        Check(Until(() => State("auto-clip") != clip), "Tab and Space reach and press Auto clip");
+        Check(Until(() => State("auto-clip") != clip), "Space presses the focused button");
 
-        // Settings page: hover, switches and going back.
-        Find("settings").Patterns.Invoke.Pattern.Invoke();
-        Check(OnPage("More"), "the settings page opens");
-        Bitmap Hover(double x, double y)
+        // Settings.
+        foreach (string page in Pages)
         {
-            Native.SendMessage(hwnd, 0x200, 0, Native.Pack(At(x), At(y)));
-            Native.UpdateWindow(hwnd);
-            return Shot();
+            Check(OpenPage(page), page + " opens");
+            problems = Problems();
+            Check(problems == "", page + " controls have a name, their own id and fit in the window " + problems);
+            Shot(Path.Combine(shots, page + ".png")).Dispose();
+            problems = WrongHover();
+            Check(problems == "", "the mouse lights up only the control under it in " + page + " " + problems);
         }
-        var list = Rectangle.FromLTRB(At(30), At(162), At(930), At(600));
-        using (Bitmap none = Hover(5, 5), row = Hover(300, 240), above = Hover(300, 140))
-        {
-            Check(Different(none, row, list) > 100, "hovering a row highlights it");
-            Check(Different(none, above, list) == 0, "hovering above the list highlights nothing");
-        }
-        Find("setting-6003").Patterns.Toggle.Pattern.Toggle();
-        Check(Until(() => State("setting-6003") == ToggleState.On), "Always on top turns on");
-        Find("setting-6003").Patterns.Toggle.Pattern.Toggle();
-        Check(Until(() => State("setting-6003") == ToggleState.Off), "Always on top turns off");
-        Shot(Path.Combine(shots, "settings.png")).Dispose();
-        foreach (var (id, title) in new[] { ("microphone", "Microphone"), ("connectors", "Connectors") })
+        OpenPage("general");
+        Find("always-on-top").Patterns.Toggle.Pattern.Toggle();
+        Check(Until(() => State("always-on-top") == ToggleState.On), "Always on top turns on");
+        Click("always-on-top");
+        Check(Until(() => State("always-on-top") == ToggleState.Off), "Always on top turns off");
+        OpenPage("recording");
+        Check(!Find("auto-level").IsEnabled, "Auto level needs both sources");
+        Click("source-both");
+        Check(Until(() => Find("auto-level").IsEnabled && State("source-both") == ToggleState.On), "choosing Both allows Auto level");
+        OpenPage("microphone");
+        Find("mic-volume").Patterns.RangeValue.Pattern.SetValue(50);
+        Check(Until(() => Value("mic-volume") == 50), "the microphone volume changes");
+        Click("mic-mute");
+        Click("mic-boost-2");
+        Click("mic-echo");
+        Check(Until(() => State("mic-mute") == ToggleState.On && State("mic-boost-2") == ToggleState.On && State("mic-echo") == ToggleState.On),
+              "mute, boost and echo cancellation change");
+        void Choose(string id, int down) // opens a menu and moves inside it with the keyboard
         {
             Find(id).Patterns.Invoke.Pattern.Invoke();
-            Check(OnPage(title), title + " opens");
-            Check(Controls().All(c => c.Name.Length > 0), title + " controls have names");
-            Shot(Path.Combine(shots, id + ".png")).Dispose();
-            Press(0x1B);
-            Check(OnPage("More"), "Esc goes back from " + title);
+            Until(() => Native.FindWindow("#32768", null) != IntPtr.Zero);
+            for (int i = 0; i < down; i++)
+                Press(0x28);
+            Press(0x0D);
+        }
+        string format = Find("mic-format").Name;
+        Choose("mic-format", 1);
+        Check(Until(() => Find("mic-format").Name != format), "the microphone format changes");
+        OpenPage("connectors");
+        string jack = Find("connector-5").Name;
+        Choose("connector-5", 3);
+        Check(Until(() => Find("connector-5").Name != jack), "a connector gets another use");
+        Click("ask-front");
+        Check(Until(() => State("ask-front") == ToggleState.Off), "the front panel question turns off");
+        OpenPage("appearance");
+        for (int theme = 5; theme >= 0; theme--)
+        {
+            Click("theme-" + theme);
+            Check(Until(() => State("theme-" + theme) == ToggleState.On), "theme " + theme + " is chosen");
+            Check(Until(() => (window.FindFirstChild("accent-0") != null) == (theme < 2)), "it shows colors only if they can change");
+            if (!tour)
+                continue;
+            foreach (string page in Pages)
+            {
+                OpenPage(page);
+                Shot(Path.Combine(shots, $"theme{theme}-{page}.png")).Dispose();
+            }
+            Click("back");
+            Until(() => window.FindFirstChild("preamp") != null);
+            Shot(Path.Combine(shots, $"theme{theme}-main.png")).Dispose();
+            OpenPage("appearance");
         }
         Press(0x1B);
         Check(Until(() => window.FindFirstChild("preamp") != null), "Esc goes back to the main page");
@@ -248,10 +506,11 @@ static class Program
         Check(Until(() => Native.IsIconic(hwnd)) && Native.IsWindowVisible(hwnd), "minimize goes to the taskbar");
         Native.SendMessage(hwnd, 0x112, 0xF120, 0);
         Check(Until(() => !Native.IsIconic(hwnd)) && Native.IsWindowVisible(hwnd), "restore brings the window back");
+        var knob = Center("preamp");
         Native.SendMessage(hwnd, 0x10, 0, 0);
         Check(Until(() => !Native.IsWindowVisible(hwnd)) && !app.HasExited, "close goes to the tray");
         string before = Config();
-        Native.SendMessage(hwnd, 0x20A, 120 << 16, Native.Pack(origin.X + At(500), origin.Y + At(100)));
+        Native.SendMessage(hwnd, 0x20A, 120 << 16, Native.Pack(origin.X + knob.X, origin.Y + knob.Y));
         Native.SendMessage(hwnd, 0x16, 1, 0);
         Check(Config() != before, "a change made just before shutdown is saved");
         Native.PostMessage(hwnd, 0x111, 2002, 0);
@@ -276,6 +535,8 @@ static class Native
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point p);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
     [DllImport("user32.dll")] public static extern bool UpdateWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int ht, int flags);
+    [DllImport("kernel32.dll")] public static extern bool QueryProcessCycleTime(IntPtr process, out ulong cycles);
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
@@ -301,6 +562,21 @@ static class Native
     [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr process, out int code);
     [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int which);
     [DllImport("kernel32.dll")] static extern bool SetHandleInformation(IntPtr handle, int mask, int flags);
+
+    // Without taking the focus from the person at the PC.
+    public static Process Start(string exe, string programData)
+    {
+        string? before = Environment.GetEnvironmentVariable("ProgramData");
+        Environment.SetEnvironmentVariable("ProgramData", programData);
+        var startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>(), Flags = 1, Show = 4 }; // SW_SHOWNOACTIVATE
+        bool ok = CreateProcess(exe, new($"\"{exe}\""), 0, 0, false, 0, 0, null, ref startup, out var info);
+        Environment.SetEnvironmentVariable("ProgramData", before);
+        if (!ok)
+            throw new System.ComponentModel.Win32Exception();
+        var process = Process.GetProcessById(info.ProcessId);
+        _ = process.Handle; // so that its exit code can be read later
+        return process;
+    }
 
     public static int RunOnHiddenDesktop(string command)
     {

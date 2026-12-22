@@ -1,4 +1,6 @@
+#define NOMINMAX
 #include <windows.h>
+#include <windowsx.h>
 #include <mmsystem.h>
 #include <commctrl.h>
 #include <objidl.h>
@@ -23,10 +25,10 @@ namespace Gdiplus { using std::min; using std::max; }
 #include <vector>
 
 #include "accessibility.h"
+#include "app.h"
 #include "app_identity.h"
 #include "audio_devices.h"
 #include "config_format.h"
-#include "hit_test.h"
 #include "meter_shared.h"
 #include "rtk_audio.h"
 #include "audio_recorder.h"
@@ -39,7 +41,6 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "diagnostics.h"
 #include "tray.h"
 #include "recordings_window.h"
-#include "ui_text.h"
 
 #ifdef _MSC_VER
 #pragma comment(lib, "gdiplus.lib")
@@ -49,6 +50,9 @@ namespace Gdiplus { using std::min; using std::max; }
 #pragma comment(lib, "winhttp.lib")
 #endif
 
+// The main window: state, actions, messages, tray and start of the program.
+// What is on screen is in page_main.cpp and page_settings.cpp, drawn with ui_kit.cpp.
+
 enum {
     TIMER_SAVE = 1,
     TIMER_METER = 2,
@@ -57,364 +61,64 @@ enum {
     TIMER_UPDATE_START = 5,
     TIMER_UPDATE_POLL = 6,
     TIMER_CONFIG_WATCH = 7,
+    TIMER_TIP = 8,
     WM_UPDATE_RESULT = WM_APP + 11,
     WM_SHOW_EXISTING = WM_APP + 12,
-    WM_ACC_ACTIVATE = WM_APP + 13,
-    PROFILE_ID_SAVE = 9001,
-    PROFILE_ID_SAVE_AS = 9002,
-    PROFILE_ID_RENAME = 9003,
-    PROFILE_ID_DELETE = 9004,
-    HISTORY_ID_BASE = 7000,
-    SETTINGS_ID_STARTUP = 6001,
-    SETTINGS_ID_CLOSE_TRAY = 6002,
-    SETTINGS_ID_TOPMOST = 6003,
-    SETTINGS_ID_START_MIN = 6004,
-    SETTINGS_ID_REMEMBER_POS = 6005,
-    SETTINGS_ID_REALTEK_POPUP = 6006,
-    SETTINGS_ID_MPO = 6007,
-    SETTINGS_ID_UPDATE_AUTO = 6008,
-    FORMAT_ID_BASE = 8000,
-    JACK_ROLE_ID_BASE = 8100,
-    REC_SOURCE_ID_BASE = 8200,
-    REC_AUTO_ID = 8300
+    WM_ACC_ACTIVATE = WM_APP + 13
 };
 
-// Layout in logical pixels (96 DPI). Everything is scaled by g_scale when drawn.
-static const int kClientW = 960;
-static const int kClientH = 824;
+HWND g_main_hwnd = nullptr;
+int g_page = PAGE_MAIN;
+LightEqConfig g_cfg;
+std::string g_profile;
+bool g_unsaved = false;
+OutputMeter g_out;
+int g_rec_source = RECORDER_SOURCE_STEREO;
+bool g_rec_auto_level = true;
+float g_rec_mic_db = 0.0f;
+float g_rec_pc_db = 0.0f;
+float g_rec_level[2] = {};
+float g_rec_mic_level = 0.0f;
+MicState g_mic;
+bool g_realtek_detected = false;
+bool g_front_popup_disabled = false;
+bool g_inputs_separate = false;
+std::vector<RtkJackPin> g_jacks;
 
-static const int kCardX = 16;
-static const int kCardW = 928;
-static const int kHeaderCardY = 6;
-static const int kHeaderCardH = 58;
-static const int kTitleCardW = 360;
-static const int kPresetCardX = kCardX + kTitleCardW + 12;
-static const int kPresetCardW = kCardW - kTitleCardW - 12;
-static const int kTopCardY = 68;
-static const int kTopCardH = 116;
-static const int kBandCardY = 192;
-static const int kBandCardH = 276;
-static const int kMeterCardY = 508;
-static const int kMeterCardH = 84;
-
-static const int kTopLabelX = 36;
-static const int kTrackX = 144;
-static const int kTrackW = 692;
-static const int kPreampY = 92;
-static const int kBassGainY = 126;
-static const int kBassFreqY = 160;
-static const int kValueX = 852;
-static const int kProfileL = 404;
-static const int kProfileT = 19;
-static const int kProfileR = 656;
-static const int kProfileB = 51;
-static const int kIgnoreL = 664;
-static const int kIgnoreT = 19;
-static const int kIgnoreR = 720;
-static const int kIgnoreB = 51;
-static const int kSaveL = 728;
-static const int kSaveT = 19;
-static const int kSaveR = 784;
-static const int kSaveB = 51;
-static const int kMixerL = 36;
-static const int kMixerT = 536;
-static const int kMixerR = 120;
-static const int kMixerB = 564;
-static const int kSettingsL = 792;
-static const int kSettingsT = 19;
-static const int kSettingsR = 880;
-static const int kSettingsB = 51;
-static const int kBypassL = 888;
-static const int kBypassT = 19;
-static const int kBypassR = 928;
-static const int kBypassB = 51;
-
-static const int kBackL = 832;
-static const int kBackT = 19;
-static const int kBackR = 928;
-static const int kBackB = 51;
-static const int kDriverCardY = 72;
-static const int kDriverCardH = 76;
-static const int kMicNavL = 616;
-static const int kMicNavT = 94;
-static const int kMicNavR = 760;
-static const int kMicNavB = 130;
-static const int kConnNavL = 772;
-static const int kConnNavT = 94;
-static const int kConnNavR = 916;
-static const int kConnNavB = 130;
-static const int kSetCardY = 156;
-static const int kSetCardH = 454;
-static const int kSetRowX = 28;
-static const int kSetRowY = 160;
-static const int kSetRowW = 904;
-static const int kSetRowH = 56;
-static const int kSetRowCount = 8;
-static const int kUpdateCardY = 622;
-static const int kUpdateCardH = 88;
-static const int kUpdateBtnL = 760;
-static const int kUpdateBtnT = 646;
-static const int kUpdateBtnR = 916;
-static const int kUpdateBtnB = 686;
-static const int kDiagCardY = 720;
-static const int kDiagCardH = 88;
-static const int kDiagBtnL = 776;
-static const int kDiagBtnT = 744;
-static const int kDiagBtnR = 916;
-static const int kDiagBtnB = 784;
-
-// Microphone page layout.
-static const int kMicVolCardY = 72;
-static const int kMicVolCardH = 128;
-static const int kMicVolTrackL = 44;
-static const int kMicVolTrackR = 820;
-static const int kMicVolY = 126;
-static const int kMicMuteL = 842;
-static const int kMicMuteT = 114;
-static const int kMicMuteR = 916;
-static const int kMicMuteB = 140;
-static const int kMicBoostL = 220;
-static const int kMicBoostT = 150;
-static const int kMicBoostR = 360;
-static const int kMicBoostB = 186;
-static const int kMicFxCardY = 212;
-static const int kMicFxCardH = 172;
-static const int kMicNsRowT = 246;
-static const int kMicAecRowT = 298;
-static const int kMicRowH = 52;
-static const int kMicToggleX = 880;
-static const int kMicFmtCardY = 396;
-static const int kMicFmtCardH = 122;
-static const int kMicFmtFieldL = 44;
-static const int kMicFmtFieldT = 456;
-static const int kMicFmtFieldR = 360;
-static const int kMicFmtFieldB = 490;
-static const int kMicFmtResetL = 372;
-static const int kMicFmtResetR = 452;
-
-// Connectors page layout.
-static const int kConnPopupCardY = 72;
-static const int kConnPopupCardH = 82;
-static const int kConnRetaskCardY = 162;
-static const int kConnRetaskCardH = 184;
-static const int kConnJackY = 226;
-static const int kConnJackH = 32;
-static const int kConnJackStep = 34;
-static const int kConnJackBackL = 36;
-static const int kConnJackBackR = 460;
-static const int kConnJackFrontL = 472;
-static const int kConnJackFrontR = 920;
-static const int kConnRecCardY = 354;
-static const int kConnRecCardH = 142;
-static const int kConnRecTieT = 392;
-static const int kConnRecSepT = 438;
-static const int kConnRecH = 44;
-
-// Recorder module layout (main page, below peak meter).
-static const int kRecCardY = 600;
-static const int kRecCardH = 208;
-static const int kRecButtonL = 300;
-static const int kRecButtonT = 628;
-static const int kRecButtonR = 430;
-static const int kRecButtonB = 672;
-static const int kRecPauseL = 438;
-static const int kRecPauseT = 628;
-static const int kRecPauseR = 568;
-static const int kRecPauseB = 672;
-static const int kRecTimerX = 582;
-static const int kRecTimerY = 628;
-static const int kRecTimerW = 140;
-static const int kRecTimerH = 44;
-static const int kRecSettingsL = 800;
-static const int kRecSettingsT = 618;
-static const int kRecSettingsR = 916;
-static const int kRecSettingsB = 648;
-static const int kRecListBtnL = 800;
-static const int kRecListBtnT = 656;
-static const int kRecListBtnR = 916;
-static const int kRecListBtnB = 686;
-static const int kRecMicL = 44;
-static const int kRecMicR = 452;
-static const int kRecStereoL = 508;
-static const int kRecStereoR = 916;
-static const int kRecSliderLabelY = 690;
-static const int kRecSliderTrackY = 722;
-static const int kRecSliderHitT = 704;
-static const int kRecSliderHitB = 738;
-static const int kRecMeterBarL = 64;
-static const int kRecMeterBarY1 = 744;
-static const int kRecMeterBarY2 = 762;
-static const int kRecMeterBarW = 760;
-static const int kRecMeterBarH = 6;
-
-static const int kBandLeft = 72;
-static const int kBandRight = 932;
-static const int kValuesY = 204;
-static const int kFaderTop = 236;
-static const int kFaderBottom = 428;
-static const int kFreqLabelY = 442;
-
-static const int kMeterBarL = 180;
-static const int kMeterBarY1 = 532;
-static const int kMeterBarY2 = 552;
-static const int kMeterBarW = 500;
-static const int kMeterBarH = 6;
-
-static LightEqConfig g_cfg;
 static char g_status[256] = "";
 static ULONGLONG g_status_until = 0;
-
-static HFONT g_font;
-static HFONT g_small_font;
-static HFONT g_small_bold_font;
-static HFONT g_title_font;
-static HFONT g_header_font;
-
-static float g_scale = 1.0f;
 static ULONG_PTR g_gdiplus_token = 0;
 
-static Theme g_theme;
+// For the windows of presets and recordings; ui_font() owns them.
+static HFONT g_font, g_small_font, g_small_bold_font, g_title_font, g_header_font;
 
 static HANDLE g_meter_file = INVALID_HANDLE_VALUE;
 static HANDLE g_meter_map = nullptr;
 static LightEqMeterShared* g_meter = nullptr;
-static float g_disp_l = 0.0f;
-static float g_disp_r = 0.0f;
-static float g_num_l = 0.0f;
-static float g_num_r = 0.0f;
-static float g_limiter_gr_db = 0.0f;
-static int g_meter_text_div = 0;
+static std::wstring g_meter_guid; // output whose meter is open
 
-enum DragKind {
-    DRAG_NONE = 0,
-    DRAG_PREAMP,
-    DRAG_BASS_GAIN,
-    DRAG_BASS_FREQ,
-    DRAG_BAND
-};
-
-static int g_drag_kind = DRAG_NONE;
-static int g_drag_band = -1;
-static bool g_profile_hover = false;
-static bool g_profile_pressed = false;
-static bool g_mixer_hover = false;
-static bool g_mixer_pressed = false;
-static bool g_save_hover = false;
-static bool g_save_pressed = false;
-static bool g_ignore_hover = false;
-static bool g_ignore_pressed = false;
-static bool g_settings_hover = false;
-static bool g_settings_pressed = false;
 static bool g_update_auto = true;
 static bool g_update_checking = false;
 static bool g_update_checked = false;
 static bool g_update_error = false;
 static std::string g_update_latest;
 static std::string g_update_url;
-static bool g_update_btn_hover = false;
-static bool g_update_btn_pressed = false;
-static bool g_diag_btn_hover = false;
-static bool g_diag_btn_pressed = false;
 static bool g_config_stamp_valid = false;
 static ULONGLONG g_config_mtime = 0;
 static DWORD g_config_size = 0;
-static bool g_bypass_hover = false;
-static bool g_bypass_pressed = false;
-static bool g_clip_guard = false;
-static bool g_clip_hover = false;
-static bool g_clip_pressed = false;
+static bool g_auto_clip = false;
 static LONG g_clip_last_tick = 0;
 static ULONGLONG g_clip_last_reduce = 0;
-static int g_rec_source = RECORDER_SOURCE_STEREO;
-static bool g_rec_auto_level = true;
-static float g_rec_mic_db = 0.0f;
-static float g_rec_stereo_db = 0.0f;
 static bool g_rec_ui_active = false;
-static float g_rec_meter_l = 0.0f;
-static float g_rec_meter_r = 0.0f;
-static float g_rec_num_l = 0.0f;
-static float g_rec_num_r = 0.0f;
-static int g_rec_text_div = 0;
-static bool g_minimize_on_close = true;
+static bool g_close_to_tray = true;
 static bool g_always_on_top = false;
 static bool g_start_minimized = false;
 static bool g_remember_pos = false;
-static bool g_realtek_detected = false;
-static bool g_realtek_popup_disabled = false;
 static std::string g_driver_name;
 static std::string g_driver_version;
-static int g_view = 0; // 0 = main, 1 = settings, 2 = microphone, 3 = connectors
-static bool g_mic_nav_hover = false;
-static bool g_mic_nav_pressed = false;
-static bool g_conn_nav_hover = false;
-static bool g_conn_nav_pressed = false;
-static bool g_mic_available = false;
-static float g_mic_volume = 1.0f;
-static bool g_mic_muted = false;
-static bool g_mic_boost_ok = false;
-static float g_mic_boost_db = 0.0f;
-static float g_mic_boost_min = 0.0f;
-static float g_mic_boost_max = 30.0f;
-static float g_mic_boost_step = 10.0f;
-static bool g_mic_ns = false;
-static bool g_mic_ns_ok = false;
-static bool g_mic_aec = false;
-static bool g_mic_aec_ok = false;
-static RtkCaptureFormat g_mic_format;
-static bool g_mic_format_ok = false;
-static std::vector<RtkCaptureFormat> g_mic_formats;
-static bool g_conn_popup_disabled = false;
-static bool g_conn_rec_separate = false;
-static std::vector<RtkJackPin> g_conn_pins;
-static bool g_back_hover = false;
-static bool g_back_pressed = false;
-enum MicControl {
-    MIC_CTL_NONE = 0,
-    MIC_CTL_VOLUME = 1,
-    MIC_CTL_MUTE = 2,
-    MIC_CTL_BOOST_UP = 3,
-    MIC_CTL_BOOST_DOWN = 4,
-    MIC_CTL_NS = 5,
-    MIC_CTL_AEC = 6,
-    MIC_CTL_FORMAT = 7,
-    MIC_CTL_RESET = 8
-};
-
-enum ConnectorControl {
-    CONN_CTL_NONE = 0,
-    CONN_CTL_POPUP = 1,
-    CONN_CTL_REC_TIE = 2,
-    CONN_CTL_REC_SEP = 3,
-    CONN_CTL_JACK_BASE = 100
-};
-
-enum RecorderControl {
-    REC_CTL_NONE = 0,
-    REC_CTL_RECORD = 1,
-    REC_CTL_SETTINGS = 2,
-    REC_CTL_PAUSE = 3,
-    REC_CTL_LIST = 4,
-    REC_CTL_MIC_SLIDER = 5,
-    REC_CTL_STEREO_SLIDER = 6
-};
-
-static int g_mic_hover = MIC_CTL_NONE;
-static int g_mic_pressed = MIC_CTL_NONE;
-static int g_conn_hover = CONN_CTL_NONE;
-static int g_conn_pressed = CONN_CTL_NONE;
-static int g_rec_hover = REC_CTL_NONE;
-static int g_rec_pressed = REC_CTL_NONE;
-static bool g_mic_dragging_volume = false;
-static int g_hover_setting = -1;
-static int g_pressed_setting = -1;
-static bool g_unsaved = false;
-static int g_hover_kind = DRAG_NONE;
-static int g_hover_band = -1;
-static int g_wheel_accum = 0;
 static bool g_save_pending = false;
 
 static std::vector<std::string> g_profiles;
-static std::string g_profile;
 static std::vector<std::string> g_history_files;
 
 static HICON g_icon_big = nullptr;
@@ -423,300 +127,66 @@ static UINT g_msg_taskbar_created = 0;
 static DWORD g_last_tray_dblclick = 0;
 static bool g_really_quit = false;
 
-// Min/max limits live in config_format.h, shared with the audio engine.
-static const double kPreampStep = 0.25;
-static const double kBassGainStep = 0.25;
-static const double kBassFreqStep = 1.0;
-static const double kBandStep = 0.5;
-static const double kRecSliderStep = 0.5;
-static const double kRecSliderMax = 24.0;
+// Mouse and keyboard
+static int g_hot = 0;              // control under the mouse
+static int g_down = 0;             // control being pressed or dragged
+static Control g_drag;             // copy of that control when the button went down
+static POINT g_drag_from = {};     // logical position of the mouse then
+static double g_drag_fraction = 0.0;
+static bool g_drag_fine = false;
+static int g_focus_id = 0;
+static bool g_focus_visible = false; // the ring appears once the keyboard is used
+static int g_tip_id = 0;
+static int g_wheel_accum = 0;
+
+static void apply_title_bar(HWND hwnd);
+static bool write_engine_config();
+static void open_mixer(HWND hwnd);
+static void maybe_auto_update_check(HWND hwnd);
+static void log_line(const char* fmt, ...);
+static std::vector<Control> page_items();
 
 static double clamp_d(double v, double lo, double hi)
 {
-    if (v < lo) return lo;
-    if (v > hi) return hi;
-    return v;
+    return v < lo ? lo : v > hi ? hi : v;
 }
 
-static double snap_d(double v, double step)
+void repaint()
 {
-    return std::round(v / step) * step;
+    if (g_main_hwnd)
+        InvalidateRect(g_main_hwnd, nullptr, FALSE);
 }
 
-static void set_status(const char* text)
+static void invalidate_logical(HWND hwnd, int l, int t, int r, int b)
+{
+    const RECT rc = { px((float)l), px((float)t), px((float)r), px((float)b) };
+    InvalidateRect(hwnd, &rc, FALSE);
+}
+
+// A short message at the bottom of the window.
+void set_status(const char* text)
 {
     strncpy_s(g_status, text, _TRUNCATE);
-    g_status_until = GetTickCount64() + 2000;
+    g_status_until = GetTickCount64() + 2500;
+    repaint();
 }
 
-static std::string freq_label(double f)
+int popup_menu(int l, int b, const std::vector<std::string>& items, int checked)
 {
-    char buf[32];
-    if (f >= 1000.0)
-        snprintf(buf, sizeof(buf), "%.3gk", f / 1000.0);
-    else
-        snprintf(buf, sizeof(buf), "%.3g", f);
-    return buf;
-}
-
-static std::string gain_label(double g)
-{
-    char buf[32];
-    if (std::fabs(g - std::round(g)) < 0.05)
-        snprintf(buf, sizeof(buf), "%.0f", g);
-    else
-        snprintf(buf, sizeof(buf), "%.1f", g);
-    return buf;
-}
-
-static float band_center_x(int i)
-{
-    int count = (int)g_cfg.bands.size();
-    if (count <= 0) return (float)kBandLeft;
-    float col_w = (float)(kBandRight - kBandLeft) / (float)count;
-    return (float)kBandLeft + (i + 0.5f) * col_w;
-}
-
-static float band_col_width()
-{
-    int count = (int)g_cfg.bands.size();
-    if (count <= 0) return 0.0f;
-    return (float)(kBandRight - kBandLeft) / (float)count;
-}
-
-static float band_y_for_gain(double gain)
-{
-    double t = (kBandMax - gain) / (kBandMax - kBandMin);
-    return (float)(kFaderTop + t * (kFaderBottom - kFaderTop));
-}
-
-static double band_gain_for_y(int y)
-{
-    double t = (double)(y - kFaderTop) / (double)(kFaderBottom - kFaderTop);
-    double gain = kBandMax - t * (kBandMax - kBandMin);
-    return snap_d(clamp_d(gain, kBandMin, kBandMax), kBandStep);
-}
-
-static int nearest_band(int x)
-{
-    int count = (int)g_cfg.bands.size();
-    if (count <= 0) return -1;
-    float col_w = band_col_width();
-    int idx = (int)std::floor((x - kBandLeft) / col_w);
-    if (idx < 0) idx = 0;
-    if (idx >= count) idx = count - 1;
-    return idx;
-}
-
-static bool point_in(int x, int y, int l, int t, int r, int b)
-{
-    return x >= l && x <= r && y >= t && y <= b;
-}
-
-static bool point_in_profile(int x, int y)
-{
-    return point_in(x, y, kProfileL, kProfileT, kProfileR, kProfileB);
-}
-
-static bool point_in_mixer(int x, int y)
-{
-    return point_in(x, y, kMixerL, kMixerT, kMixerR, kMixerB);
-}
-
-static bool point_in_save(int x, int y)
-{
-    return g_unsaved && point_in(x, y, kSaveL, kSaveT, kSaveR, kSaveB);
-}
-
-static bool point_in_ignore(int x, int y)
-{
-    return g_unsaved && point_in(x, y, kIgnoreL, kIgnoreT, kIgnoreR, kIgnoreB);
-}
-
-static bool point_in_settings(int x, int y)
-{
-    return point_in(x, y, kSettingsL, kSettingsT, kSettingsR, kSettingsB);
-}
-
-static bool point_in_bypass(int x, int y)
-{
-    return point_in(x, y, kBypassL, kBypassT, kBypassR, kBypassB);
-}
-
-static bool point_in_clip(int x, int y)
-{
-    return point_in(x, y, 880, 536, 928, 564);
-}
-
-static bool point_in_preamp_slider(int x, int y)
-{
-    return point_in(x, y, kTrackX - 12, kPreampY - 16, kTrackX + kTrackW + 12, kPreampY + 16);
-}
-
-static bool point_in_bass_gain_slider(int x, int y)
-{
-    return point_in(x, y, kTrackX - 12, kBassGainY - 16, kTrackX + kTrackW + 12, kBassGainY + 16);
-}
-
-static bool point_in_bass_freq_slider(int x, int y)
-{
-    return point_in(x, y, kTrackX - 12, kBassFreqY - 16, kTrackX + kTrackW + 12, kBassFreqY + 16);
-}
-
-static bool point_in_back(int x, int y)
-{
-    return point_in(x, y, kBackL, kBackT, kBackR, kBackB);
-}
-
-static bool point_in_update_button(int x, int y)
-{
-    return point_in(x, y, kUpdateBtnL, kUpdateBtnT, kUpdateBtnR, kUpdateBtnB);
-}
-
-static bool point_in_diag_button(int x, int y)
-{
-    return point_in(x, y, kDiagBtnL, kDiagBtnT, kDiagBtnR, kDiagBtnB);
-}
-
-static int setting_row_at(int x, int y)
-{
-    if (x < kSetRowX || x > kSetRowX + kSetRowW)
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
         return -1;
-    return row_index_at(y, kSetRowY, kSetRowH, kSetRowCount);
+    for (size_t i = 0; i < items.size(); i++)
+        AppendMenuW(menu, MF_STRING | ((int)i == checked ? MF_CHECKED : 0), i + 1, utf8_to_wide(items[i]).c_str());
+    POINT pt = { px((float)l), px((float)b + 2) };
+    ClientToScreen(g_main_hwnd, &pt);
+    SetForegroundWindow(g_main_hwnd);
+    const int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                                          pt.x, pt.y, g_main_hwnd, nullptr);
+    DestroyMenu(menu);
+    PostMessageA(g_main_hwnd, WM_NULL, 0, 0);
+    return cmd - 1;
 }
-
-static bool mic_boost_up_hit(int x, int y)
-{
-    return point_in(x, y, kMicBoostR - 28, kMicBoostT, kMicBoostR, (kMicBoostT + kMicBoostB) / 2);
-}
-
-static bool mic_boost_down_hit(int x, int y)
-{
-    return point_in(x, y, kMicBoostR - 28, (kMicBoostT + kMicBoostB) / 2, kMicBoostR, kMicBoostB);
-}
-
-static int mic_control_at(int x, int y)
-{
-    if (!g_mic_available)
-        return MIC_CTL_NONE;
-    if (point_in(x, y, kMicVolTrackL - 12, kMicVolY - 18, kMicVolTrackR + 12, kMicVolY + 18))
-        return MIC_CTL_VOLUME;
-    if (point_in(x, y, kMicMuteL, kMicMuteT, kMicMuteR, kMicMuteB))
-        return MIC_CTL_MUTE;
-    if (mic_boost_up_hit(x, y))
-        return MIC_CTL_BOOST_UP;
-    if (mic_boost_down_hit(x, y))
-        return MIC_CTL_BOOST_DOWN;
-    if (point_in(x, y, 28, kMicNsRowT, 932, kMicNsRowT + kMicRowH))
-        return MIC_CTL_NS;
-    if (point_in(x, y, 28, kMicAecRowT, 932, kMicAecRowT + kMicRowH))
-        return MIC_CTL_AEC;
-    if (point_in(x, y, kMicFmtFieldL, kMicFmtFieldT, kMicFmtFieldR, kMicFmtFieldB))
-        return MIC_CTL_FORMAT;
-    if (point_in(x, y, kMicFmtResetL, kMicFmtFieldT, kMicFmtResetR, kMicFmtFieldB))
-        return MIC_CTL_RESET;
-    return MIC_CTL_NONE;
-}
-
-static bool connector_jack_rect(int index, int* l, int* t, int* r, int* b)
-{
-    if (index < 0 || index >= (int)g_conn_pins.size())
-        return false;
-    int back_row = 0, front_row = 0;
-    for (int i = 0; i <= index; i++) {
-        int row = 0;
-        if (g_conn_pins[i].front)
-            row = front_row++;
-        else
-            row = back_row++;
-        if (i == index) {
-            bool front = g_conn_pins[i].front;
-            *l = front ? kConnJackFrontL : kConnJackBackL;
-            *r = front ? kConnJackFrontR : kConnJackBackR;
-            *t = kConnJackY + row * kConnJackStep;
-            *b = *t + kConnJackH;
-            return true;
-        }
-    }
-    return false;
-}
-
-static int connector_control_at(int x, int y)
-{
-    if (!g_realtek_detected)
-        return CONN_CTL_NONE;
-    if (point_in(x, y, 28, kConnPopupCardY + 2, 932, kConnPopupCardY + kConnPopupCardH - 2))
-        return CONN_CTL_POPUP;
-    if (point_in(x, y, 28, kConnRecTieT, 932, kConnRecTieT + kConnRecH))
-        return CONN_CTL_REC_TIE;
-    if (point_in(x, y, 28, kConnRecSepT, 932, kConnRecSepT + kConnRecH))
-        return CONN_CTL_REC_SEP;
-    for (int i = 0; i < (int)g_conn_pins.size(); i++) {
-        int l, t, r, b;
-        if (connector_jack_rect(i, &l, &t, &r, &b) && point_in(x, y, l, t, r, b))
-            return CONN_CTL_JACK_BASE + i;
-    }
-    return CONN_CTL_NONE;
-}
-
-static int recorder_control_at(int x, int y)
-{
-    if (point_in(x, y, kRecButtonL, kRecButtonT, kRecButtonR, kRecButtonB))
-        return REC_CTL_RECORD;
-    if (recorder_is_recording() &&
-        point_in(x, y, kRecPauseL, kRecPauseT, kRecPauseR, kRecPauseB))
-        return REC_CTL_PAUSE;
-    if (!recorder_is_recording() &&
-        point_in(x, y, kRecSettingsL, kRecSettingsT, kRecSettingsR, kRecSettingsB))
-        return REC_CTL_SETTINGS;
-    if (point_in(x, y, kRecListBtnL, kRecListBtnT, kRecListBtnR, kRecListBtnB))
-        return REC_CTL_LIST;
-    if (point_in(x, y, kRecMicL - 8, kRecSliderHitT, kRecMicR + 8, kRecSliderHitB))
-        return REC_CTL_MIC_SLIDER;
-    if (point_in(x, y, kRecStereoL - 8, kRecSliderHitT, kRecStereoR + 8, kRecSliderHitB))
-        return REC_CTL_STEREO_SLIDER;
-    return REC_CTL_NONE;
-}
-
-static void reset_page_interaction()
-{
-    g_mic_hover = MIC_CTL_NONE;
-    g_mic_pressed = MIC_CTL_NONE;
-    g_conn_hover = CONN_CTL_NONE;
-    g_conn_pressed = CONN_CTL_NONE;
-    g_rec_hover = REC_CTL_NONE;
-    g_rec_pressed = REC_CTL_NONE;
-    g_mic_dragging_volume = false;
-    g_back_hover = false;
-    g_back_pressed = false;
-    g_update_btn_hover = false;
-    g_update_btn_pressed = false;
-    g_diag_btn_hover = false;
-    g_diag_btn_pressed = false;
-}
-
-static int px(float v);
-static int logical_x(int physical);
-static void fill_round(HDC dc, float l, float t, float r, float b, float radius, COLORREF fill,
-                       const COLORREF* border);
-static void draw_text(HDC dc, const std::string& text, int x, int y, int w, int h, UINT flags,
-                      HFONT font, COLORREF color);
-static void draw_plain_button(HDC dc, int l, int t, int r, int b, const char* text,
-                              bool hover, bool pressed, bool disabled);
-static void draw_action_button(HDC dc, int l, int t, int r, int b, const char* text,
-                               COLORREF accent, bool hover, bool pressed);
-static void apply_title_bar(HWND hwnd);
-static COLORREF shade_color(COLORREF c, float f);
-static bool write_engine_config();
-static void open_mixer(HWND hwnd);
-static RecordingsHost recordings_host();
-static void maybe_auto_update_check(HWND hwnd);
-static void log_line(const char* fmt, ...);
-static std::string wide_to_utf8(const std::wstring& w);
-static std::wstring utf8_to_wide(const std::string& s);
-static HWND g_main_hwnd = nullptr;
-
-static std::wstring g_meter_guid; // output whose meter is open
 
 static bool open_meter_shared()
 {
@@ -770,6 +240,7 @@ static void follow_default_output()
 {
     if (g_meter && default_output_guid() == g_meter_guid)
         return;
+    output_changed();
     close_meter_shared();
     open_meter_shared();
 }
@@ -818,7 +289,6 @@ struct PromptState {
 };
 
 static void paint_prompt(HDC dc, PromptState* st);
-static void apply_title_bar(HWND hwnd);
 
 static bool prompt_point_in(int x, int y, int l, int t, int r, int b)
 {
@@ -1290,67 +760,6 @@ static PresetActionResult action_delete_preset(HWND hwnd)
     return PresetActionResult::Done;
 }
 
-static void handle_profile_cmd(HWND hwnd, int cmd)
-{
-    if (cmd >= PROFILE_ID_BASE && cmd < PROFILE_ID_BASE + (int)g_profiles.size()) {
-        std::string name = g_profiles[cmd - PROFILE_ID_BASE];
-        select_profile(hwnd, name);
-    } else if (cmd == PROFILE_ID_SAVE) {
-        action_save_prompt(hwnd);
-    } else if (cmd == PROFILE_ID_SAVE_AS) {
-        action_save_as(hwnd);
-    } else if (cmd == PROFILE_ID_RENAME) {
-        action_rename_preset(hwnd);
-    } else if (cmd == PROFILE_ID_DELETE) {
-        action_delete_preset(hwnd);
-    } else if (cmd >= HISTORY_ID_BASE && cmd < HISTORY_ID_BASE + (int)g_history_files.size()) {
-        apply_history_file(hwnd, g_history_files[cmd - HISTORY_ID_BASE]);
-    }
-}
-
-static void show_profile_menu(HWND hwnd)
-{
-    HMENU menu = CreatePopupMenu();
-    if (!menu)
-        return;
-    for (size_t i = 0; i < g_profiles.size(); i++) {
-        UINT flags = MF_STRING | (g_profiles[i] == g_profile ? MF_CHECKED : 0);
-        std::wstring wlabel = utf8_to_wide(g_profiles[i]);
-        AppendMenuW(menu, flags, PROFILE_ID_BASE + (int)i, wlabel.c_str());
-    }
-    list_history_files(g_profile);
-    HMENU hist_menu = CreatePopupMenu();
-    if (hist_menu) {
-        if (g_history_files.empty()) {
-            AppendMenuA(hist_menu, MF_STRING | MF_GRAYED, 0, "(no history)");
-        } else {
-            std::vector<PresetHistoryEntry> entries = build_preset_history(g_profile, g_history_files);
-            for (int i = 0; i < (int)entries.size(); i++) {
-                std::wstring wlabel = utf8_to_wide(entries[i].label);
-                AppendMenuW(hist_menu, MF_STRING, HISTORY_ID_BASE + i, wlabel.c_str());
-            }
-        }
-        AppendMenuA(menu, MF_POPUP, (UINT_PTR)hist_menu, "History");
-    }
-    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuA(menu, MF_STRING, PROFILE_ID_SAVE, "Save preset");
-    AppendMenuA(menu, MF_STRING, PROFILE_ID_SAVE_AS, "Save as new preset...");
-    UINT ro = (g_profile == "Default") ? MF_GRAYED : 0;
-    AppendMenuA(menu, MF_STRING | ro, PROFILE_ID_RENAME, "Rename preset...");
-    AppendMenuA(menu, MF_STRING | ro, PROFILE_ID_DELETE, "Delete preset");
-
-    POINT pt;
-    pt.x = px((float)kProfileL);
-    pt.y = px((float)(kProfileB + 2));
-    ClientToScreen(hwnd, &pt);
-    SetForegroundWindow(hwnd);
-    int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                                    pt.x, pt.y, hwnd, nullptr);
-    DestroyMenu(menu);
-    PostMessageA(hwnd, WM_NULL, 0, 0);
-    handle_profile_cmd(hwnd, cmd);
-}
-
 static DWORD reg_get_dword(const wchar_t* name, DWORD def)
 {
     HKEY key = nullptr;
@@ -1405,30 +814,6 @@ static void reg_set_string(const wchar_t* name, const std::wstring& value)
     RegSetValueExW(key, name, 0, REG_SZ, (const BYTE*)value.c_str(),
                    (DWORD)((value.size() + 1) * sizeof(wchar_t)));
     RegCloseKey(key);
-}
-
-static std::string wide_to_utf8(const std::wstring& w)
-{
-    if (w.empty())
-        return std::string();
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-    if (n <= 0)
-        return std::string();
-    std::string out((size_t)n, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &out[0], n, nullptr, nullptr);
-    return out;
-}
-
-static std::wstring utf8_to_wide(const std::string& s)
-{
-    if (s.empty())
-        return std::wstring();
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
-    if (n <= 0)
-        return std::wstring();
-    std::wstring out((size_t)n, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &out[0], n);
-    return out;
 }
 
 static void log_line(const char* fmt, ...)
@@ -1523,26 +908,24 @@ static void save_window_position(HWND hwnd)
     reg_set_dword(L"WindowY", (DWORD)(LONG)rc.top);
 }
 
+static int saved_tenths(const wchar_t* name)
+{
+    const int v = (int)reg_get_dword(name, 0);
+    return v < -240 ? -240 : v > 240 ? 240 : v;
+}
+
 static void load_settings()
 {
-    g_minimize_on_close = reg_get_dword(L"MinimizeOnClose", 1) != 0;
+    g_close_to_tray = reg_get_dword(L"MinimizeOnClose", 1) != 0;
     g_always_on_top = reg_get_dword(L"AlwaysOnTop", 0) != 0;
     g_start_minimized = reg_get_dword(L"StartMinimized", 0) != 0;
     g_remember_pos = reg_get_dword(L"RememberWindowPosition", 0) != 0;
-    DWORD rec_src = reg_get_dword(L"RecorderSource", RECORDER_SOURCE_STEREO);
-    if (rec_src > RECORDER_SOURCE_BOTH)
-        rec_src = RECORDER_SOURCE_STEREO;
-    g_rec_source = (int)rec_src;
+    const DWORD source = reg_get_dword(L"RecorderSource", RECORDER_SOURCE_STEREO);
+    g_rec_source = source > RECORDER_SOURCE_BOTH ? RECORDER_SOURCE_STEREO : (int)source;
     g_rec_auto_level = reg_get_dword(L"RecorderAutoLevel", 1) != 0;
-    g_clip_guard = reg_get_dword(L"AutoClip", 0) != 0;
-    int mic_tenths = (int)reg_get_dword(L"RecorderMicDb", 0);
-    int stereo_tenths = (int)reg_get_dword(L"RecorderStereoDb", 0);
-    if (mic_tenths < -240) mic_tenths = -240;
-    if (mic_tenths > 240) mic_tenths = 240;
-    if (stereo_tenths < -240) stereo_tenths = -240;
-    if (stereo_tenths > 240) stereo_tenths = 240;
-    g_rec_mic_db = (float)mic_tenths / 10.0f;
-    g_rec_stereo_db = (float)stereo_tenths / 10.0f;
+    g_auto_clip = reg_get_dword(L"AutoClip", 0) != 0;
+    g_rec_mic_db = saved_tenths(L"RecorderMicDb") / 10.0f;
+    g_rec_pc_db = saved_tenths(L"RecorderStereoDb") / 10.0f;
     g_update_auto = reg_get_dword(L"UpdateCheckEnabled", 1) != 0;
     g_update_latest = wide_to_utf8(reg_get_string(L"UpdateLatestVersion"));
     g_update_url = wide_to_utf8(reg_get_string(L"UpdateLatestUrl"));
@@ -1551,75 +934,23 @@ static void load_settings()
 
 static void refresh_settings_cache()
 {
-    g_minimize_on_close = reg_get_dword(L"MinimizeOnClose", 1) != 0;
+    g_close_to_tray = reg_get_dword(L"MinimizeOnClose", 1) != 0;
     g_always_on_top = reg_get_dword(L"AlwaysOnTop", 0) != 0;
     g_start_minimized = reg_get_dword(L"StartMinimized", 0) != 0;
     g_remember_pos = reg_get_dword(L"RememberWindowPosition", 0) != 0;
     g_update_auto = reg_get_dword(L"UpdateCheckEnabled", 1) != 0;
-    g_realtek_popup_disabled = g_realtek_detected && rtk_popup_disabled();
 }
 
 static void load_audio_driver_info()
 {
-    g_realtek_detected = false;
-    g_driver_name.clear();
-    g_driver_version.clear();
-    HKEY cls = nullptr;
-    const wchar_t* cls_path =
-        L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e96c-e325-11ce-bfc1-08002be10318}";
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, cls_path, 0, KEY_READ, &cls) != ERROR_SUCCESS)
-        return;
-    for (DWORD i = 0;; i++) {
-        wchar_t sub[64];
-        DWORD len = 64;
-        if (RegEnumKeyExW(cls, i, sub, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
-            break;
-        HKEY dev = nullptr;
-        if (RegOpenKeyExW(cls, sub, 0, KEY_READ, &dev) != ERROR_SUCCESS)
-            continue;
-        wchar_t desc[256] = {};
-        DWORD size = sizeof(desc), type = 0;
-        bool match = false;
-        if (RegQueryValueExW(dev, L"DriverDesc", nullptr, &type, (BYTE*)desc, &size) == ERROR_SUCCESS &&
-            type == REG_SZ) {
-            if (wcsstr(desc, L"Realtek") || wcsstr(desc, L"REALTEK") || wcsstr(desc, L"realtek"))
-                match = true;
-        }
-        if (match) {
-            g_realtek_detected = true;
-            g_driver_name = wide_to_utf8(desc);
-            wchar_t ver[128] = {};
-            size = sizeof(ver);
-            type = 0;
-            if (RegQueryValueExW(dev, L"DriverVersion", nullptr, &type, (BYTE*)ver, &size) == ERROR_SUCCESS &&
-                type == REG_SZ) {
-                g_driver_version = wide_to_utf8(ver);
-            }
-            RegCloseKey(dev);
-            break;
-        }
-        RegCloseKey(dev);
-    }
-    RegCloseKey(cls);
+    const RtkDriver driver = rtk_driver();
+    g_driver_name = driver.name;
+    g_driver_version = driver.version;
+    g_realtek_detected = !driver.name.empty();
     if (g_realtek_detected)
         log_line("audio driver detected: %s %s", g_driver_name.c_str(), g_driver_version.c_str());
     else
         log_line("audio driver: no Realtek driver detected");
-}
-
-static bool realtek_popup_disabled()
-{
-    return rtk_popup_disabled();
-}
-
-static void set_realtek_popup_disabled(bool disable)
-{
-    if (rtk_set_popup_disabled(disable)) {
-        g_realtek_popup_disabled = disable;
-        set_status(disable ? "Front panel popup disabled" : "Front panel popup enabled");
-    } else {
-        set_status("Could not update Realtek setting");
-    }
 }
 
 static bool mpo_disabled()
@@ -1673,92 +1004,81 @@ static bool set_mpo_disabled(bool disable)
     return disable ? mpo_disabled() : !mpo_disabled();
 }
 
-static bool setting_is_on(int id)
+bool read_setting(int setting)
 {
-    switch (id) {
-    case SETTINGS_ID_REALTEK_POPUP: {
-        // Asking the driver takes milliseconds and this runs for every paint and every question
-        // from a screen reader, so ask twice a second. Our own changes update the value at once.
-        static ULONGLONG read_at = 0;
-        const ULONGLONG now = GetTickCount64();
-        if (now - read_at >= 500) {
-            read_at = now;
-            g_realtek_popup_disabled = g_realtek_detected && rtk_popup_disabled();
-        }
-        return g_realtek_popup_disabled;
-    }
-    case SETTINGS_ID_MPO: return mpo_disabled();
-    case SETTINGS_ID_STARTUP: return is_startup_enabled();
-    case SETTINGS_ID_CLOSE_TRAY: return reg_get_dword(L"MinimizeOnClose", 1) != 0;
-    case SETTINGS_ID_TOPMOST: return reg_get_dword(L"AlwaysOnTop", 0) != 0;
-    case SETTINGS_ID_START_MIN: return reg_get_dword(L"StartMinimized", 0) != 0;
-    case SETTINGS_ID_REMEMBER_POS: return reg_get_dword(L"RememberWindowPosition", 0) != 0;
-    case SETTINGS_ID_UPDATE_AUTO: return g_update_auto;
+    switch (setting) {
+    case SETTING_STARTUP: return is_startup_enabled();
+    case SETTING_START_IN_TRAY: return g_start_minimized;
+    case SETTING_CLOSE_TO_TRAY: return g_close_to_tray;
+    case SETTING_TOPMOST: return g_always_on_top;
+    case SETTING_REMEMBER_POSITION: return g_remember_pos;
+    case SETTING_UPDATES: return g_update_auto;
+    case SETTING_MPO: return mpo_disabled();
+    case SETTING_WINDOWS_ACCENT: return reg_get_dword(L"ThemeWindowsAccent", 0) != 0;
     }
     return false;
 }
 
-static void toggle_setting(HWND hwnd, int id)
+static bool flip(bool* value, const wchar_t* name)
 {
-    if (id == SETTINGS_ID_REALTEK_POPUP) {
-        if (!g_realtek_detected) {
-            set_status("Realtek audio driver not detected");
-            InvalidateRect(hwnd, nullptr, FALSE);
-            return;
-        }
-        set_realtek_popup_disabled(!rtk_popup_disabled());
-    } else if (id == SETTINGS_ID_MPO) {
-        bool target = !mpo_disabled();
+    *value = !*value;
+    reg_set_dword(name, *value ? 1 : 0);
+    return *value;
+}
+
+static void theme_changed();
+
+void toggle_setting(int setting)
+{
+    HWND hwnd = g_main_hwnd;
+    switch (setting) {
+    case SETTING_STARTUP:
+        set_startup_enabled(hwnd, !is_startup_enabled());
+        break;
+    case SETTING_START_IN_TRAY:
+        flip(&g_start_minimized, L"StartMinimized");
+        break;
+    case SETTING_CLOSE_TO_TRAY:
+        flip(&g_close_to_tray, L"MinimizeOnClose");
+        break;
+    case SETTING_TOPMOST:
+        SetWindowPos(hwnd, flip(&g_always_on_top, L"AlwaysOnTop") ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        break;
+    case SETTING_REMEMBER_POSITION:
+        if (flip(&g_remember_pos, L"RememberWindowPosition"))
+            save_window_position(hwnd);
+        break;
+    case SETTING_UPDATES:
+        if (flip(&g_update_auto, L"UpdateCheckEnabled"))
+            maybe_auto_update_check(hwnd);
+        break;
+    case SETTING_WINDOWS_ACCENT:
+        reg_set_dword(L"ThemeWindowsAccent", read_setting(setting) ? 0 : 1);
+        theme_changed();
+        break;
+    case SETTING_MPO: {
+        const bool target = !mpo_disabled();
         if (set_mpo_disabled(target)) {
             // Tells the uninstaller whether this system-wide change came from LightAPO.
             reg_set_dword(L"MpoDisabledByApp", target ? 1 : 0);
             prompt_alert(hwnd, "Restart required",
-                         target ? "MPO disabled.\n\nRestart Windows to apply the change."
-                                : "MPO restored.\n\nRestart Windows to apply the change.");
-            set_status(target ? "MPO disabled - restart required"
-                              : "MPO restored - restart required");
+                         target ? "Multi-Plane Overlay is off.\n\nRestart Windows to apply the change."
+                                : "Multi-Plane Overlay is back on.\n\nRestart Windows to apply the change.");
         } else {
-            set_status("Could not update MPO setting (administrator permission required)");
+            set_status("Not changed: Windows needs administrator permission");
         }
-    } else if (id == SETTINGS_ID_STARTUP) {
-        set_startup_enabled(hwnd, !is_startup_enabled());
-    } else if (id == SETTINGS_ID_CLOSE_TRAY) {
-        g_minimize_on_close = reg_get_dword(L"MinimizeOnClose", 1) == 0;
-        reg_set_dword(L"MinimizeOnClose", g_minimize_on_close ? 1 : 0);
-        set_status(g_minimize_on_close ? "Close to tray enabled" : "Close will quit");
-    } else if (id == SETTINGS_ID_TOPMOST) {
-        g_always_on_top = reg_get_dword(L"AlwaysOnTop", 0) == 0;
-        reg_set_dword(L"AlwaysOnTop", g_always_on_top ? 1 : 0);
-        SetWindowPos(hwnd, g_always_on_top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
-                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        set_status(g_always_on_top ? "Always on top enabled" : "Always on top disabled");
-    } else if (id == SETTINGS_ID_START_MIN) {
-        g_start_minimized = reg_get_dword(L"StartMinimized", 0) == 0;
-        reg_set_dword(L"StartMinimized", g_start_minimized ? 1 : 0);
-        set_status(g_start_minimized ? "Start minimized enabled" : "Start minimized disabled");
-    } else if (id == SETTINGS_ID_REMEMBER_POS) {
-        g_remember_pos = reg_get_dword(L"RememberWindowPosition", 0) == 0;
-        reg_set_dword(L"RememberWindowPosition", g_remember_pos ? 1 : 0);
-        if (g_remember_pos)
-            save_window_position(hwnd);
-        set_status(g_remember_pos ? "Remember window position enabled"
-                                  : "Remember window position disabled");
-    } else if (id == SETTINGS_ID_UPDATE_AUTO) {
-        g_update_auto = !g_update_auto;
-        reg_set_dword(L"UpdateCheckEnabled", g_update_auto ? 1 : 0);
-        set_status(g_update_auto ? "Automatic update check enabled"
-                                 : "Automatic update check disabled");
-        if (g_update_auto)
-            maybe_auto_update_check(hwnd);
+        break;
     }
-    InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    repaint();
 }
 
-static std::string mic_format_label(const RtkCaptureFormat& f)
+// ---- Microphone ----
+
+std::string mic_format_label(const RtkCaptureFormat& f)
 {
-    char buf[64];
-    snprintf(buf, sizeof(buf), "%dHz %dBits", f.sample_rate, f.bits);
-    return buf;
+    return format_text("%.4g kHz, %d-bit", f.sample_rate / 1000.0, f.bits);
 }
 
 static bool mic_format_same(const RtkCaptureFormat& a, const RtkCaptureFormat& b)
@@ -1766,186 +1086,122 @@ static bool mic_format_same(const RtkCaptureFormat& a, const RtkCaptureFormat& b
     return a.sample_rate == b.sample_rate && a.bits == b.bits && a.channels == b.channels;
 }
 
-static void refresh_microphone_state()
+static void refresh_microphone()
 {
-    g_mic_available = rtk_audio_init() && !rtk_mic_endpoint_id().empty();
-    if (!g_mic_available) {
-        g_mic_boost_ok = false;
-        g_mic_ns_ok = false;
-        g_mic_aec_ok = false;
-        g_mic_format_ok = false;
-        g_mic_formats.clear();
-        g_mic_hover = MIC_CTL_NONE;
-        g_mic_pressed = MIC_CTL_NONE;
-        g_mic_dragging_volume = false;
-        return;
-    }
-    float scalar = 1.0f;
-    bool muted = false;
-    if (rtk_mic_read_volume(&scalar, &muted)) {
-        g_mic_volume = scalar;
-        g_mic_muted = muted;
-    }
-    float db = 0.0f, mn = 0.0f, mx = 0.0f, st = 0.0f;
-    g_mic_boost_ok = rtk_mic_read_boost(&db, &mn, &mx, &st);
-    if (g_mic_boost_ok) {
-        g_mic_boost_db = db;
-        g_mic_boost_min = mn;
-        g_mic_boost_max = mx;
-        g_mic_boost_step = st > 0.0f ? st : 1.0f;
-    }
-    g_mic_ns_ok = rtk_mic_read_ns(&g_mic_ns);
-    g_mic_aec_ok = rtk_mic_read_aec(&g_mic_aec);
-    g_mic_format_ok = rtk_mic_get_format(&g_mic_format);
-    rtk_mic_list_formats(&g_mic_formats);
-    if (g_mic_format_ok) {
-        bool found = false;
-        for (auto& f : g_mic_formats) {
-            if (mic_format_same(f, g_mic_format)) {
-                found = true;
-                break;
-            }
-        }
-        if (!found) {
-            g_mic_formats.push_back(g_mic_format);
-            std::sort(g_mic_formats.begin(), g_mic_formats.end(),
-                      [](const RtkCaptureFormat& a, const RtkCaptureFormat& b) {
-                          if (a.sample_rate != b.sample_rate)
-                              return a.sample_rate < b.sample_rate;
-                          return a.bits < b.bits;
-                      });
+    MicState m;
+    m.available = rtk_audio_init() && !rtk_mic_endpoint_id().empty();
+    if (m.available) {
+        m.volume = g_mic.volume;
+        m.muted = g_mic.muted;
+        rtk_mic_read_volume(&m.volume, &m.muted);
+        m.boost_ok = rtk_mic_read_boost(&m.boost, &m.boost_min, &m.boost_max, &m.boost_step);
+        m.ns_ok = rtk_mic_read_ns(&m.ns);
+        m.aec_ok = rtk_mic_read_aec(&m.aec);
+        m.format_ok = rtk_mic_get_format(&m.format);
+        rtk_mic_list_formats(&m.formats);
+        const auto same = [&](const RtkCaptureFormat& f) { return mic_format_same(f, m.format); };
+        if (m.format_ok && std::none_of(m.formats.begin(), m.formats.end(), same)) {
+            m.formats.push_back(m.format);
+            std::sort(m.formats.begin(), m.formats.end(), [](const RtkCaptureFormat& a, const RtkCaptureFormat& b) {
+                return a.sample_rate != b.sample_rate ? a.sample_rate < b.sample_rate : a.bits < b.bits;
+            });
         }
     }
+    g_mic = m;
 }
 
-static void refresh_connectors_state()
+static void microphone_changed(bool ok, const char* error)
 {
-    g_conn_hover = CONN_CTL_NONE;
-    g_conn_pressed = CONN_CTL_NONE;
-    if (!g_realtek_detected) {
-        g_conn_popup_disabled = false;
-        g_realtek_popup_disabled = false;
-        g_conn_rec_separate = false;
-        g_conn_pins.clear();
-        return;
-    }
-    g_conn_popup_disabled = rtk_popup_disabled();
-    g_realtek_popup_disabled = g_conn_popup_disabled;
-    g_conn_rec_separate = false;
-    rtk_get_recording_separate(&g_conn_rec_separate);
-    g_conn_pins.clear();
-    rtk_get_jack_pins(&g_conn_pins);
+    if (ok)
+        refresh_microphone();
+    else
+        set_status(error);
+    repaint();
 }
 
-static void set_mic_format_by_index(HWND hwnd, int index)
+void set_mic_volume(double percent)
 {
-    if (index < 0 || index >= (int)g_mic_formats.size())
-        return;
-    RtkCaptureFormat target = g_mic_formats[index];
-    if (rtk_mic_set_format(target)) {
-        refresh_microphone_state();
-        std::string msg = "Default format: " + mic_format_label(target);
-        set_status(msg.c_str());
-    } else {
-        set_status("Could not change default format");
-    }
-    InvalidateRect(hwnd, nullptr, FALSE);
+    const float v = (float)clamp_d(percent / 100.0, 0.0, 1.0);
+    if (g_mic.available && rtk_mic_set_volume(v))
+        g_mic.volume = v;
+    repaint();
 }
 
-static void show_mic_format_menu(HWND hwnd)
+void toggle_mic_mute()
 {
-    if (!g_mic_format_ok || g_mic_formats.empty()) {
-        set_status("Microphone format unavailable");
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return;
-    }
-    HMENU menu = CreatePopupMenu();
-    if (!menu)
-        return;
-    for (size_t i = 0; i < g_mic_formats.size(); i++) {
-        std::string label = mic_format_label(g_mic_formats[i]);
-        UINT flags = MF_STRING;
-        if (g_mic_format_ok && mic_format_same(g_mic_formats[i], g_mic_format))
-            flags |= MF_CHECKED;
-        AppendMenuA(menu, flags, FORMAT_ID_BASE + (int)i, label.c_str());
-    }
-    POINT pt;
-    pt.x = px((float)kMicFmtFieldL);
-    pt.y = px((float)(kMicFmtFieldB + 2));
-    ClientToScreen(hwnd, &pt);
-    SetForegroundWindow(hwnd);
-    int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                                    pt.x, pt.y, hwnd, nullptr);
-    DestroyMenu(menu);
-    PostMessageA(hwnd, WM_NULL, 0, 0);
-    if (cmd >= FORMAT_ID_BASE && cmd < FORMAT_ID_BASE + (int)g_mic_formats.size())
-        set_mic_format_by_index(hwnd, cmd - FORMAT_ID_BASE);
+    microphone_changed(rtk_mic_set_muted(!g_mic.muted), "The microphone could not be muted");
 }
 
-static const char* recorder_source_name(int src)
+void set_mic_boost(double db)
 {
-    switch (src) {
-    case RECORDER_SOURCE_MIC: return "Microphone";
-    case RECORDER_SOURCE_BOTH: return "Microphone + Stereo mix";
-    default: return "Stereo mix (system audio)";
-    }
+    microphone_changed(rtk_mic_set_boost((float)db), "The boost could not be changed");
 }
 
-static void show_recorder_source_menu(HWND hwnd)
+void toggle_mic_noise()
 {
-    if (recorder_is_recording())
-        return;
-    HMENU menu = CreatePopupMenu();
-    if (!menu)
-        return;
-    const struct { int source; const char* label; } items[] = {
-        { RECORDER_SOURCE_MIC, "Microphone" },
-        { RECORDER_SOURCE_STEREO, "Stereo mix (system audio)" },
-        { RECORDER_SOURCE_BOTH, "Microphone + Stereo mix" }
-    };
-    for (int i = 0; i < 3; i++) {
-        UINT flags = MF_STRING | (g_rec_source == items[i].source ? MF_CHECKED : 0);
-        AppendMenuA(menu, flags, REC_SOURCE_ID_BASE + items[i].source, items[i].label);
-    }
-    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuA(menu, MF_STRING | (g_rec_auto_level ? MF_CHECKED : 0), REC_AUTO_ID,
-                "Auto-level mic + stereo mix");
-    POINT pt;
-    pt.x = px((float)(kRecSettingsR - 160));
-    pt.y = px((float)(kRecSettingsB + 4));
-    ClientToScreen(hwnd, &pt);
-    SetForegroundWindow(hwnd);
-    int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                                    pt.x, pt.y, hwnd, nullptr);
-    DestroyMenu(menu);
-    PostMessageA(hwnd, WM_NULL, 0, 0);
-    if (cmd >= REC_SOURCE_ID_BASE && cmd <= REC_SOURCE_ID_BASE + RECORDER_SOURCE_BOTH) {
-        g_rec_source = cmd - REC_SOURCE_ID_BASE;
-        reg_set_dword(L"RecorderSource", (DWORD)g_rec_source);
-        std::string msg = std::string("Recording source: ") + recorder_source_name(g_rec_source);
-        set_status(msg.c_str());
-        InvalidateRect(hwnd, nullptr, FALSE);
-    } else if (cmd == REC_AUTO_ID) {
-        g_rec_auto_level = !g_rec_auto_level;
-        reg_set_dword(L"RecorderAutoLevel", g_rec_auto_level ? 1 : 0);
-        recorder_set_auto_level(g_rec_auto_level);
-        set_status(g_rec_auto_level ? "Auto-level enabled for mic + stereo mix"
-                                    : "Auto-level disabled - manual levels");
-        InvalidateRect(hwnd, nullptr, FALSE);
-    }
+    microphone_changed(rtk_mic_set_ns(!g_mic.ns), "Noise suppression could not be changed");
 }
 
-static void show_native_notification(HWND hwnd, const char* title, const char* body)
+void toggle_mic_echo()
 {
-    (void)hwnd;
-    show_tray_notification(title, body);
+    microphone_changed(rtk_mic_set_aec(!g_mic.aec), "Echo cancellation could not be changed");
 }
+
+void set_mic_format(int index)
+{
+    if (index >= 0 && index < (int)g_mic.formats.size())
+        microphone_changed(rtk_mic_set_format(g_mic.formats[index]), "The format could not be changed");
+}
+
+void reset_mic_format()
+{
+    microphone_changed(rtk_mic_reset_format(), "The format could not be changed");
+}
+
+// ---- Connectors ----
+
+static void refresh_connectors()
+{
+    g_jacks.clear();
+    g_inputs_separate = g_front_popup_disabled = false;
+    if (!g_realtek_detected)
+        return;
+    g_front_popup_disabled = rtk_popup_disabled();
+    rtk_get_recording_separate(&g_inputs_separate);
+    rtk_get_jack_pins(&g_jacks);
+}
+
+static void connectors_changed(bool ok)
+{
+    if (!ok)
+        set_status("The Realtek driver did not accept the change");
+    refresh_connectors();
+    repaint();
+}
+
+void toggle_front_popup()
+{
+    connectors_changed(rtk_set_popup_disabled(!rtk_popup_disabled()));
+}
+
+void toggle_inputs_separate()
+{
+    connectors_changed(rtk_set_recording_separate(!g_inputs_separate));
+}
+
+void set_jack_role(int index, unsigned role)
+{
+    if (index >= 0 && index < (int)g_jacks.size())
+        connectors_changed(rtk_retask_jack(g_jacks[index].widget, role));
+}
+
+// ---- Updates ----
 
 static void show_tray_status_summary()
 {
     char body[256];
     tray_status_summary(g_cfg.enabled, g_profile.c_str(), body, sizeof(body));
-    show_native_notification(nullptr, "LightAPO", body);
+    show_tray_notification("LightAPO", body);
 }
 
 struct UpdateResult {
@@ -2049,8 +1305,6 @@ static void start_update_check(HWND hwnd, bool manual)
         return;
     g_update_checking = true;
     g_update_error = false;
-    if (manual)
-        set_status("Checking for updates...");
     UpdateJob* job = new UpdateJob();
     job->hwnd = hwnd;
     job->manual = manual;
@@ -2060,77 +1314,95 @@ static void start_update_check(HWND hwnd, bool manual)
         g_update_checking = false;
         g_update_error = true;
         log_line("update check: could not start worker thread");
-        if (manual)
-            set_status("Could not check for updates");
-        return;
+    } else {
+        CloseHandle(thread);
     }
-    CloseHandle(thread);
-    if (g_view == 1)
-        InvalidateRect(hwnd, nullptr, FALSE);
+    repaint();
 }
 
-static void notify_update_once(HWND hwnd)
+static void notify_update_once()
 {
     if (!update_available())
         return;
-    std::wstring latest_w = utf8_to_wide(g_update_latest);
-    if (reg_get_string(L"UpdateNotifiedVersion") == latest_w)
+    const std::wstring latest = utf8_to_wide(g_update_latest);
+    if (reg_get_string(L"UpdateNotifiedVersion") == latest)
         return;
-    std::string body = "Version " + g_update_latest + " is available. Open More to get it.";
-    show_native_notification(hwnd, "LightAPO update available", body.c_str());
-    reg_set_string(L"UpdateNotifiedVersion", latest_w);
+    const std::string body = "Version " + g_update_latest + " is available. Open Settings, Help to get it.";
+    show_tray_notification("LightAPO update available", body.c_str());
+    reg_set_string(L"UpdateNotifiedVersion", latest);
 }
 
 static void maybe_auto_update_check(HWND hwnd)
 {
     if (!g_update_auto || g_update_checking)
         return;
-    DWORD now = (DWORD)time(nullptr);
-    DWORD last = reg_get_dword(L"UpdateLastCheck", 0);
-    bool recent = last != 0 && now >= last && (now - last) < 86400;
-    if (recent) {
-        notify_update_once(hwnd);
-        return;
-    }
-    start_update_check(hwnd, false);
+    const DWORD now = (DWORD)time(nullptr);
+    const DWORD last = reg_get_dword(L"UpdateLastCheck", 0);
+    if (last != 0 && now >= last && (now - last) < 86400)
+        notify_update_once();
+    else
+        start_update_check(hwnd, false);
 }
 
-static void handle_update_result(HWND hwnd, UpdateResult* res)
+static void handle_update_result(const UpdateResult& res)
 {
     g_update_checking = false;
     g_update_checked = true;
-    if (res->ok) {
-        g_update_error = false;
+    g_update_error = !res.ok;
+    if (res.ok) {
         reg_set_dword(L"UpdateLastCheck", (DWORD)time(nullptr));
-        g_update_latest = res->latest;
-        g_update_url = res->url;
+        g_update_latest = res.latest;
+        g_update_url = res.url;
         reg_set_string(L"UpdateLatestVersion", utf8_to_wide(g_update_latest));
         reg_set_string(L"UpdateLatestUrl", utf8_to_wide(g_update_url));
         log_line("update check ok (%s): latest=%s current=" LIGHTAPO_VERSION_ANSI,
-                 res->manual ? "manual" : "auto", g_update_latest.c_str());
-        if (update_available()) {
-            notify_update_once(hwnd);
-            if (res->manual)
-                set_status("Update available");
-        } else if (res->manual) {
-            set_status("LightAPO is up to date");
-        }
+                 res.manual ? "manual" : "auto", g_update_latest.c_str());
+        notify_update_once();
     } else {
-        g_update_error = true;
-        log_line("update check failed (%s)", res->manual ? "manual" : "auto");
-        if (res->manual)
-            set_status("Could not check for updates");
+        log_line("update check failed (%s)", res.manual ? "manual" : "auto");
     }
-    if (g_view == 1)
-        InvalidateRect(hwnd, nullptr, FALSE);
+    repaint();
 }
 
 static void open_update_url()
 {
     if (g_update_url.rfind("https://github.com/LightSuite/LightAPO/releases/", 0) != 0)
         return;
-    std::wstring url = utf8_to_wide(g_update_url);
-    ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    ShellExecuteW(nullptr, L"open", utf8_to_wide(g_update_url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+std::string update_status()
+{
+    return g_update_checking    ? "Checking"
+           : update_available() ? "Version " + g_update_latest + " is available"
+           : g_update_error     ? "Could not check. Is this PC connected to the internet?"
+           : g_update_checked   ? "Up to date"
+                                : "Not checked yet";
+}
+
+bool update_ready()
+{
+    return update_available();
+}
+
+bool update_checking()
+{
+    return g_update_checking;
+}
+
+void update_pressed()
+{
+    if (update_available())
+        open_update_url();
+    else
+        start_update_check(g_main_hwnd, true);
+}
+
+// ---- Diagnostics ----
+
+static const char* recorder_source_name(int source)
+{
+    return source == RECORDER_SOURCE_MIC ? "Microphone" : source == RECORDER_SOURCE_BOTH ? "Both" : "PC audio";
 }
 
 static DiagnosticsSnapshot collect_diagnostics_snapshot()
@@ -2148,9 +1420,9 @@ static DiagnosticsSnapshot collect_diagnostics_snapshot()
     s.limiter_release_ms = g_cfg.limiter_release_ms;
     s.profile = g_profile;
     s.profile_count = (int)g_profiles.size();
-    s.clip_guard = g_clip_guard;
+    s.clip_guard = g_auto_clip;
     s.startup_enabled = is_startup_enabled();
-    s.minimize_on_close = g_minimize_on_close;
+    s.minimize_on_close = g_close_to_tray;
     s.always_on_top = g_always_on_top;
     s.start_minimized = g_start_minimized;
     s.remember_pos = g_remember_pos;
@@ -2158,19 +1430,19 @@ static DiagnosticsSnapshot collect_diagnostics_snapshot()
     s.realtek_detected = g_realtek_detected;
     s.driver_name = g_driver_name;
     s.driver_version = g_driver_version;
-    s.mic_available = g_mic_available;
+    s.mic_available = g_mic.available;
     s.realtek_popup_disabled = g_realtek_detected ? rtk_popup_disabled() : false;
-    s.connector_count = (int)g_conn_pins.size();
+    s.connector_count = (int)g_jacks.size();
     s.pin_config_present = rtk_pin_config_present();
-    s.mic_format_ok = g_mic_format_ok;
-    s.mic_sample_rate = g_mic_format.sample_rate;
-    s.mic_bits = g_mic_format.bits;
-    s.mic_channels = g_mic_format.channels;
-    s.mic_boost_db = g_mic_boost_db;
+    s.mic_format_ok = g_mic.format_ok;
+    s.mic_sample_rate = g_mic.format.sample_rate;
+    s.mic_bits = g_mic.format.bits;
+    s.mic_channels = g_mic.format.channels;
+    s.mic_boost_db = g_mic.boost;
     s.recorder_source = recorder_source_name(g_rec_source);
     s.rec_auto_level = g_rec_auto_level;
     s.rec_mic_db = g_rec_mic_db;
-    s.rec_stereo_db = g_rec_stereo_db;
+    s.rec_stereo_db = g_rec_pc_db;
     s.update_auto = g_update_auto;
     s.update_checking = g_update_checking;
     s.update_error = g_update_error;
@@ -2182,10 +1454,19 @@ static DiagnosticsSnapshot collect_diagnostics_snapshot()
     return s;
 }
 
-static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify)
+void copy_report()
 {
-    set_status("Saving MP3 recording...");
-    InvalidateRect(hwnd, nullptr, FALSE);
+    const bool ok = copy_text_to_clipboard(g_main_hwnd, build_diagnostics_report(collect_diagnostics_snapshot()));
+    if (ok)
+        log_line("diagnostics copied to clipboard");
+    set_status(ok ? "Copied" : "Could not copy");
+}
+
+// ---- Recorder ----
+
+static void finish_recording(HWND hwnd, bool copy_to_clipboard, bool notify)
+{
+    set_status("Saving the recording");
     UpdateWindow(hwnd);
     SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_WAIT));
     recorder_stop();
@@ -2195,342 +1476,102 @@ static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify)
     if (!err.empty()) {
         log_line("recording save failed: %s", err.c_str());
         prompt_alert(hwnd, "Recorder", err.c_str());
-        set_status("Could not save the recording");
+        set_status("The recording could not be saved");
         return;
     }
-    log_line("recording saved: %s", recorder_last_file().c_str());
-    std::string file = recorder_last_file();
-    std::string name = file;
-    size_t slash = name.find_last_of("\\/");
-    if (slash != std::string::npos)
-        name = name.substr(slash + 1);
-    bool copied = false;
-    if (copy_to_clipboard && !file.empty())
-        copied = copy_file_to_clipboard(hwnd, utf8_to_wide(file));
-    if (copied)
-        set_status("Recording saved and copied to clipboard");
-    else
-        set_status("Recording saved to Music\\LightAPO Recordings");
+    const std::string file = recorder_last_file();
+    log_line("recording saved: %s", file.c_str());
+    const size_t slash = file.find_last_of("\\/");
+    const std::string name = slash == std::string::npos ? file : file.substr(slash + 1);
+    const bool copied = copy_to_clipboard && !file.empty() && copy_file_to_clipboard(hwnd, utf8_to_wide(file));
+    set_status(copied ? "Saved and copied" : "Saved in Recordings");
     if (notify) {
-        if (copied) {
-            char body[320];
-            snprintf(body, sizeof(body), "%s\nCopied to clipboard. Press Ctrl+V to paste.",
-                     name.c_str());
-            show_native_notification(hwnd, "Recording saved and copied", body);
-        } else {
-            show_native_notification(hwnd, "Recording saved", name.c_str());
-        }
+        if (copied)
+            show_tray_notification("Recording saved and copied", (name + "\nCopied to clipboard. Press Ctrl+V to paste.").c_str());
+        else
+            show_tray_notification("Recording saved", name.c_str());
     }
-    update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
 }
 
-static void toggle_recording(HWND hwnd)
+static void recording_changed()
+{
+    update_tray_icon(g_main_hwnd, g_cfg.enabled, recorder_is_recording());
+    repaint();
+}
+
+void toggle_recording()
 {
     if (recorder_is_recording()) {
-        finish_recording_ui(hwnd, false, false);
+        finish_recording(g_main_hwnd, false, false);
     } else {
-        g_rec_meter_l = 0.0f;
-        g_rec_meter_r = 0.0f;
-        recorder_set_manual_gains(g_rec_mic_db, g_rec_stereo_db);
-        if (!recorder_start(g_rec_source, g_rec_auto_level)) {
-            const std::string err = recorder_last_error();
-            log_line("recorder start failed: %s",
-                     err.empty() ? "unknown error" : err.c_str());
-            prompt_alert(hwnd, "Recorder",
-                         err.empty() ? "Could not start recording." : err.c_str());
-            set_status("Could not start recording");
-        } else {
+        g_rec_level[0] = g_rec_level[1] = g_rec_mic_level = 0.0f;
+        recorder_set_manual_gains(g_rec_mic_db, g_rec_pc_db);
+        if (recorder_start(g_rec_source, g_rec_auto_level)) {
             g_rec_ui_active = true;
-            set_status("Recording...");
+        } else {
+            std::string err = recorder_last_error();
+            log_line("recorder start failed: %s", err.empty() ? "unknown error" : err.c_str());
+            prompt_alert(g_main_hwnd, "Recorder", err.empty() ? "The recording could not start." : err.c_str());
         }
     }
-    update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
-    InvalidateRect(hwnd, nullptr, FALSE);
+    recording_changed();
 }
 
-static void toggle_recording_pause(HWND hwnd)
+void toggle_recording_pause()
 {
     if (!recorder_is_recording())
         return;
-    if (recorder_is_paused()) {
+    if (recorder_is_paused())
         recorder_resume();
-        set_status("Recording resumed");
-    } else {
+    else
         recorder_pause();
-        set_status("Recording paused");
-    }
-    InvalidateRect(hwnd, nullptr, FALSE);
+    repaint();
 }
 
-static void set_rec_slider(HWND hwnd, double value, int which)
+void set_rec_auto_level(bool on)
 {
-    double db = clamp_d(snap_d(value, kRecSliderStep), -kRecSliderMax, kRecSliderMax);
-    if (which == 0)
-        g_rec_mic_db = (float)db;
-    else
-        g_rec_stereo_db = (float)db;
-
-    bool was_auto = g_rec_auto_level;
-    g_rec_auto_level = false;
-    reg_set_dword(L"RecorderAutoLevel", 0);
-    if (which == 0)
-        reg_set_dword(L"RecorderMicDb", (DWORD)(int)std::lround(g_rec_mic_db * 10.0f));
-    else
-        reg_set_dword(L"RecorderStereoDb", (DWORD)(int)std::lround(g_rec_stereo_db * 10.0f));
-    recorder_set_auto_level(false);
-    recorder_set_manual_gains(g_rec_mic_db, g_rec_stereo_db);
-    if (was_auto)
-        set_status("Manual volume mode");
-    InvalidateRect(hwnd, nullptr, FALSE);
+    g_rec_auto_level = on;
+    reg_set_dword(L"RecorderAutoLevel", on ? 1 : 0);
+    recorder_set_auto_level(on);
+    repaint();
 }
 
-static void update_rec_slider_from_x(HWND hwnd, int x, int which)
+void set_rec_source(int source)
 {
-    int l = which == 0 ? kRecMicL : kRecStereoL;
-    int r = which == 0 ? kRecMicR : kRecStereoR;
-    double frac = clamp_d((double)(x - l) / (double)(r - l), 0.0, 1.0);
-    set_rec_slider(hwnd, (frac * 2.0 - 1.0) * kRecSliderMax, which);
-}
-
-static void adjust_mic_boost(HWND hwnd, float delta)
-{
-    if (!g_mic_boost_ok)
+    if (recorder_is_recording())
         return;
-    float target = (float)clamp_d(g_mic_boost_db + delta, g_mic_boost_min, g_mic_boost_max);
-    if (std::fabs(target - g_mic_boost_db) < 0.01f)
-        return;
-    if (rtk_mic_set_boost(target)) {
-        refresh_microphone_state();
-        char buf[64];
-        if (g_mic_boost_db >= 0.0f)
-            snprintf(buf, sizeof(buf), "Microphone boost: +%.0f dB", g_mic_boost_db);
-        else
-            snprintf(buf, sizeof(buf), "Microphone boost: %.0f dB", g_mic_boost_db);
-        set_status(buf);
-    } else {
-        set_status("Could not update microphone boost");
-    }
-    InvalidateRect(hwnd, nullptr, FALSE);
+    g_rec_source = source;
+    reg_set_dword(L"RecorderSource", (DWORD)source);
+    repaint();
 }
 
-static void toggle_mic_ns(HWND hwnd)
+void set_rec_gain(bool mic, double db)
 {
-    if (!g_mic_ns_ok)
-        return;
-    bool target = !g_mic_ns;
-    if (rtk_mic_set_ns(target)) {
-        refresh_microphone_state();
-        set_status(target ? "Noise suppression enabled" : "Noise suppression disabled");
-    } else {
-        set_status("Could not update noise suppression");
-    }
-    InvalidateRect(hwnd, nullptr, FALSE);
+    db = clamp_d(db, -24.0, 24.0);
+    (mic ? g_rec_mic_db : g_rec_pc_db) = (float)db;
+    if (g_rec_auto_level)
+        set_rec_auto_level(false);
+    reg_set_dword(mic ? L"RecorderMicDb" : L"RecorderStereoDb", (DWORD)(int)std::lround(db * 10.0));
+    recorder_set_manual_gains(g_rec_mic_db, g_rec_pc_db);
+    repaint();
 }
 
-static void toggle_mic_aec(HWND hwnd)
+static void draw_plain_button(HDC dc, int l, int t, int r, int b, const char* text, bool hover, bool pressed, bool disabled)
 {
-    if (!g_mic_aec_ok)
-        return;
-    bool target = !g_mic_aec;
-    if (rtk_mic_set_aec(target)) {
-        refresh_microphone_state();
-        set_status(target ? "Acoustic echo cancellation enabled"
-                          : "Acoustic echo cancellation disabled");
-    } else {
-        set_status("Could not update acoustic echo cancellation");
-    }
-    InvalidateRect(hwnd, nullptr, FALSE);
+    const COLORREF fill = disabled ? g_theme.control : pressed && hover ? g_theme.control_pressed
+                          : hover ? g_theme.control_hover : g_theme.control;
+    fill_round(dc, (float)l, (float)t, (float)r, (float)b, (float)g_theme.radius_in, fill, &g_theme.mark);
+    draw_text(dc, text, l, t, r - l, b - t, DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_font, disabled ? g_theme.text2 : g_theme.text);
 }
 
-static void reset_mic_format(HWND hwnd)
+static void draw_action_button(HDC dc, int l, int t, int r, int b, const char* text, COLORREF base, bool hover, bool pressed)
 {
-    if (rtk_mic_reset_format()) {
-        refresh_microphone_state();
-        set_status("Default format reset");
-    } else {
-        set_status("Could not reset default format");
-    }
-    InvalidateRect(hwnd, nullptr, FALSE);
+    const COLORREF fill = pressed && hover ? mix_color(base, RGB(0, 0, 0), 0.18) : hover ? mix_color(base, RGB(255, 255, 255), 0.14) : base;
+    fill_round(dc, (float)l, (float)t, (float)r, (float)b, (float)g_theme.radius_in, fill);
+    draw_text(dc, text, l, t, r - l, b - t, DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.on_green);
 }
 
-static void toggle_connector_popup(HWND hwnd)
-{
-    if (!g_realtek_detected) {
-        set_status("Realtek audio driver not detected");
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return;
-    }
-    bool target = !rtk_popup_disabled();
-    if (rtk_set_popup_disabled(target)) {
-        g_conn_popup_disabled = target;
-        g_realtek_popup_disabled = target;
-        set_status(target ? "Front panel popup disabled" : "Front panel popup enabled");
-    } else {
-        set_status("Could not update Realtek setting");
-    }
-    InvalidateRect(hwnd, nullptr, FALSE);
-}
-
-static void set_recording_separate(HWND hwnd, bool separate)
-{
-    if (!g_realtek_detected) {
-        set_status("Realtek audio driver not detected");
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return;
-    }
-    if (rtk_set_recording_separate(separate)) {
-        g_conn_rec_separate = separate;
-        set_status(separate ? "Input jacks separated" : "Input jacks tied up");
-    } else {
-        set_status("Could not update recording device mode");
-    }
-    InvalidateRect(hwnd, nullptr, FALSE);
-}
-
-static void show_jack_role_menu(HWND hwnd, int pin_index)
-{
-    if (pin_index < 0 || pin_index >= (int)g_conn_pins.size())
-        return;
-    unsigned widget = g_conn_pins[pin_index].widget;
-    unsigned current = g_conn_pins[pin_index].role;
-    unsigned mask = g_conn_pins[pin_index].supported_mask;
-    static const unsigned kRoles[] = { 0, 1, 2, 4, 5, 6, 7 };
-    HMENU menu = CreatePopupMenu();
-    if (!menu)
-        return;
-    int added = 0;
-    for (unsigned role : kRoles) {
-        if ((mask & (1u << role)) == 0 && role != current)
-            continue;
-        UINT flags = MF_STRING | (role == current ? MF_CHECKED : 0);
-        AppendMenuA(menu, flags, JACK_ROLE_ID_BASE + (int)role, rtk_role_name(role));
-        added++;
-    }
-    if (added == 0) {
-        DestroyMenu(menu);
-        return;
-    }
-    int l = 0, t = 0, r = 0, b = 0;
-    connector_jack_rect(pin_index, &l, &t, &r, &b);
-    POINT pt;
-    pt.x = px((float)l);
-    pt.y = px((float)(b + 2));
-    ClientToScreen(hwnd, &pt);
-    SetForegroundWindow(hwnd);
-    int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                                    pt.x, pt.y, hwnd, nullptr);
-    DestroyMenu(menu);
-    PostMessageA(hwnd, WM_NULL, 0, 0);
-    if (cmd >= JACK_ROLE_ID_BASE && cmd < JACK_ROLE_ID_BASE + 8) {
-        unsigned role = (unsigned)(cmd - JACK_ROLE_ID_BASE);
-        if (rtk_retask_jack(widget, role)) {
-            refresh_connectors_state();
-            char buf[128];
-            snprintf(buf, sizeof(buf), "Connector set to %s", rtk_role_name(role));
-            set_status(buf);
-        } else {
-            set_status("Could not retask connector");
-        }
-        InvalidateRect(hwnd, nullptr, FALSE);
-    }
-}
-
-static void set_mic_volume(HWND hwnd, float t)
-{
-    if (!g_mic_available)
-        return;
-    if (t < 0.0f) t = 0.0f;
-    if (t > 1.0f) t = 1.0f;
-    if (std::fabs(t - g_mic_volume) < 0.002f)
-        return;
-    if (rtk_mic_set_volume(t)) {
-        g_mic_volume = t;
-        char buf[64];
-        snprintf(buf, sizeof(buf), "Microphone volume: %.0f%%", t * 100.0f);
-        set_status(buf);
-        InvalidateRect(hwnd, nullptr, FALSE);
-    }
-}
-
-static void update_mic_volume_from_x(HWND hwnd, int x)
-{
-    set_mic_volume(hwnd, (float)(x - kMicVolTrackL) / (float)(kMicVolTrackR - kMicVolTrackL));
-}
-
-static void toggle_eq(HWND hwnd)
-{
-    g_cfg.enabled = !g_cfg.enabled;
-    KillTimer(hwnd, TIMER_SAVE);
-    g_save_pending = false;
-    if (write_engine_config()) {
-        set_status(g_cfg.enabled ? "EQ enabled" : "EQ bypassed");
-    } else {
-        set_status("Could not write config.txt");
-    }
-    update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
-    InvalidateRect(hwnd, nullptr, FALSE);
-}
-
-static void toggle_clip_guard(HWND hwnd)
-{
-    g_clip_guard = !g_clip_guard;
-    reg_set_dword(L"AutoClip", g_clip_guard ? 1 : 0);
-    if (!g_clip_guard) {
-        g_clip_last_tick = 0;
-        g_clip_last_reduce = 0;
-    }
-    set_status(g_clip_guard ? "Auto clip enabled" : "Auto clip disabled");
-    InvalidateRect(hwnd, nullptr, FALSE);
-}
-
-static void tray_show_window(HWND hwnd)
-{
-    ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
-    SetForegroundWindow(hwnd);
-}
-
-static void tray_open_update(HWND hwnd)
-{
-    (void)hwnd;
-    open_update_url();
-}
-
-static void tray_set_limiter_enabled(HWND hwnd, bool enabled)
-{
-    g_cfg.limiter_enabled = enabled;
-    g_unsaved = true;
-    bool ok = write_engine_config();
-    set_status(ok ? (g_cfg.limiter_enabled ? "Output limiter enabled" : "Output limiter disabled")
-                  : "Could not write config.txt");
-    InvalidateRect(hwnd, nullptr, FALSE);
-}
-
-static void tray_set_limiter_ceiling(HWND hwnd, double ceiling)
-{
-    g_cfg.limiter_ceiling_db = ceiling;
-    g_unsaved = true;
-    bool ok = write_engine_config();
-    char msg[64];
-    snprintf(msg, sizeof(msg), "Limiter ceiling %.0f dB", g_cfg.limiter_ceiling_db);
-    set_status(ok ? msg : "Could not write config.txt");
-    InvalidateRect(hwnd, nullptr, FALSE);
-}
-
-static void tray_set_limiter_release(HWND hwnd, double release_ms)
-{
-    g_cfg.limiter_release_ms = release_ms;
-    g_unsaved = true;
-    bool ok = write_engine_config();
-    char msg[64];
-    if (g_cfg.limiter_release_ms <= 0.0)
-        snprintf(msg, sizeof(msg), "Limiter release auto");
-    else
-        snprintf(msg, sizeof(msg), "Limiter release %.0f ms", g_cfg.limiter_release_ms);
-    set_status(ok ? msg : "Could not write config.txt");
-    InvalidateRect(hwnd, nullptr, FALSE);
-}
-
-static RecordingsHost recordings_host()
+void open_recordings()
 {
     RecordingsHost host;
     host.icon_big = g_icon_big;
@@ -2546,342 +1587,87 @@ static RecordingsHost recordings_host()
     host.draw_action_button = draw_action_button;
     host.style_title_bar = apply_title_bar;
     host.wide_to_utf8 = wide_to_utf8;
-    return host;
+    open_recordings_window(g_main_hwnd, host);
 }
 
-static void tray_open_recordings(HWND hwnd)
+void open_recordings_folder()
 {
-    open_recordings_window(hwnd, recordings_host());
+    ShellExecuteW(nullptr, L"open", recorder_save_folder_wide().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
-static void tray_open_settings(HWND hwnd)
+// ---- Equalizer and output ----
+
+void open_presets()
 {
-    ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
-    g_view = 1;
-    reset_page_interaction();
-    refresh_settings_cache();
-    maybe_auto_update_check(hwnd);
-    set_status("");
-    InvalidateRect(hwnd, nullptr, FALSE);
-    SetForegroundWindow(hwnd);
+    open_presets_window(g_main_hwnd);
 }
 
-static void tray_toggle_record(HWND hwnd)
+void save_preset()
 {
-    if (recorder_is_recording())
-        finish_recording_ui(hwnd, true, true);
-    else
-        toggle_recording(hwnd);
+    action_save_prompt(g_main_hwnd);
 }
 
-static void tray_set_auto_level(HWND hwnd, bool enabled)
+void revert_preset()
 {
-    g_rec_auto_level = enabled;
-    reg_set_dword(L"RecorderAutoLevel", g_rec_auto_level ? 1 : 0);
-    recorder_set_auto_level(g_rec_auto_level);
-    set_status(g_rec_auto_level ? "Auto-level enabled for mic + stereo mix"
-                                : "Auto-level disabled - manual levels");
-    InvalidateRect(hwnd, nullptr, FALSE);
+    select_profile(g_main_hwnd, g_profile);
 }
 
-static void tray_set_rec_source(HWND hwnd, int source)
+static bool save_now()
 {
-    if (!recorder_is_recording()) {
-        g_rec_source = source;
-        reg_set_dword(L"RecorderSource", (DWORD)g_rec_source);
-        std::string msg = std::string("Recording source: ") + recorder_source_name(g_rec_source);
-        set_status(msg.c_str());
-        InvalidateRect(hwnd, nullptr, FALSE);
-    }
-}
-
-static void tray_quit(HWND hwnd)
-{
-    g_really_quit = true;
-    DestroyWindow(hwnd);
-}
-
-static void present_tray_menu(HWND hwnd)
-{
-    TrayMenuHost host = {};
-    host.hwnd = hwnd;
-    host.flags.update_available = update_available();
-    host.flags.update_version = g_update_latest.c_str();
-    host.flags.eq_enabled = g_cfg.enabled;
-    host.flags.auto_clip = g_clip_guard;
-    host.flags.limiter_enabled = g_cfg.limiter_enabled;
-    host.flags.limiter_ceiling_db = g_cfg.limiter_ceiling_db;
-    host.flags.limiter_release_ms = g_cfg.limiter_release_ms;
-    host.flags.recording = recorder_is_recording();
-    host.flags.paused = recorder_is_paused();
-    host.flags.auto_level = g_rec_auto_level;
-    host.flags.rec_source = g_rec_source;
-    host.profiles = &g_profiles;
-    host.profile = &g_profile;
-    host.show_window = tray_show_window;
-    host.open_update = tray_open_update;
-    host.toggle_eq = toggle_eq;
-    host.toggle_clip_guard = toggle_clip_guard;
-    host.set_limiter_enabled = tray_set_limiter_enabled;
-    host.set_limiter_ceiling = tray_set_limiter_ceiling;
-    host.set_limiter_release = tray_set_limiter_release;
-    host.open_presets = open_presets_window;
-    host.open_mixer = open_mixer;
-    host.open_settings = tray_open_settings;
-    host.open_recordings = tray_open_recordings;
-    host.toggle_record = tray_toggle_record;
-    host.toggle_pause = toggle_recording_pause;
-    host.set_auto_level = tray_set_auto_level;
-    host.set_rec_source = tray_set_rec_source;
-    host.select_profile = select_profile;
-    host.quit = tray_quit;
-    show_tray_menu(host);
-}
-
-static bool read_config_stamp(ULONGLONG& mtime, DWORD& size)
-{
-    WIN32_FILE_ATTRIBUTE_DATA fad;
-    if (!GetFileAttributesExW(lighteq_config_path(), GetFileExInfoStandard, &fad))
-        return false;
-    ULARGE_INTEGER t;
-    t.LowPart = fad.ftLastWriteTime.dwLowDateTime;
-    t.HighPart = fad.ftLastWriteTime.dwHighDateTime;
-    mtime = t.QuadPart;
-    size = fad.nFileSizeLow;
-    return true;
-}
-
-static void remember_config_stamp()
-{
-    ULONGLONG mtime = 0;
-    DWORD size = 0;
-    if (read_config_stamp(mtime, size)) {
-        g_config_mtime = mtime;
-        g_config_size = size;
-        g_config_stamp_valid = true;
-    } else {
-        g_config_stamp_valid = false;
-    }
-}
-
-static bool write_engine_config()
-{
-    LightEqConfig out = g_cfg;
-    if (!out.enabled) {
-        bool limiter = out.limiter_enabled;
-        double ceiling = out.limiter_ceiling_db;
-        double release = out.limiter_release_ms;
-        double lookahead = out.limiter_lookahead_ms;
-        out = default_lighteq_config();
-        out.enabled = false;
-        out.limiter_enabled = limiter;
-        out.limiter_ceiling_db = ceiling;
-        out.limiter_release_ms = release;
-        out.limiter_lookahead_ms = lookahead;
-    }
-    bool ok = save_atomic(out);
-    if (ok)
-        remember_config_stamp();
+    KillTimer(g_main_hwnd, TIMER_SAVE);
+    g_save_pending = false;
+    const bool ok = write_engine_config();
+    if (!ok)
+        set_status("The change could not be saved");
     return ok;
 }
 
-static void check_external_config_change(HWND hwnd)
-{
-    if (g_drag_kind != DRAG_NONE || g_save_pending)
-        return;
-    ULONGLONG mtime = 0;
-    DWORD size = 0;
-    if (!read_config_stamp(mtime, size))
-        return;
-    if (g_config_stamp_valid && mtime == g_config_mtime && size == g_config_size)
-        return;
-    LightEqConfig cfg;
-    if (!load_lighteq_config(lighteq_config_path(), &cfg) || cfg.bands.empty())
-        return; // External write may still be in progress.
-    g_cfg = cfg;
-    g_unsaved = false;
-    remember_config_stamp();
-    log_line("config reloaded from disk");
-    update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
-    InvalidateRect(hwnd, nullptr, FALSE);
-}
-
-static void schedule_save(HWND hwnd)
-{
-    g_save_pending = true;
-    SetTimer(hwnd, TIMER_SAVE, 180, nullptr);
-}
-
-static int px(float v)
-{
-    return (int)std::lround(v * g_scale);
-}
-
-static void invalidate_logical(HWND hwnd, int l, int t, int r, int b)
-{
-    RECT rc = { px((float)l), px((float)t), px((float)r), px((float)b) };
-    InvalidateRect(hwnd, &rc, FALSE);
-}
-
-static void invalidate_meter(HWND hwnd)
-{
-    RECT r = { 0, px((float)kMeterCardY - 4), px((float)kClientW),
-               px((float)(kMeterCardY + kMeterCardH + 4)) };
-    InvalidateRect(hwnd, &r, FALSE);
-}
-
-static void update_from_mouse(HWND hwnd, int x, int y)
+void eq_changed()
 {
     g_unsaved = true;
-    if (g_drag_kind == DRAG_PREAMP) {
-        double t = clamp_d((double)(x - kTrackX) / (double)kTrackW, 0.0, 1.0);
-        g_cfg.preamp_db = snap_d(kPreampMin + t * (kPreampMax - kPreampMin), kPreampStep);
-        char buf[96];
-        snprintf(buf, sizeof(buf), "Preamp: %.2f dB", g_cfg.preamp_db);
-        set_status(buf);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        schedule_save(hwnd);
-    } else if (g_drag_kind == DRAG_BASS_GAIN) {
-        double t = clamp_d((double)(x - kTrackX) / (double)kTrackW, 0.0, 1.0);
-        g_cfg.lowshelf_gain_db = snap_d(kBassGainMin + t * (kBassGainMax - kBassGainMin), kBassGainStep);
-        char buf[96];
-        snprintf(buf, sizeof(buf), "Bass gain: %.2f dB", g_cfg.lowshelf_gain_db);
-        set_status(buf);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        schedule_save(hwnd);
-    } else if (g_drag_kind == DRAG_BASS_FREQ) {
-        double t = clamp_d((double)(x - kTrackX) / (double)kTrackW, 0.0, 1.0);
-        g_cfg.lowshelf_fc = snap_d(kBassFreqMin + t * (kBassFreqMax - kBassFreqMin), kBassFreqStep);
-        char buf[96];
-        snprintf(buf, sizeof(buf), "Bass freq: %.0f Hz", g_cfg.lowshelf_fc);
-        set_status(buf);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        schedule_save(hwnd);
-    } else if (g_drag_kind == DRAG_BAND && g_drag_band >= 0 &&
-               g_drag_band < (int)g_cfg.bands.size()) {
-        double gain = band_gain_for_y(y);
-        g_cfg.bands[g_drag_band].gain = gain;
-        char buf[128];
-        snprintf(buf, sizeof(buf), "%.0f Hz: %.1f dB", g_cfg.bands[g_drag_band].freq, gain);
-        set_status(buf);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        schedule_save(hwnd);
-    }
+    g_save_pending = true;
+    SetTimer(g_main_hwnd, TIMER_SAVE, 180, nullptr);
+    repaint();
 }
 
-static Gdiplus::Color gp(COLORREF c, BYTE a = 255)
+void toggle_eq()
 {
-    return Gdiplus::Color(a, GetRValue(c), GetGValue(c), GetBValue(c));
+    g_cfg.enabled = !g_cfg.enabled;
+    save_now();
+    update_tray_icon(g_main_hwnd, g_cfg.enabled, recorder_is_recording());
+    repaint();
 }
 
-static void rounded_path(Gdiplus::GraphicsPath& path, float x, float y, float w, float h, float radius)
+bool auto_clip()
 {
-    float d = radius * 2.0f;
-    if (d > w) d = w;
-    if (d > h) d = h;
-    if (d <= 0.0f) {
-        path.AddRectangle(Gdiplus::RectF(x, y, w, h));
-        return;
-    }
-    path.AddArc(x, y, d, d, 180.0f, 90.0f);
-    path.AddArc(x + w - d, y, d, d, 270.0f, 90.0f);
-    path.AddArc(x + w - d, y + h - d, d, d, 0.0f, 90.0f);
-    path.AddArc(x, y + h - d, d, d, 90.0f, 90.0f);
-    path.CloseFigure();
+    return g_auto_clip;
 }
 
-// Anti-aliased rounded rectangle in logical coordinates.
-static void fill_round(HDC dc, float l, float t, float r, float b, float radius,
-                       COLORREF fill, const COLORREF* border = nullptr)
+void toggle_auto_clip()
 {
-    if (r <= l || b <= t)
-        return;
-    Gdiplus::Graphics g(dc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-    g.ScaleTransform(g_scale, g_scale);
-
-    Gdiplus::GraphicsPath path;
-    rounded_path(path, l, t, r - l, b - t, radius);
-    Gdiplus::SolidBrush brush(gp(fill));
-    g.FillPath(&brush, &path);
-
-    if (border) {
-        Gdiplus::GraphicsPath edge;
-        rounded_path(edge, l + 0.5f, t + 0.5f, r - l - 1.0f, b - t - 1.0f, radius);
-        Gdiplus::Pen pen(gp(*border), 1.0f);
-        g.DrawPath(&pen, &edge);
-    }
+    flip(&g_auto_clip, L"AutoClip");
+    g_clip_last_tick = 0;
+    g_clip_last_reduce = 0;
+    repaint();
 }
 
-static void fill_circle(HDC dc, float cx, float cy, float radius, COLORREF fill,
-                        const COLORREF* border = nullptr)
+void reset_max()
 {
-    fill_round(dc, cx - radius, cy - radius, cx + radius, cy + radius, radius, fill, border);
+    if (g_meter)
+        InterlockedIncrement(&g_meter->max_reset);
 }
 
-static void draw_text(HDC dc, const std::string& s, int x, int y, int w, int h, UINT fmt,
-                      HFONT font, COLORREF color)
+void reset_loudness()
 {
-    std::wstring ws = utf8_to_wide(s);
-    RECT r = { px((float)x), px((float)y), px((float)(x + w)), px((float)(y + h)) };
-    const UINT final_fmt = fmt | DT_NOPREFIX | DT_NOCLIP;
-    if (ui_text_draw(dc, ws, r, final_fmt, font, color))
-        return;
-    HFONT old = (HFONT)SelectObject(dc, font);
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, color);
-    DrawTextW(dc, ws.c_str(), (int)ws.size(), &r, final_fmt);
-    SelectObject(dc, old);
+    if (g_meter)
+        InterlockedIncrement(&g_meter->lufs_reset);
 }
 
-// WinUI-style slider thumb. The inner dot grows on hover and shrinks while pressed.
-static void draw_thumb(HDC dc, float cx, float cy, float radius, bool hover, bool pressed)
+void set_volume(double volume)
 {
-    fill_circle(dc, cx, cy, radius, g_theme.thumb, &g_theme.control_border);
-    float k = pressed ? 0.45f : (hover ? 0.72f : 0.58f);
-    fill_circle(dc, cx, cy, radius * k, g_theme.accent);
-}
-
-static void draw_top_slider(HDC dc, const char* label, double value, double lo, double hi,
-                            int center_y, const char* value_text, int kind,
-                            int label_x, int label_w, int track_x, int track_w,
-                            int value_x, int value_w)
-{
-    draw_text(dc, label, label_x, center_y - 10, label_w, 20,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
-
-    float cy = (float)center_y;
-    fill_round(dc, (float)track_x, cy - 2, (float)(track_x + track_w), cy + 2, 2, g_theme.track);
-
-    float hx = (float)(track_x + clamp_d((value - lo) / (hi - lo), 0.0, 1.0) * track_w);
-    fill_round(dc, (float)track_x, cy - 2, hx, cy + 2, 2, g_theme.accent);
-
-    draw_thumb(dc, hx, cy, 10.0f, g_hover_kind == kind, g_drag_kind == kind);
-
-    draw_text(dc, value_text, value_x, center_y - 10, value_w, 20,
-              DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
-}
-
-static void draw_settings_button(HDC dc)
-{
-    COLORREF fill = g_settings_pressed && g_settings_hover ? g_theme.control_pressed
-                    : g_settings_hover ? g_theme.control_hover : g_theme.control;
-    fill_round(dc, (float)kSettingsL, (float)kSettingsT, (float)kSettingsR, (float)kSettingsB, 4,
-               fill, &g_theme.control_border);
-    draw_text(dc, "More", kSettingsL, kSettingsT, kSettingsR - kSettingsL,
-              kSettingsB - kSettingsT, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-              g_font, g_theme.text);
-}
-
-static void draw_mixer_button(HDC dc)
-{
-    COLORREF fill = g_mixer_pressed && g_mixer_hover ? g_theme.control_pressed
-                    : g_mixer_hover ? g_theme.control_hover : g_theme.control;
-    fill_round(dc, (float)kMixerL, (float)kMixerT, (float)kMixerR, (float)kMixerB, 4,
-               fill, &g_theme.control_border);
-    draw_text(dc, "Mixer", kMixerL, kMixerT, kMixerR - kMixerL, kMixerB - kMixerT,
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+    if (output_set_volume((float)clamp_d(volume, 0.0, 1.0)))
+        g_out.volume = (float)volume;
+    repaint();
 }
 
 static const LightEqMeterShared* mixer_meter()
@@ -2906,7 +1692,7 @@ static bool mixer_set_limiter(const MixerLimiter& l)
     g_cfg.limiter_lookahead_ms = l.lookahead_ms;
     g_cfg.limiter_release_ms = l.release_ms;
     g_unsaved = true;
-    InvalidateRect(g_main_hwnd, nullptr, FALSE);
+    repaint();
     return write_engine_config();
 }
 
@@ -2928,1050 +1714,155 @@ static void open_mixer(HWND hwnd)
     mixer_open(host, g_theme);
 }
 
-static void draw_bypass_button(HDC dc)
+void toggle_mixer()
 {
-    bool enabled = g_cfg.enabled;
-    COLORREF fill, border, text;
-    if (enabled) {
-        fill = g_bypass_pressed && g_bypass_hover ? shade_color(g_theme.green, 0.82f)
-               : g_bypass_hover ? shade_color(g_theme.green, 1.10f) : g_theme.green;
-        border = shade_color(g_theme.green, 0.78f);
-        text = g_theme.on_green;
-    } else {
-        fill = g_bypass_pressed && g_bypass_hover ? g_theme.control_pressed
-               : g_bypass_hover ? g_theme.control_hover : g_theme.control;
-        border = g_theme.control_border;
-        text = g_theme.text;
-    }
-    fill_round(dc, (float)kBypassL, (float)kBypassT, (float)kBypassR, (float)kBypassB, 4,
-               fill, &border);
-
-    // Power symbol (on/off).
-    float cx = (float)(kBypassL + kBypassR) * 0.5f;
-    float cy = (float)(kBypassT + kBypassB) * 0.5f;
-    float r = 6.5f;
-    Gdiplus::Graphics g(dc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-    g.ScaleTransform(g_scale, g_scale);
-    Gdiplus::Pen pen(gp(text), 2.0f);
-    pen.SetStartCap(Gdiplus::LineCapRound);
-    pen.SetEndCap(Gdiplus::LineCapRound);
-    g.DrawArc(&pen, cx - r, cy - r, r * 2.0f, r * 2.0f, -55.0f, 290.0f);
-    g.DrawLine(&pen, cx, cy - r - 1.5f, cx, cy - 0.5f);
+    open_mixer(g_main_hwnd);
 }
 
-static void draw_profile_button(HDC dc)
-{
-    COLORREF fill = g_profile_pressed && g_profile_hover ? g_theme.control_pressed
-                    : g_profile_hover ? g_theme.control_hover : g_theme.control;
-    fill_round(dc, (float)kProfileL, (float)kProfileT, (float)kProfileR, (float)kProfileB, 4,
-               fill, &g_theme.control_border);
-    std::string label = g_profile + (g_unsaved ? " *" : "");
-    draw_text(dc, label, kProfileL + 10, kProfileT, kProfileR - kProfileL - 34,
-              kProfileB - kProfileT, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-              g_font, g_theme.text);
+// ---- Tray ----
 
-    int cx = px((float)(kProfileR - 16));
-    int cy = px((float)((kProfileT + kProfileB) / 2));
-    HPEN pen = CreatePen(PS_SOLID, 1, g_theme.text2);
-    HPEN old = (HPEN)SelectObject(dc, pen);
-    MoveToEx(dc, cx - px(4), cy - px(2), nullptr);
-    LineTo(dc, cx, cy + px(2));
-    LineTo(dc, cx + px(4), cy - px(2));
-    SelectObject(dc, old);
-    DeleteObject(pen);
+static void show_window(HWND hwnd)
+{
+    ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+    SetForegroundWindow(hwnd);
 }
 
-static COLORREF shade_color(COLORREF c, float f)
+static void present_tray_menu(HWND hwnd)
 {
-    int r = (int)(GetRValue(c) * f);
-    int g = (int)(GetGValue(c) * f);
-    int b = (int)(GetBValue(c) * f);
-    if (r > 255) r = 255;
-    if (g > 255) g = 255;
-    if (b > 255) b = 255;
-    return RGB(r, g, b);
-}
-
-static void draw_action_button(HDC dc, int l, int t, int r, int b, const char* text,
-                               COLORREF base, bool hover, bool pressed)
-{
-    COLORREF fill = pressed && hover ? shade_color(base, 0.82f)
-                    : hover ? shade_color(base, 1.10f) : base;
-    COLORREF border = shade_color(base, 0.78f);
-    fill_round(dc, (float)l, (float)t, (float)r, (float)b, 4, fill, &border);
-    COLORREF text_color = g_theme.on_green;
-    draw_text(dc, text, l, t, r - l, b - t, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-              g_font, text_color);
-}
-
-static void draw_save_button(HDC dc)
-{
-    if (!g_unsaved)
-        return;
-    COLORREF base = g_theme.green;
-    COLORREF fill = g_save_pressed && g_save_hover ? shade_color(base, 0.82f)
-                    : g_save_hover ? shade_color(base, 1.10f) : base;
-    fill_round(dc, (float)kSaveL, (float)kSaveT, (float)kSaveR, (float)kSaveB, 4,
-               fill, &g_theme.green);
-    COLORREF icon = g_theme.on_green;
-    float cx = (float)(kSaveL + kSaveR) * 0.5f;
-    float cy = (float)(kSaveT + kSaveB) * 0.5f;
-    float x = cx - 7.0f, y = cy - 7.0f;
-    Gdiplus::Graphics g(dc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-    g.ScaleTransform(g_scale, g_scale);
-    Gdiplus::Pen pen(gp(icon), 1.6f);
-    pen.SetLineJoin(Gdiplus::LineJoinRound);
-    Gdiplus::PointF floppy[5] = {
-        Gdiplus::PointF(x, y), Gdiplus::PointF(x + 10, y),
-        Gdiplus::PointF(x + 14, y + 4), Gdiplus::PointF(x + 14, y + 14),
-        Gdiplus::PointF(x, y + 14)
+    TrayMenuHost host = {};
+    host.hwnd = hwnd;
+    host.flags.update_available = update_available();
+    host.flags.update_version = g_update_latest.c_str();
+    host.flags.eq_enabled = g_cfg.enabled;
+    host.flags.auto_clip = g_auto_clip;
+    host.flags.limiter_enabled = g_cfg.limiter_enabled;
+    host.flags.limiter_ceiling_db = g_cfg.limiter_ceiling_db;
+    host.flags.limiter_release_ms = g_cfg.limiter_release_ms;
+    host.flags.recording = recorder_is_recording();
+    host.flags.paused = recorder_is_paused();
+    host.flags.auto_level = g_rec_auto_level;
+    host.flags.rec_source = g_rec_source;
+    host.profiles = &g_profiles;
+    host.profile = &g_profile;
+    host.show_window = show_window;
+    host.open_update = [](HWND) { open_update_url(); };
+    host.toggle_eq = [](HWND) { toggle_eq(); };
+    host.toggle_clip_guard = [](HWND) { toggle_auto_clip(); };
+    host.set_limiter_enabled = [](HWND, bool on) { g_cfg.limiter_enabled = on; g_unsaved = true; save_now(); repaint(); };
+    host.set_limiter_ceiling = [](HWND, double db) { g_cfg.limiter_ceiling_db = db; g_unsaved = true; save_now(); repaint(); };
+    host.set_limiter_release = [](HWND, double ms) { g_cfg.limiter_release_ms = ms; g_unsaved = true; save_now(); repaint(); };
+    host.open_presets = open_presets_window;
+    host.open_mixer = open_mixer;
+    host.open_settings = [](HWND h) { show_page(PAGE_GENERAL); show_window(h); };
+    host.open_recordings = [](HWND) { open_recordings(); };
+    host.toggle_record = [](HWND h) {
+        if (recorder_is_recording()) {
+            finish_recording(h, true, true);
+            recording_changed();
+        } else {
+            toggle_recording();
+        }
     };
-    g.DrawPolygon(&pen, floppy, 5);
-    g.DrawLine(&pen, x + 4.0f, y, x + 4.0f, y + 5.0f);
-    g.DrawLine(&pen, x + 9.0f, y, x + 9.0f, y + 5.0f);
-    g.DrawLine(&pen, x + 4.0f, y + 5.0f, x + 9.0f, y + 5.0f);
-    g.DrawLine(&pen, x + 3.5f, y + 9.0f, x + 10.5f, y + 9.0f);
+    host.toggle_pause = [](HWND) { toggle_recording_pause(); };
+    host.set_auto_level = [](HWND, bool on) { set_rec_auto_level(on); };
+    host.set_rec_source = [](HWND, int source) { set_rec_source(source); };
+    host.select_profile = select_profile;
+    host.quit = [](HWND h) { g_really_quit = true; DestroyWindow(h); };
+    show_tray_menu(host);
 }
 
-static void draw_ignore_button(HDC dc)
+// ---- config.txt ----
+
+static bool read_config_stamp(ULONGLONG& mtime, DWORD& size)
 {
-    if (!g_unsaved)
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (!GetFileAttributesExW(lighteq_config_path(), GetFileExInfoStandard, &fad))
+        return false;
+    ULARGE_INTEGER t;
+    t.LowPart = fad.ftLastWriteTime.dwLowDateTime;
+    t.HighPart = fad.ftLastWriteTime.dwHighDateTime;
+    mtime = t.QuadPart;
+    size = fad.nFileSizeLow;
+    return true;
+}
+
+static bool write_engine_config()
+{
+    LightEqConfig out = g_cfg;
+    if (!out.enabled) {
+        out = default_lighteq_config();
+        out.enabled = false;
+        out.limiter_enabled = g_cfg.limiter_enabled;
+        out.limiter_ceiling_db = g_cfg.limiter_ceiling_db;
+        out.limiter_release_ms = g_cfg.limiter_release_ms;
+        out.limiter_lookahead_ms = g_cfg.limiter_lookahead_ms;
+    }
+    const bool ok = save_atomic(out);
+    if (ok)
+        g_config_stamp_valid = read_config_stamp(g_config_mtime, g_config_size);
+    return ok;
+}
+
+static void check_external_config_change(HWND hwnd)
+{
+    if (g_down || g_save_pending)
         return;
-    COLORREF base = g_theme.red;
-    COLORREF fill = g_ignore_pressed && g_ignore_hover ? shade_color(base, 0.82f)
-                    : g_ignore_hover ? shade_color(base, 1.10f) : base;
-    fill_round(dc, (float)kIgnoreL, (float)kIgnoreT, (float)kIgnoreR, (float)kIgnoreB, 4,
-               fill, &g_theme.red);
-    COLORREF icon = g_theme.on_green;
-    float cx = (float)(kIgnoreL + kIgnoreR) * 0.5f;
-    float cy = (float)(kIgnoreT + kIgnoreB) * 0.5f;
-    Gdiplus::Graphics g(dc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-    g.ScaleTransform(g_scale, g_scale);
-    Gdiplus::Pen pen(gp(icon), 2.0f);
-    pen.SetStartCap(Gdiplus::LineCapRound);
-    pen.SetEndCap(Gdiplus::LineCapRound);
-    g.DrawLine(&pen, cx - 5.5f, cy - 5.5f, cx + 5.5f, cy + 5.5f);
-    g.DrawLine(&pen, cx + 5.5f, cy - 5.5f, cx - 5.5f, cy + 5.5f);
+    ULONGLONG mtime = 0;
+    DWORD size = 0;
+    if (!read_config_stamp(mtime, size) ||
+        (g_config_stamp_valid && mtime == g_config_mtime && size == g_config_size))
+        return;
+    LightEqConfig cfg;
+    if (!load_lighteq_config(lighteq_config_path(), &cfg) || cfg.bands.empty())
+        return; // External write may still be in progress.
+    g_cfg = cfg;
+    g_unsaved = false;
+    g_config_stamp_valid = read_config_stamp(g_config_mtime, g_config_size);
+    log_line("config reloaded from disk");
+    update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
+    repaint();
 }
 
-
-
-static void paint_prompt_button(HDC dc, int l, int t, int r, int b, const char* text,
-                                bool hover, bool pressed)
+static void paint_prompt_button(HDC dc, int l, int t, int r, int b, const char* text, bool hover, bool pressed)
 {
-    COLORREF fill = pressed ? g_theme.control_pressed
-                    : hover ? g_theme.control_hover : g_theme.control;
-    fill_round(dc, (float)l, (float)t, (float)r, (float)b, 4, fill, &g_theme.control_border);
-    draw_text(dc, text, l, t, r - l, b - t, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-              g_font, g_theme.text);
+    draw_plain_button(dc, l, t, r, b, text, hover || pressed, pressed, false);
 }
 
 static void paint_prompt(HDC dc, PromptState* st)
 {
     fill_round(dc, 0, 0, 420, 150, 0, g_theme.bg);
-    fill_round(dc, 10, 10, 410, 140, 8, g_theme.card, &g_theme.card_border);
+    fill_panel(dc, 10, 10, 410, 140, (float)g_theme.radius, g_theme.card, g_theme.card2, &g_theme.card_border, Relief::Raised);
     if (!st)
         return;
     if (st->input) {
-        draw_text(dc, st->label, 26, 22, 358, 18, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-                  g_small_font, g_theme.text2);
-        fill_round(dc, 26, 46, 384, 80, 4, g_theme.control, &g_theme.control_border);
+        draw_text(dc, st->label, 26, 22, 358, 18, DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+        fill_round(dc, 26, 46, 394, 80, (float)g_theme.radius_in, g_theme.control, &g_theme.mark);
     } else {
         RECT calc = { 0, 0, px(358), 0 };
         HFONT old = (HFONT)SelectObject(dc, g_font);
         DrawTextA(dc, st->label, -1, &calc, DT_CENTER | DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
         SelectObject(dc, old);
-        int th = (int)std::lround((calc.bottom - calc.top) / g_scale);
-        if (th < 18)
-            th = 18;
-        int y = 16 + (76 - th) / 2;
-        draw_text(dc, st->label, 26, y, 358, th + 4, DT_CENTER | DT_WORDBREAK,
-                  g_font, g_theme.text);
+        const int th = std::max(18, (int)std::lround((calc.bottom - calc.top) / g_scale));
+        draw_text(dc, st->label, 26, 16 + (76 - th) / 2, 368, th + 4, DT_CENTER | DT_WORDBREAK, g_font, g_theme.text);
     }
     if (st->alert) {
         paint_prompt_button(dc, 168, 98, 252, 128, st->ok_text, st->hover_ok, st->pressed_ok);
     } else {
         paint_prompt_button(dc, 206, 98, 290, 128, st->ok_text, st->hover_ok, st->pressed_ok);
-        paint_prompt_button(dc, 300, 98, 384, 128, st->cancel_text, st->hover_cancel,
-                            st->pressed_cancel);
+        paint_prompt_button(dc, 300, 98, 384, 128, st->cancel_text, st->hover_cancel, st->pressed_cancel);
     }
 }
 
-static void draw_band_card(HDC dc)
-{
-    static const int marks[] = { 30, 15, 0, -15, -30 };
-    for (int i = 0; i < 5; i++) {
-        int y = (int)std::lround(band_y_for_gain((double)marks[i]));
-        char buf[16];
-        snprintf(buf, sizeof(buf), marks[i] > 0 ? "+%d" : "%d", marks[i]);
-        draw_text(dc, buf, kCardX + 10, y - 8, 30, 16, DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
-                  g_small_font, g_theme.text2);
-        fill_round(dc, (float)kBandLeft, (float)y, (float)kBandRight, (float)y + 1, 0,
-                   marks[i] == 0 ? g_theme.control_border : g_theme.grid);
-    }
-    draw_text(dc, "dB", kCardX + 10, kValuesY, 30, 16, DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
-              g_small_font, g_theme.text2);
-    draw_text(dc, "Hz", kCardX + 10, kFreqLabelY, 30, 16, DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
-              g_small_font, g_theme.text2);
+// ---- Theme, title bar and DPI ----
 
-    int count = (int)g_cfg.bands.size();
-    if (count <= 0)
-        return;
-    float col_w = band_col_width();
-    float radius = col_w / 2.0f - 4.0f;
-    if (radius > 9.0f) radius = 9.0f;
-    if (radius < 4.0f) radius = 4.0f;
-    float y0 = band_y_for_gain(0.0);
-    int active = g_drag_kind == DRAG_BAND ? g_drag_band
-                 : (g_hover_kind == DRAG_BAND ? g_hover_band : -1);
-    int label_w = (int)col_w + 6;
-
-    for (int i = 0; i < count; i++) {
-        float cx = band_center_x(i);
-        int icx = (int)std::lround(cx);
-        float cy = band_y_for_gain(clamp_d(g_cfg.bands[i].gain, kBandMin, kBandMax));
-        bool is_active = i == active;
-
-        if (is_active)
-            fill_round(dc, cx - col_w / 2, (float)kValuesY - 4, cx + col_w / 2,
-                       (float)kFreqLabelY + 20, 6, g_theme.column_hover);
-
-        fill_round(dc, cx - 2, (float)kFaderTop, cx + 2, (float)kFaderBottom, 2, g_theme.track);
-        fill_round(dc, cx - 2, cy < y0 ? cy : y0, cx + 2, cy < y0 ? y0 : cy, 2, g_theme.accent);
-        draw_thumb(dc, cx, cy, radius, is_active, is_active && g_drag_kind == DRAG_BAND);
-
-        std::string g = gain_label(g_cfg.bands[i].gain);
-        if (g_cfg.bands[i].gain >= 0.05)
-            g = "+" + g;
-        draw_text(dc, g, icx - label_w / 2, kValuesY, label_w, 16,
-                  DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_small_font,
-                  is_active ? g_theme.accent : g_theme.text);
-        draw_text(dc, freq_label(g_cfg.bands[i].freq), icx - label_w / 2, kFreqLabelY, label_w, 16,
-                  DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_small_font,
-                  is_active ? g_theme.accent : g_theme.text2);
-    }
-}
-
-static const char* const kMeterTicks[5] = { "-60", "-45", "-30", "-15", "0 dBFS" };
-
-// Map peak amplitude to a -60..0 dBFS bar so the bar reflects perceived level.
-static float meter_bar_fraction(float peak)
-{
-    if (peak <= 1e-5f)
-        return 0.0f;
-    float db = 20.0f * std::log10(peak);
-    if (db <= -60.0f)
-        return 0.0f;
-    if (db >= 0.0f)
-        return 1.0f;
-    return (db + 60.0f) / 60.0f;
-}
-
-static void draw_meter(HDC dc)
-{
-    draw_mixer_button(dc);
-    if (g_cfg.limiter_enabled) {
-        char gr_buf[40];
-        snprintf(gr_buf, sizeof(gr_buf), "GR %.1f dB", g_limiter_gr_db);
-        draw_text(dc, gr_buf, kMixerL, kMeterCardY + 60, kMixerR - kMixerL, 18,
-                  DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    }
-
-    float peaks[2] = { g_disp_l, g_disp_r };
-    float num_peaks[2] = { g_num_l, g_num_r };
-    float max_peaks[2] = { 0.0f, 0.0f };
-    bool clip = false;
-    if (g_meter) {
-        LONG ct = InterlockedCompareExchange(&g_meter->clip_tick, 0, 0);
-        if (ct != 0) {
-            LONG diff = (LONG)(GetTickCount() - (DWORD)ct);
-            if (diff >= 0 && diff < 1500)
-                clip = true;
-        }
-        max_peaks[0] = leqm_bits_to_float(InterlockedCompareExchange(&g_meter->max_l_bits, 0, 0));
-        max_peaks[1] = leqm_bits_to_float(InterlockedCompareExchange(&g_meter->max_r_bits, 0, 0));
-    }
-
-    const int live_x = kMeterBarL + kMeterBarW + 16;
-    const int max_x = live_x + 80;
-    draw_text(dc, "Live", live_x, kMeterCardY + 3, 76, 14,
-              DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    draw_text(dc, "Max", max_x, kMeterCardY + 3, 76, 14,
-              DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-
-    for (int r = 0; r < 2; r++) {
-        int by = r == 0 ? kMeterBarY1 : kMeterBarY2;
-        draw_text(dc, r == 0 ? "L" : "R", kMeterBarL - 28, by - 6, 18, 18,
-                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-
-        fill_round(dc, (float)kMeterBarL, (float)by, (float)(kMeterBarL + kMeterBarW),
-                   (float)(by + kMeterBarH), 3, g_theme.track);
-
-        float peak = peaks[r];
-        float frac = meter_bar_fraction(peak);
-        float w = frac * kMeterBarW;
-        if (w > 4) {
-            float db = peak > 1e-6f ? 20.0f * std::log10(peak) : -200.0f;
-            COLORREF color = peak >= 1.0f ? g_theme.red
-                             : (db > -3.0f ? g_theme.yellow : g_theme.green);
-            fill_round(dc, (float)kMeterBarL, (float)by, kMeterBarL + w,
-                       (float)(by + kMeterBarH), 3, color);
-        }
-
-        char live_buf[64];
-        float live_peak = num_peaks[r];
-        if (live_peak <= 1e-5f)
-            snprintf(live_buf, sizeof(live_buf), "-inf dBFS");
-        else {
-            float db = 20.0f * std::log10(live_peak);
-            snprintf(live_buf, sizeof(live_buf), db >= 0.0f ? "+%.1f dBFS" : "%.1f dBFS", db);
-        }
-        draw_text(dc, live_buf, live_x, by - 6, 76, 18,
-                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font,
-                  live_peak >= 1.0f ? g_theme.red : g_theme.text);
-
-        char max_buf[64];
-        float max_peak = max_peaks[r];
-        if (max_peak <= 1e-5f)
-            snprintf(max_buf, sizeof(max_buf), "-inf dBFS");
-        else {
-            float db = 20.0f * std::log10(max_peak);
-            snprintf(max_buf, sizeof(max_buf), db >= 0.0f ? "+%.1f dBFS" : "%.1f dBFS", db);
-        }
-        draw_text(dc, max_buf, max_x, by - 6, 76, 18,
-                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font,
-                  max_peak >= 1.0f ? g_theme.red : g_theme.accent);
-    }
-
-    // Bar scale is -60..0 dBFS with evenly spaced 15 dB ticks.
-    for (int i = 0; i < 5; i++) {
-        int cx = kMeterBarL + (kMeterBarW * i) / 4;
-        draw_text(dc, kMeterTicks[i], cx - 30, 568, 60, 16,
-                  DT_CENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    }
-
-    COLORREF clip_fill, clip_border, clip_text;
-    if (clip) {
-        clip_fill = g_theme.red;
-        clip_border = shade_color(g_theme.red, 0.78f);
-        clip_text = g_theme.on_green;
-    } else if (g_clip_guard) {
-        clip_fill = g_clip_pressed ? shade_color(g_theme.green, 0.82f)
-                    : g_clip_hover ? shade_color(g_theme.green, 1.10f) : g_theme.green;
-        clip_border = shade_color(g_theme.green, 0.78f);
-        clip_text = g_theme.on_green;
-    } else {
-        clip_fill = g_clip_pressed ? g_theme.control_pressed
-                    : g_clip_hover ? g_theme.control_hover : g_theme.control;
-        clip_border = g_theme.control_border;
-        clip_text = g_theme.text2;
-    }
-    fill_round(dc, 880, 536, 928, 564, 4, clip_fill, &clip_border);
-    draw_text(dc, "CLIP", 880, 536, 48, 28, DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_small_font,
-              clip_text);
-}
-
-static void draw_card(HDC dc, int y, int h)
-{
-    fill_round(dc, (float)kCardX, (float)y, (float)(kCardX + kCardW), (float)(y + h), 8,
-               g_theme.card, &g_theme.card_border);
-}
-
-static void draw_card_rect(HDC dc, int x, int y, int w, int h)
-{
-    fill_round(dc, (float)x, (float)y, (float)(x + w), (float)(y + h), 8,
-               g_theme.card, &g_theme.card_border);
-}
-
-static const int kSettingIds[kSetRowCount] = {
-    SETTINGS_ID_REALTEK_POPUP,
-    SETTINGS_ID_MPO,
-    SETTINGS_ID_STARTUP,
-    SETTINGS_ID_CLOSE_TRAY,
-    SETTINGS_ID_TOPMOST,
-    SETTINGS_ID_START_MIN,
-    SETTINGS_ID_REMEMBER_POS,
-    SETTINGS_ID_UPDATE_AUTO
-};
-
-static const char* kSettingLabels[kSetRowCount] = {
-    "Disable front panel popup dialog",
-    "Disable MPO (Multi-Plane Overlay)",
-    "Start with Windows (minimized)",
-    "Minimize to tray on close",
-    "Always on top",
-    "Start minimized to tray",
-    "Remember window position",
-    "Check for updates automatically"
-};
-
-static const char* kSettingDescs[kSetRowCount] = {
-    "Realtek audio: keep front and rear outputs active without the jack popup.",
-    "Sets Dwm OverlayTestMode = 5. Restart Windows to apply.",
-    "Launch LightAPO to the system tray when you sign in.",
-    "Closing the window keeps LightAPO running in the tray.",
-    "Keep the LightAPO window above other windows.",
-    "Open LightAPO hidden in the tray on every launch.",
-    "Restore the last window position when LightAPO opens.",
-    "Check GitHub Releases once a day and notify when a newer version is available."
-};
-
-static void draw_switch(HDC dc, int x, int y, bool on, bool disabled)
-{
-    COLORREF track = disabled ? g_theme.track : (on ? g_theme.accent : g_theme.track);
-    COLORREF border = disabled ? g_theme.control_border
-                               : (on ? g_theme.accent : g_theme.mark);
-    fill_round(dc, (float)x, (float)y, (float)(x + 40), (float)(y + 20), 10, track, &border);
-    float cx = (on && !disabled) ? (float)(x + 30) : (float)(x + 10);
-    float cy = (float)(y + 10);
-    fill_round(dc, cx - 6, cy - 6, cx + 6, cy + 6, 6,
-               disabled ? g_theme.mark : on ? g_theme.on_accent : g_theme.text2, nullptr);
-}
-
-static void draw_plain_button(HDC dc, int l, int t, int r, int b, const char* text,
-                              bool hover, bool pressed, bool disabled)
-{
-    COLORREF fill = disabled ? g_theme.control
-                    : (pressed && hover ? g_theme.control_pressed
-                       : hover ? g_theme.control_hover : g_theme.control);
-    fill_round(dc, (float)l, (float)t, (float)r, (float)b, 4, fill, &g_theme.control_border);
-    draw_text(dc, text, l, t, r - l, b - t, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-              g_font, disabled ? g_theme.text2 : g_theme.text);
-}
-
-static void draw_chevron(HDC dc, int cx, int cy, bool up)
-{
-    int d = up ? 2 : -2;
-    int dy1 = px((float)(cy + d * 2));
-    int dy2 = px((float)(cy - d * 2));
-    HPEN pen = CreatePen(PS_SOLID, 1, g_theme.text2);
-    HPEN old = (HPEN)SelectObject(dc, pen);
-    MoveToEx(dc, px((float)(cx - 4)), dy1, nullptr);
-    LineTo(dc, px((float)cx), dy2);
-    LineTo(dc, px((float)(cx + 4)), dy1);
-    SelectObject(dc, old);
-    DeleteObject(pen);
-}
-
-static void paint_page_header(HDC dc, const char* title)
-{
-    draw_card_rect(dc, kCardX, kHeaderCardY, kCardW, kHeaderCardH);
-    draw_text(dc, title, kCardX + 16, 16, kBackL - (kCardX + 16) - 8, 32,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_header_font, g_theme.text);
-    draw_text(dc, g_status, kCardX + 16, 47, kBackL - (kCardX + 16) - 8, 14,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-
-    COLORREF back_fill = g_back_pressed && g_back_hover ? g_theme.control_pressed
-                         : g_back_hover ? g_theme.control_hover : g_theme.control;
-    fill_round(dc, (float)kBackL, (float)kBackT, (float)kBackR, (float)kBackB, 4,
-               back_fill, &g_theme.control_border);
-    draw_text(dc, "Back", kBackL, kBackT, kBackR - kBackL, kBackB - kBackT,
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
-}
-
-static void paint_settings(HDC dc)
-{
-    paint_page_header(dc, "More");
-
-    // Audio driver info card with shortcuts to the Realtek pages.
-    draw_card_rect(dc, kCardX, kDriverCardY, kCardW, kDriverCardH);
-    draw_text(dc, "Audio driver", 44, kDriverCardY + 8, 300, 16,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    if (g_realtek_detected) {
-        draw_text(dc, g_driver_name, 44, kDriverCardY + 24, 548, 22,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font, g_theme.text);
-        draw_text(dc, "Version " + g_driver_version, 44, kDriverCardY + 48, 548, 16,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    } else {
-        draw_text(dc, "No Realtek audio driver detected", 44, kDriverCardY + 30, 548, 22,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text2);
-    }
-    draw_plain_button(dc, kMicNavL, kMicNavT, kMicNavR, kMicNavB, "Microphone",
-                      g_mic_nav_hover, g_mic_nav_pressed, false);
-    draw_plain_button(dc, kConnNavL, kConnNavT, kConnNavR, kConnNavB, "Connectors",
-                      g_conn_nav_hover, g_conn_nav_pressed, false);
-
-    draw_card_rect(dc, kCardX, kSetCardY, kCardW, kSetCardH);
-    for (int i = 0; i < kSetRowCount; i++) {
-        int ry = kSetRowY + i * kSetRowH;
-        int id = kSettingIds[i];
-        bool on = setting_is_on(id);
-        bool disabled = (id == SETTINGS_ID_REALTEK_POPUP && !g_realtek_detected);
-        if (g_hover_setting == i || g_pressed_setting == i) {
-            fill_round(dc, (float)kSetRowX, (float)(ry + 2),
-                       (float)(kSetRowX + kSetRowW), (float)(ry + kSetRowH - 2),
-                       6, g_theme.control_hover);
-        }
-        COLORREF label_color = disabled ? g_theme.text2 : g_theme.text;
-        const char* desc = kSettingDescs[i];
-        if (disabled)
-            desc = "Realtek audio driver not detected.";
-        draw_text(dc, kSettingLabels[i], 44, ry + 7, 800, 20,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, label_color);
-        draw_text(dc, desc, 44, ry + 27, 800, 18,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-
-        draw_switch(dc, 880, ry + 18, on, disabled);
-
-        if (i < kSetRowCount - 1) {
-            fill_round(dc, 44, (float)(ry + kSetRowH - 1), 920, (float)(ry + kSetRowH),
-                       0, g_theme.card_border);
-        }
-    }
-
-    // Updates card: current version, last result and manual check / release link.
-    draw_card_rect(dc, kCardX, kUpdateCardY, kCardW, kUpdateCardH);
-    draw_text(dc, "Updates", 44, kUpdateCardY + 8, 300, 16,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-
-    bool available = update_available();
-    bool checking = g_update_checking;
-    std::string status_line;
-    std::string hint_line;
-    COLORREF status_color = g_theme.text;
-    if (available) {
-        status_line = "Update available: v" + g_update_latest;
-        status_color = g_theme.green;
-        hint_line = "Installed v" LIGHTAPO_VERSION_ANSI
-                    ". Open the release page to download and install the new version.";
-    } else if (checking) {
-        status_line = "Checking for updates...";
-        status_color = g_theme.text2;
-        hint_line = "Installed v" LIGHTAPO_VERSION_ANSI ". Contacting GitHub Releases.";
-    } else if (g_update_error) {
-        status_line = "Could not check for updates";
-        status_color = g_theme.text2;
-        hint_line = "Installed v" LIGHTAPO_VERSION_ANSI
-                    ". Check your internet connection and try again.";
-    } else if (g_update_checked) {
-        status_line = "You're up to date";
-        status_color = g_theme.text2;
-        hint_line = "Installed v" LIGHTAPO_VERSION_ANSI
-                    ". Checks GitHub Releases once a day. No personal data is sent.";
-    } else {
-        status_line = "Not checked yet";
-        status_color = g_theme.text2;
-        hint_line = "Installed v" LIGHTAPO_VERSION_ANSI
-                    ". Checks GitHub Releases once a day. No personal data is sent.";
-    }
-    draw_text(dc, status_line.c_str(), 44, kUpdateCardY + 25, 690, 22,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font, status_color);
-    draw_text(dc, hint_line.c_str(), 44, kUpdateCardY + 51, 690, 16,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font,
-              g_theme.text2);
-
-    const char* btn_label = available ? "Update now" : (checking ? "Checking..." : "Check now");
-    draw_plain_button(dc, kUpdateBtnL, kUpdateBtnT, kUpdateBtnR, kUpdateBtnB, btn_label,
-                      g_update_btn_hover, g_update_btn_pressed, checking);
-
-    draw_card_rect(dc, kCardX, kDiagCardY, kCardW, kDiagCardH);
-    draw_text(dc, "Diagnostics", 44, kDiagCardY + 33, 118, 22,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
-    draw_text(dc, "Copy a system report to paste into bug reports.", 168, kDiagCardY + 33, 586, 22,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font,
-              g_theme.text2);
-    draw_plain_button(dc, kDiagBtnL, kDiagBtnT, kDiagBtnR, kDiagBtnB, "Copy report",
-                      g_diag_btn_hover, g_diag_btn_pressed, false);
-}
-
-static void paint_microphone(HDC dc)
-{
-    paint_page_header(dc, "Microphone");
-    if (!g_mic_available) {
-        draw_card_rect(dc, kCardX, kDriverCardY, kCardW, 180);
-        draw_text(dc, "No Realtek microphone detected", 44, kDriverCardY + 30, 840, 24,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text2);
-        draw_text(dc, "A compatible Realtek audio driver is required.", 44,
-                  kDriverCardY + 60, 840, 18,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-        return;
-    }
-
-    // Main volume, mute and microphone boost.
-    draw_card_rect(dc, kCardX, kMicVolCardY, kCardW, kMicVolCardH);
-    draw_text(dc, "Main Volume", 44, kMicVolCardY + 10, 300, 20,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
-    char buf[64];
-    snprintf(buf, sizeof(buf), "%.0f%%", g_mic_volume * 100.0f);
-    draw_text(dc, buf, 700, kMicVolCardY + 10, 120, 20,
-              DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
-
-    float cy = (float)kMicVolY;
-    fill_round(dc, (float)kMicVolTrackL, cy - 2, (float)kMicVolTrackR, cy + 2, 2, g_theme.track);
-    float hx = (float)(kMicVolTrackL + clamp_d(g_mic_volume, 0.0, 1.0) * (kMicVolTrackR - kMicVolTrackL));
-    fill_round(dc, (float)kMicVolTrackL, cy - 2, hx, cy + 2, 2, g_theme.accent);
-    draw_thumb(dc, hx, cy, 9.0f, g_mic_hover == MIC_CTL_VOLUME || g_mic_dragging_volume,
-               g_mic_pressed == MIC_CTL_VOLUME || g_mic_dragging_volume);
-
-    if (g_mic_hover == MIC_CTL_MUTE || g_mic_pressed == MIC_CTL_MUTE) {
-        fill_round(dc, (float)(kMicMuteL - 6), (float)(kMicVolY - 15),
-                   (float)(kMicMuteR), (float)(kMicVolY + 15), 4, g_theme.control_hover);
-    }
-    int cbx = kMicMuteL, cby = kMicVolY - 9;
-    fill_round(dc, (float)cbx, (float)cby, (float)(cbx + 18), (float)(cby + 18), 3,
-               g_mic_muted ? g_theme.accent : g_theme.control,
-               g_mic_muted ? &g_theme.accent : &g_theme.mark);
-    if (g_mic_muted) {
-        HPEN pen = CreatePen(PS_SOLID, 2, g_theme.on_accent);
-        HPEN old = (HPEN)SelectObject(dc, pen);
-        MoveToEx(dc, px((float)(cbx + 4)), px((float)(cby + 9)), nullptr);
-        LineTo(dc, px((float)(cbx + 8)), px((float)(cby + 13)));
-        LineTo(dc, px((float)(cbx + 15)), px((float)(cby + 5)));
-        SelectObject(dc, old);
-        DeleteObject(pen);
-    }
-    draw_text(dc, "Mute", kMicMuteL + 26, kMicVolY - 12, 60, 24,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
-
-    draw_text(dc, "Microphone Boost", 44, kMicBoostT + 8, 170, 20,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
-    fill_round(dc, (float)kMicBoostL, (float)kMicBoostT, (float)kMicBoostR, (float)kMicBoostB, 4,
-               g_theme.control, &g_theme.control_border);
-    if (g_mic_boost_ok) {
-        if (g_mic_boost_db >= 0.0f)
-            snprintf(buf, sizeof(buf), "+%.0f dB", g_mic_boost_db);
-        else
-            snprintf(buf, sizeof(buf), "%.0f dB", g_mic_boost_db);
-    } else {
-        snprintf(buf, sizeof(buf), "-- dB");
-    }
-    int btn_x = kMicBoostR - 28;
-    draw_text(dc, buf, kMicBoostL + 6, kMicBoostT, btn_x - kMicBoostL - 12,
-              kMicBoostB - kMicBoostT, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-              g_font, g_mic_boost_ok ? g_theme.text : g_theme.text2);
-    fill_round(dc, (float)btn_x, (float)(kMicBoostT + 3), (float)(btn_x + 1),
-               (float)(kMicBoostB - 3), 0, g_theme.card_border);
-    int up_h = (kMicBoostB - kMicBoostT) / 2;
-    if (g_mic_hover == MIC_CTL_BOOST_UP || g_mic_pressed == MIC_CTL_BOOST_UP)
-        fill_round(dc, (float)(btn_x + 2), (float)(kMicBoostT + 2), (float)(kMicBoostR - 2),
-                   (float)(kMicBoostT + up_h), 3, g_theme.control_hover);
-    if (g_mic_hover == MIC_CTL_BOOST_DOWN || g_mic_pressed == MIC_CTL_BOOST_DOWN)
-        fill_round(dc, (float)(btn_x + 2), (float)(kMicBoostT + up_h), (float)(kMicBoostR - 2),
-                   (float)(kMicBoostB - 2), 3, g_theme.control_hover);
-    draw_chevron(dc, btn_x + 14, kMicBoostT + up_h / 2, true);
-    draw_chevron(dc, btn_x + 14, kMicBoostT + up_h + up_h / 2, false);
-
-    // Microphone effects.
-    draw_card_rect(dc, kCardX, kMicFxCardY, kCardW, kMicFxCardH);
-    draw_text(dc, "Microphone Effects", 44, kMicFxCardY + 10, 400, 22,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
-
-    struct EffectRow { int top; const char* label; const char* desc; bool on; bool available; int ctl; };
-    EffectRow rows[2] = {
-        { kMicNsRowT, "Noise suppression",
-          "Reduces ambient stationary noise while recording.", g_mic_ns, g_mic_ns_ok, MIC_CTL_NS },
-        { kMicAecRowT, "Acoustic Echo Cancellation (AEC)",
-          "Removes speaker echo picked up by the microphone.", g_mic_aec, g_mic_aec_ok, MIC_CTL_AEC }
-    };
-    for (int i = 0; i < 2; i++) {
-        const EffectRow& row = rows[i];
-        if (g_mic_hover == row.ctl || g_mic_pressed == row.ctl) {
-            fill_round(dc, 28, (float)(row.top + 2), 932, (float)(row.top + kMicRowH - 2),
-                       6, g_theme.control_hover);
-        }
-        draw_text(dc, row.label, 44, row.top + 4, 800, 20,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font,
-                  row.available ? g_theme.text : g_theme.text2);
-        draw_text(dc, row.desc, 44, row.top + 24, 800, 18,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-        draw_switch(dc, kMicToggleX, row.top + 12, row.on, !row.available);
-    }
-    draw_text(dc, "The function will become valid starting from the next recording.", 44,
-              kMicAecRowT + 52, 800, 16,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-
-    // Default format.
-    draw_card_rect(dc, kCardX, kMicFmtCardY, kCardW, kMicFmtCardH);
-    draw_text(dc, "Default Format", 44, kMicFmtCardY + 10, 400, 22,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
-    draw_text(dc, "Select the sample rate and bit depth to be used when running in shared mode.",
-              44, kMicFmtCardY + 34, 840, 18,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    bool fmt_hover = (g_mic_hover == MIC_CTL_FORMAT || g_mic_hover == MIC_CTL_RESET) && g_mic_format_ok;
-    (void)fmt_hover;
-    bool f_hover = g_mic_hover == MIC_CTL_FORMAT && g_mic_format_ok;
-    bool f_pressed = g_mic_pressed == MIC_CTL_FORMAT && g_mic_format_ok;
-    COLORREF f_fill = !g_mic_format_ok ? g_theme.control
-                      : (f_pressed && f_hover ? g_theme.control_pressed
-                         : f_hover ? g_theme.control_hover : g_theme.control);
-    fill_round(dc, (float)kMicFmtFieldL, (float)kMicFmtFieldT, (float)kMicFmtFieldR,
-               (float)kMicFmtFieldB, 4, f_fill, &g_theme.control_border);
-    std::string fmt_label = g_mic_format_ok ? mic_format_label(g_mic_format) : "--";
-    draw_text(dc, fmt_label, kMicFmtFieldL + 12, kMicFmtFieldT,
-              kMicFmtFieldR - kMicFmtFieldL - 42, kMicFmtFieldB - kMicFmtFieldT,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font,
-              g_mic_format_ok ? g_theme.text : g_theme.text2);
-    draw_chevron(dc, kMicFmtFieldR - 18, (kMicFmtFieldT + kMicFmtFieldB) / 2, false);
-    draw_plain_button(dc, kMicFmtResetL, kMicFmtFieldT, kMicFmtResetR, kMicFmtFieldB,
-                      "Reset", g_mic_hover == MIC_CTL_RESET, g_mic_pressed == MIC_CTL_RESET,
-                      !g_mic_format_ok);
-}
-
-static COLORREF connector_role_color(const RtkJackPin& pin)
-{
-    (void)pin;
-    switch (pin.role) {
-    case 0: return RGB(34, 184, 255);
-    case 1: return RGB(255, 92, 168);
-    case 2:
-    case 4: return RGB(34, 232, 122);
-    case 5: return RGB(80, 90, 116);
-    case 6: return RGB(255, 152, 32);
-    case 7: return RGB(155, 168, 192);
-    default: return RGB(127, 139, 176);
-    }
-}
-
-static void paint_connectors(HDC dc)
-{
-    paint_page_header(dc, "Connectors");
-
-    // Connector settings toggle.
-    draw_card_rect(dc, kCardX, kConnPopupCardY, kCardW, kConnPopupCardH);
-    if (g_conn_hover == CONN_CTL_POPUP || g_conn_pressed == CONN_CTL_POPUP) {
-        fill_round(dc, (float)kSetRowX, (float)(kConnPopupCardY + 2),
-                   (float)(kSetRowX + kSetRowW), (float)(kConnPopupCardY + kConnPopupCardH - 2),
-                   6, g_theme.control_hover);
-    }
-    draw_text(dc, "Connector Settings", 44, kConnPopupCardY + 8, 300, 16,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    draw_text(dc, "Disable front panel popup dialog", 44, kConnPopupCardY + 26, 760, 20,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font,
-              g_realtek_detected ? g_theme.text : g_theme.text2);
-    draw_text(dc, "Keep front and rear outputs active without the jack popup.", 44,
-              kConnPopupCardY + 48, 760, 16,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    draw_switch(dc, 880, kConnPopupCardY + 30, g_conn_popup_disabled, !g_realtek_detected);
-
-    // Connector retasking.
-    draw_card_rect(dc, kCardX, kConnRetaskCardY, kCardW, kConnRetaskCardH);
-    draw_text(dc, "Connector Retasking", 44, kConnRetaskCardY + 8, 400, 22,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
-    draw_text(dc, "Back Panel", 44, kConnRetaskCardY + 36, 300, 16,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    draw_text(dc, "Front Panel", 480, kConnRetaskCardY + 36, 300, 16,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    if (g_conn_pins.empty()) {
-        const char* msg = g_realtek_detected
-            ? "Jack information is unavailable on this audio driver"
-            : "No Realtek audio driver detected";
-        draw_text(dc, msg, 44, kConnRetaskCardY + 72, 840, 20,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text2);
-    }
-    for (int i = 0; i < (int)g_conn_pins.size(); i++) {
-        int l = 0, t = 0, r = 0, b = 0;
-        if (!connector_jack_rect(i, &l, &t, &r, &b))
-            continue;
-        int ctl = CONN_CTL_JACK_BASE + i;
-        if (g_conn_hover == ctl || g_conn_pressed == ctl)
-            fill_round(dc, (float)l, (float)t, (float)r, (float)b, 4, g_theme.control_hover);
-        int cy = (t + b) / 2;
-        fill_circle(dc, (float)(l + 18), (float)cy, 6.0f, connector_role_color(g_conn_pins[i]),
-                    &g_theme.control_border);
-        draw_text(dc, rtk_role_name(g_conn_pins[i].role), l + 34, t, r - l - 60, b - t,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
-        draw_chevron(dc, r - 18, cy, false);
-    }
-
-    // Recording device mode.
-    draw_card_rect(dc, kCardX, kConnRecCardY, kCardW, kConnRecCardH);
-    draw_text(dc, "Recording Device", 44, kConnRecCardY + 10, 400, 22,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
-    struct RecOption { int top; bool selected; int ctl; const char* label; };
-    RecOption opts[2] = {
-        { kConnRecTieT, !g_conn_rec_separate, CONN_CTL_REC_TIE,
-          "Tie up same type of input jacks, i.e. line-in or microphone, as an input device." },
-        { kConnRecSepT, g_conn_rec_separate, CONN_CTL_REC_SEP,
-          "Separate all input jacks as independent input devices." }
-    };
-    for (int i = 0; i < 2; i++) {
-        const RecOption& opt = opts[i];
-        if (g_conn_hover == opt.ctl || g_conn_pressed == opt.ctl) {
-            fill_round(dc, 28, (float)(opt.top + 2), 932, (float)(opt.top + kConnRecH - 2),
-                       6, g_theme.control_hover);
-        }
-        int cy = opt.top + kConnRecH / 2;
-        int cx = 60;
-        COLORREF border = opt.selected ? g_theme.accent : g_theme.mark;
-        fill_circle(dc, (float)cx, (float)cy, 8.0f, g_theme.control, &border);
-        if (opt.selected)
-            fill_circle(dc, (float)cx, (float)cy, 4.0f,
-                        g_realtek_detected ? g_theme.accent : g_theme.text2, nullptr);
-        draw_text(dc, opt.label, 82, opt.top, 830, kConnRecH,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font,
-                  g_realtek_detected ? g_theme.text : g_theme.text2);
-    }
-}
-
-static double header_band_db(double f)
-{
-    if (g_cfg.bands.empty())
-        return 0.0;
-    if (f <= g_cfg.bands.front().freq)
-        return g_cfg.bands.front().gain;
-    for (size_t i = 1; i < g_cfg.bands.size(); i++) {
-        double f0 = g_cfg.bands[i - 1].freq;
-        double f1 = g_cfg.bands[i].freq;
-        if (f <= f1) {
-            double base = f0 > 1.0 ? f0 : 1.0;
-            double denom = f1 / base;
-            if (denom < 1.01) denom = 1.01;
-            double t = std::log(f / base) / std::log(denom);
-            return g_cfg.bands[i - 1].gain +
-                   (g_cfg.bands[i].gain - g_cfg.bands[i - 1].gain) * t;
-        }
-    }
-    return g_cfg.bands.back().gain;
-}
-
-static double header_eq_db(double f)
-{
-    double db = g_cfg.preamp_db + header_band_db(f);
-    if (std::fabs(g_cfg.lowshelf_gain_db) > 0.001) {
-        double fc = g_cfg.lowshelf_fc > 20.0 ? g_cfg.lowshelf_fc : 20.0;
-        double ratio = f / fc;
-        db += g_cfg.lowshelf_gain_db / (1.0 + ratio * ratio);
-    }
-    return db;
-}
-
-static void draw_header_panel(HDC dc)
-{
-    draw_card_rect(dc, kCardX, kHeaderCardY, kTitleCardW, kHeaderCardH);
-    bool enabled = g_cfg.enabled;
-
-    if (g_status[0]) {
-        draw_text(dc, g_status, kCardX + 16, 12, kTitleCardW - 32, 15,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                  g_small_font, g_theme.text);
-    } else {
-        draw_text(dc, "EQ response", kCardX + 16, 12, 150, 15,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-        draw_text(dc, enabled ? "Active" : "Bypassed", kCardX + kTitleCardW - 100, 12, 84, 15,
-                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font,
-                  enabled ? g_theme.green : g_theme.text2);
-    }
-
-    const float l = (float)(kCardX + 16);
-    const float r = (float)(kCardX + kTitleCardW - 16);
-    const float t = 30.0f;
-    const float b = 55.0f;
-    const float mid = (t + b) * 0.5f;
-    const float half_h = (b - t) * 0.5f - 1.0f;
-    const int N = 96;
-    Gdiplus::PointF pts[N];
-    for (int i = 0; i < N; i++) {
-        double frac = (double)i / (double)(N - 1);
-        double f = 20.0 * std::pow(1000.0, frac);
-        double db = clamp_d(header_eq_db(f), -12.0, 12.0);
-        pts[i].X = l + (r - l) * (float)frac;
-        pts[i].Y = mid - (float)(db / 12.0) * half_h;
-    }
-
-    COLORREF curve_color = enabled ? g_theme.accent : g_theme.text2;
-    Gdiplus::Graphics g(dc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-    g.ScaleTransform(g_scale, g_scale);
-
-    // Single 0 dB reference line; no background grid.
-    Gdiplus::Pen zero_pen(gp(g_theme.card_border), 1.0f);
-    g.DrawLine(&zero_pen, l, mid, r, mid);
-
-    Gdiplus::GraphicsPath fill_path;
-    fill_path.AddLines(pts, N);
-    fill_path.AddLine(pts[N - 1], Gdiplus::PointF(pts[N - 1].X, b));
-    fill_path.AddLine(Gdiplus::PointF(pts[N - 1].X, b), Gdiplus::PointF(pts[0].X, b));
-    fill_path.CloseFigure();
-    Gdiplus::Color fill_color((BYTE)58, GetRValue(curve_color), GetGValue(curve_color), GetBValue(curve_color));
-    Gdiplus::SolidBrush fill_brush(fill_color);
-    g.FillPath(&fill_brush, &fill_path);
-
-    Gdiplus::GraphicsPath line_path;
-    line_path.AddLines(pts, N);
-    Gdiplus::Pen curve_pen(gp(curve_color), 2.0f);
-    curve_pen.SetStartCap(Gdiplus::LineCapRound);
-    curve_pen.SetEndCap(Gdiplus::LineCapRound);
-    curve_pen.SetLineJoin(Gdiplus::LineJoinRound);
-    g.DrawPath(&curve_pen, &line_path);
-}
-
-static void paint_recorder_module(HDC dc)
-{
-    draw_card_rect(dc, kCardX, kRecCardY, kCardW, kRecCardH);
-    bool recording = recorder_is_recording();
-    bool paused = recorder_is_paused();
-
-    draw_text(dc, "Recorder", 44, kRecCardY + 20, 100, 20,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
-    if (recording) {
-        draw_text(dc, paused ? "PAUSED" : "REC", 132, kRecCardY + 20, 100, 20,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font,
-                  paused ? g_theme.yellow : g_theme.red);
-    }
-    std::string src_label = recorder_source_name(g_rec_source);
-    if (g_rec_source == RECORDER_SOURCE_BOTH)
-        src_label += g_rec_auto_level ? " (auto-level)" : " (manual)";
-    draw_text(dc, src_label, 44, kRecCardY + 38, 240, 16,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font, g_theme.text2);
-    std::string last = recorder_last_file();
-    size_t slash = last.find_last_of("\\/");
-    if (slash != std::string::npos)
-        last = last.substr(slash + 1);
-    last = last.empty() ? "No recordings yet" : "Saved: " + last;
-    draw_text(dc, last, 44, kRecCardY + 54, 240, 16,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-              g_small_font, g_theme.text2);
-
-    draw_plain_button(dc, kRecSettingsL, kRecSettingsT, kRecSettingsR, kRecSettingsB, "Source",
-                      g_rec_hover == REC_CTL_SETTINGS, g_rec_pressed == REC_CTL_SETTINGS, recording);
-    draw_plain_button(dc, kRecListBtnL, kRecListBtnT, kRecListBtnR, kRecListBtnB, "Recordings",
-                      g_rec_hover == REC_CTL_LIST, g_rec_pressed == REC_CTL_LIST, false);
-
-    draw_action_button(dc, kRecButtonL, kRecButtonT, kRecButtonR, kRecButtonB,
-                       recording ? "Stop" : "Record",
-                       recording ? RGB(196, 43, 28) : g_theme.accent,
-                       g_rec_hover == REC_CTL_RECORD, g_rec_pressed == REC_CTL_RECORD);
-
-    draw_plain_button(dc, kRecPauseL, kRecPauseT, kRecPauseR, kRecPauseB,
-                      paused ? "Resume" : "Pause",
-                      g_rec_hover == REC_CTL_PAUSE, g_rec_pressed == REC_CTL_PAUSE, !recording);
-
-    int total = recording ? (int)recorder_elapsed_seconds() : 0;
-    char timer[32];
-    snprintf(timer, sizeof(timer), "%02d:%02d:%02d", total / 3600, (total / 60) % 60, total % 60);
-    draw_text(dc, timer, kRecTimerX, kRecTimerY, kRecTimerW, kRecTimerH,
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_header_font, g_theme.text);
-
-    // Manual source volumes (moving either slider switches auto-level off).
-    struct RecSlider { int l, r, ctl; const char* label; float db; };
-    RecSlider sliders[2] = {
-        { kRecMicL, kRecMicR, REC_CTL_MIC_SLIDER, "Mic", g_rec_mic_db },
-        { kRecStereoL, kRecStereoR, REC_CTL_STEREO_SLIDER, "Stereo", g_rec_stereo_db }
-    };
-    for (int i = 0; i < 2; i++) {
-        const RecSlider& sl = sliders[i];
-        draw_text(dc, sl.label, sl.l, kRecSliderLabelY, 80, 16,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-        char val[32];
-        snprintf(val, sizeof(val), sl.db >= 0.0f ? "+%.1f dB" : "%.1f dB", sl.db);
-        draw_text(dc, val, sl.r - 80, kRecSliderLabelY, 80, 16,
-                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text);
-        float frac = (float)clamp_d((sl.db + 24.0) / 48.0, 0.0, 1.0);
-        float x = (float)sl.l + frac * (float)(sl.r - sl.l);
-        float cy = (float)kRecSliderTrackY;
-        fill_round(dc, (float)sl.l, cy - 2.0f, (float)sl.r, cy + 2.0f, 2.0f, g_theme.track);
-        fill_round(dc, (float)sl.l, cy - 2.0f, x, cy + 2.0f, 2.0f, g_theme.accent);
-        draw_thumb(dc, x, cy, 8.0f, g_rec_hover == sl.ctl, g_rec_pressed == sl.ctl);
-    }
-
-    // Recording level meter (L/R), same style and dBFS scale as the peak meter.
-    float peaks[2] = { g_rec_meter_l, g_rec_meter_r };
-    float num_peaks[2] = { g_rec_num_l, g_rec_num_r };
-    const int value_x = kRecMeterBarL + kRecMeterBarW + 8;
-    for (int r = 0; r < 2; r++) {
-        int by = r == 0 ? kRecMeterBarY1 : kRecMeterBarY2;
-        draw_text(dc, r == 0 ? "L" : "R", kRecMeterBarL - 28, by - 6, 18, 18,
-                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-
-        fill_round(dc, (float)kRecMeterBarL, (float)by,
-                   (float)(kRecMeterBarL + kRecMeterBarW), (float)(by + kRecMeterBarH),
-                   3, g_theme.track);
-        float peak = peaks[r];
-        float frac = meter_bar_fraction(peak);
-        float w = frac * (float)kRecMeterBarW;
-        if (w > 4.0f) {
-            float db = peak > 1e-6f ? 20.0f * std::log10(peak) : -200.0f;
-            COLORREF color = peak >= 1.0f ? g_theme.red
-                             : (db > -3.0f ? g_theme.yellow : g_theme.green);
-            fill_round(dc, (float)kRecMeterBarL, (float)by,
-                       (float)kRecMeterBarL + w, (float)(by + kRecMeterBarH), 3, color);
-        }
-        char val[32];
-        float live_peak = num_peaks[r];
-        if (live_peak <= 1e-5f)
-            snprintf(val, sizeof(val), "-inf dBFS");
-        else {
-            float db = 20.0f * std::log10(live_peak);
-            snprintf(val, sizeof(val), db >= 0.0f ? "+%.1f dBFS" : "%.1f dBFS", db);
-        }
-        draw_text(dc, val, value_x, by - 6, 84, 18,
-                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font,
-                  live_peak >= 1.0f ? g_theme.red : g_theme.text);
-    }
-    int scale_y = kRecCardY + 180;
-    for (int i = 0; i < 5; i++) {
-        int cx = kRecMeterBarL + (kRecMeterBarW * i) / 4;
-        draw_text(dc, kMeterTicks[i], cx - 30, scale_y, 60, 14,
-                  DT_CENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    }
-}
-
-static void paint_all(HDC dc)
-{
-    RECT all = { 0, 0, px((float)kClientW), px((float)kClientH) };
-    HBRUSH bg = CreateSolidBrush(g_theme.bg);
-    FillRect(dc, &all, bg);
-    DeleteObject(bg);
-
-    if (g_view == 1) {
-        paint_settings(dc);
-        return;
-    }
-    if (g_view == 2) {
-        paint_microphone(dc);
-        return;
-    }
-    if (g_view == 3) {
-        paint_connectors(dc);
-        return;
-    }
-
-    draw_header_panel(dc);
-    draw_card_rect(dc, kPresetCardX, kHeaderCardY, kPresetCardW, kHeaderCardH);
-    draw_profile_button(dc);
-    draw_save_button(dc);
-    draw_ignore_button(dc);
-    draw_settings_button(dc);
-    draw_bypass_button(dc);
-
-    draw_card(dc, kTopCardY, kTopCardH);
-    draw_card(dc, kBandCardY, kBandCardH);
-    draw_card(dc, kMeterCardY, kMeterCardH);
-
-    char buf[64];
-    snprintf(buf, sizeof(buf), "%.2f dB", g_cfg.preamp_db);
-    draw_top_slider(dc, "Preamp", g_cfg.preamp_db, kPreampMin, kPreampMax, kPreampY, buf,
-                    DRAG_PREAMP, kTopLabelX, 100, kTrackX, kTrackW, kValueX, 76);
-
-    snprintf(buf, sizeof(buf), "%.2f dB", g_cfg.lowshelf_gain_db);
-    draw_top_slider(dc, "Bass gain", g_cfg.lowshelf_gain_db, kBassGainMin, kBassGainMax,
-                    kBassGainY, buf, DRAG_BASS_GAIN, kTopLabelX, 100, kTrackX, kTrackW,
-                    kValueX, 76);
-
-    snprintf(buf, sizeof(buf), "%.0f Hz", g_cfg.lowshelf_fc);
-    draw_top_slider(dc, "Bass freq", g_cfg.lowshelf_fc, kBassFreqMin, kBassFreqMax, kBassFreqY,
-                    buf, DRAG_BASS_FREQ, kTopLabelX, 100, kTrackX, kTrackW, kValueX, 76);
-
-    draw_band_card(dc);
-    draw_meter(dc);
-    paint_recorder_module(dc);
-}
-
-// ---- Theme, title bar and DPI ------------------------------------
-
-static void load_theme()
+ThemeChoice theme_choice()
 {
     ThemeChoice c;
     c.theme = (int)reg_get_dword(L"Theme", THEME_DARK);
     c.tone = (int)reg_get_dword(L"ThemeTone", TONE_NEUTRAL);
     c.accent = (int)reg_get_dword(L"ThemeAccent", ACCENT_VIOLET);
+    if (c.theme < 0 || c.theme >= THEME_COUNT)
+        c.theme = THEME_DARK;
     if (reg_get_dword(L"ThemeWindowsAccent", 0)) {
         // Windows uses "Light 2" on dark and "Dark 1" on light.
         BYTE palette[32];
@@ -3985,7 +1876,17 @@ static void load_theme()
             c.windows_accent = RGB(p[0], p[1], p[2]);
         }
     }
-    g_theme = make_theme(c);
+    return c;
+}
+
+static void load_fonts()
+{
+    ui_fonts_reset();
+    g_font = ui_font(14);
+    g_small_font = ui_font(11);
+    g_small_bold_font = ui_font(11, true);
+    g_title_font = ui_font(14, true);
+    g_header_font = ui_font(24, true);
 }
 
 // Title bar matching the window. Loaded at run time; ignored on older Windows.
@@ -3998,12 +1899,38 @@ static void apply_title_bar(HWND hwnd)
     SetAttr set_attr = reinterpret_cast<SetAttr>(
         reinterpret_cast<void*>(GetProcAddress(dwm, "DwmSetWindowAttribute")));
     if (set_attr) {
-        BOOL dark = g_theme.dark ? TRUE : FALSE;
+        const BOOL dark = g_theme.dark ? TRUE : FALSE;
         set_attr(hwnd, 20, &dark, sizeof(dark));                   // immersive dark mode
         set_attr(hwnd, 35, &g_theme.title, sizeof(g_theme.title)); // caption color
         set_attr(hwnd, 36, &g_theme.title_text, sizeof(g_theme.title_text)); // caption text
     }
     FreeLibrary(dwm);
+}
+
+static void theme_changed()
+{
+    g_theme = make_theme(theme_choice());
+    load_fonts();
+    apply_title_bar(g_main_hwnd);
+    mixer_set_theme(g_theme);
+    repaint();
+}
+
+void set_theme(int theme)
+{
+    reg_set_dword(L"Theme", (DWORD)theme);
+    theme_changed();
+}
+
+void set_theme_colors(int tone, int accent)
+{
+    if (tone >= 0)
+        reg_set_dword(L"ThemeTone", (DWORD)tone);
+    if (accent >= 0) {
+        reg_set_dword(L"ThemeAccent", (DWORD)accent);
+        reg_set_dword(L"ThemeWindowsAccent", 0);
+    }
+    theme_changed();
 }
 
 static void* user32_proc(const char* name)
@@ -4026,210 +1953,463 @@ static UINT window_dpi(HWND hwnd)
     if (fn)
         return fn(hwnd);
     HDC dc = GetDC(hwnd);
-    UINT dpi = (UINT)GetDeviceCaps(dc, LOGPIXELSX);
+    const UINT dpi = (UINT)GetDeviceCaps(dc, LOGPIXELSX);
     ReleaseDC(hwnd, dc);
     return dpi;
 }
 
-static SIZE window_size_for_client(DWORD style, UINT dpi, int client_h)
+static SIZE window_size(DWORD style, UINT dpi)
 {
-    RECT rc = { 0, 0, px((float)kClientW), px((float)client_h) };
+    RECT rc = { 0, 0, px((float)kClientW), px((float)kClientH) };
     typedef BOOL (WINAPI *Fn)(LPRECT, DWORD, BOOL, DWORD, UINT);
     Fn fn = reinterpret_cast<Fn>(user32_proc("AdjustWindowRectExForDpi"));
     if (fn)
         fn(&rc, style, FALSE, 0, dpi);
     else
         AdjustWindowRect(&rc, style, FALSE);
-    SIZE s = { rc.right - rc.left, rc.bottom - rc.top };
-    return s;
+    return { rc.right - rc.left, rc.bottom - rc.top };
 }
 
 // Use the monitor's DPI, but never make the window larger than the work area.
 static float fit_scale(UINT dpi, const RECT& work)
 {
-    float s = dpi / 96.0f;
-    float max_w = (float)(work.right - work.left) / (float)(kClientW + 16);
-    float max_h = (float)(work.bottom - work.top) / (float)(kClientH + 40);
-    if (s > max_w) s = max_w;
-    if (s > max_h) s = max_h;
-    return s;
+#ifdef LIGHTAPO_TEST_INSTANCE // the tests look at every scale on any screen
+    if (const DWORD percent = reg_get_dword(L"TestScale", 0))
+        return percent / 100.0f;
+#endif
+    const float max_w = (float)(work.right - work.left) / (float)(kClientW + 16);
+    const float max_h = (float)(work.bottom - work.top) / (float)(kClientH + 40);
+    return std::min(dpi / 96.0f, std::min(max_w, max_h));
 }
 
-static HFONT make_font(int size, int weight, const wchar_t* face, const wchar_t* fallback)
+// ---- The page on screen ----
+
+static void build_page(Ui& ui)
 {
-    HFONT font = CreateFontW(-px((float)size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
-                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                             DEFAULT_PITCH, face);
-    // Windows 10 has no Segoe UI Variable: check what was really selected.
-    HDC dc = GetDC(nullptr);
-    HGDIOBJ old = SelectObject(dc, font);
-    wchar_t actual[LF_FACESIZE] = {};
-    GetTextFaceW(dc, LF_FACESIZE, actual);
-    SelectObject(dc, old);
-    ReleaseDC(nullptr, dc);
-    if (lstrcmpiW(actual, face) != 0) {
-        DeleteObject(font);
-        font = CreateFontW(-px((float)size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
-                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                           DEFAULT_PITCH, fallback);
+    if (g_page == PAGE_MAIN)
+        main_page(ui);
+    else
+        settings_page(ui);
+}
+
+static std::vector<Control> page_items()
+{
+    Ui ui;
+    build_page(ui);
+    return ui.controls;
+}
+
+// In Tab order, for the keyboard, screen readers and UI tests.
+static std::vector<AccControl> page_controls()
+{
+    std::vector<AccControl> out;
+    for (const Control& c : page_items())
+        if (c.look != Look::Node || c.on) // the keyboard moves only the chosen point
+            out.push_back(c);
+    if (g_status[0]) {
+        const int l = kClientW / 2 - 150, t = kClientH - 50;
+        out.push_back(make_control(Look::Text, "status", g_status, l, t, 300, 32));
     }
-    return font;
+    return out;
 }
 
-static void create_gdi_objects()
+static void paint_page(HDC dc)
 {
-    g_font = make_font(14, FW_NORMAL, L"Segoe UI Variable Text", L"Segoe UI");
-    g_small_font = make_font(11, FW_NORMAL, L"Segoe UI Variable Small", L"Segoe UI");
-    g_small_bold_font = make_font(11, FW_SEMIBOLD, L"Segoe UI Variable Small", L"Segoe UI");
-    g_title_font = make_font(14, FW_SEMIBOLD, L"Segoe UI Variable Text", L"Segoe UI");
-    g_header_font = make_font(26, FW_SEMIBOLD, L"Segoe UI Variable Display", L"Segoe UI");
-}
+    RECT clip;
+    GetClipBox(dc, &clip);
+    HBRUSH bg = CreateSolidBrush(g_theme.bg);
+    FillRect(dc, &clip, bg);
+    DeleteObject(bg);
 
-static void destroy_gdi_objects()
-{
-    if (g_font) DeleteObject(g_font);
-    if (g_small_font) DeleteObject(g_small_font);
-    if (g_small_bold_font) DeleteObject(g_small_bold_font);
-    if (g_title_font) DeleteObject(g_title_font);
-    if (g_header_font) DeleteObject(g_header_font);
-    g_font = g_small_font = g_small_bold_font = g_title_font = g_header_font = nullptr;
-}
-
-static void update_hover(HWND hwnd, int x, int y)
-{
-    int kind = DRAG_NONE, band = -1;
-    if (point_in_preamp_slider(x, y))
-        kind = DRAG_PREAMP;
-    else if (point_in_bass_gain_slider(x, y))
-        kind = DRAG_BASS_GAIN;
-    else if (point_in_bass_freq_slider(x, y))
-        kind = DRAG_BASS_FREQ;
-    else if (point_in(x, y, kBandLeft, kFaderTop - 8, kBandRight, kFaderBottom + 8)) {
-        kind = DRAG_BAND;
-        band = nearest_band(x);
-    }
-    bool profile = point_in_profile(x, y);
-    bool mixer = point_in_mixer(x, y);
-    bool save = point_in_save(x, y);
-    bool ignore = point_in_ignore(x, y);
-    bool settings = point_in_settings(x, y);
-    bool bypass = point_in_bypass(x, y);
-    bool clip = point_in_clip(x, y);
-    int rec = recorder_control_at(x, y);
-    if (kind != g_hover_kind || band != g_hover_band ||
-        profile != g_profile_hover || mixer != g_mixer_hover || save != g_save_hover ||
-        ignore != g_ignore_hover || settings != g_settings_hover || bypass != g_bypass_hover ||
-        clip != g_clip_hover || rec != g_rec_hover) {
-        g_hover_kind = kind;
-        g_hover_band = band;
-        g_profile_hover = profile;
-        g_mixer_hover = mixer;
-        g_save_hover = save;
-        g_ignore_hover = ignore;
-        g_settings_hover = settings;
-        g_bypass_hover = bypass;
-        g_clip_hover = clip;
-        g_rec_hover = rec;
-        InvalidateRect(hwnd, nullptr, FALSE);
+    Ui ui;
+    ui.dc = dc;
+    ui.hot = g_hot;
+    ui.down = g_down;
+    build_page(ui);
+    const Control* focused = g_focus_visible && GetFocus() == g_main_hwnd ? find_control(ui.controls, g_focus_id) : nullptr;
+    if (focused)
+        draw_focus(dc, *focused);
+    const Control* tip = g_tip_id && !g_down ? find_control(ui.controls, g_tip_id) : nullptr;
+    if (tip && !tip->tip.empty())
+        draw_tip(dc, tip->tip, *tip, kClientW, kClientH);
+    if (g_status[0]) {
+        const int w = text_width(g_status, ui_font(13, true)) + 40, l = (kClientW - w) / 2, t = kClientH - 50;
+        fill_round(dc, (float)l, (float)t, (float)(l + w), t + 32.0f, g_theme.radius ? 16.0f : 0.0f, g_theme.text);
+        draw_text(dc, g_status, l, t, w, 32, DT_CENTER | DT_VCENTER | DT_SINGLELINE, ui_font(13, true), g_theme.bg);
     }
 }
 
-static int logical_x(int physical)
+static int focused_control()
 {
-    return (int)std::lround(physical / g_scale);
+    return GetFocus() == g_main_hwnd && acc_find(page_controls(), g_focus_id) ? g_focus_id : 0;
 }
 
-static void hit_test_and_begin_drag(HWND hwnd, int x, int y)
+static void set_tip(int id, UINT wait_ms)
 {
-    if (point_in_bypass(x, y)) {
-        g_bypass_pressed = true;
-        g_bypass_hover = true;
-        SetCapture(hwnd);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return;
-    }
-    if (point_in_clip(x, y)) {
-        g_clip_pressed = true;
-        g_clip_hover = true;
-        SetCapture(hwnd);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return;
-    }
-    int rec = recorder_control_at(x, y);
-    if (rec != REC_CTL_NONE) {
-        g_rec_pressed = rec;
-        g_rec_hover = rec;
-        if (rec == REC_CTL_MIC_SLIDER)
-            update_rec_slider_from_x(hwnd, x, 0);
-        else if (rec == REC_CTL_STEREO_SLIDER)
-            update_rec_slider_from_x(hwnd, x, 1);
-        SetCapture(hwnd);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return;
-    }
-    if (point_in_settings(x, y)) {
-        g_settings_pressed = true;
-        g_settings_hover = true;
-        SetCapture(hwnd);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return;
-    }
-    if (point_in_mixer(x, y)) {
-        g_mixer_pressed = true;
-        g_mixer_hover = true;
-        SetCapture(hwnd);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return;
-    }
-    if (point_in_profile(x, y)) {
-        g_profile_pressed = true;
-        g_profile_hover = true;
-        SetCapture(hwnd);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return;
-    }
-    if (point_in_save(x, y)) {
-        g_save_pressed = true;
-        g_save_hover = true;
-        SetCapture(hwnd);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return;
-    }
-    if (point_in_ignore(x, y)) {
-        g_ignore_pressed = true;
-        g_ignore_hover = true;
-        SetCapture(hwnd);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return;
-    }
+    if (g_tip_id)
+        repaint();
+    g_tip_id = 0;
+    KillTimer(g_main_hwnd, TIMER_TIP);
+    if (id && wait_ms)
+        SetTimer(g_main_hwnd, TIMER_TIP, wait_ms, nullptr);
+}
 
-    if (point_in_preamp_slider(x, y)) {
-        g_drag_kind = DRAG_PREAMP;
-        SetCapture(hwnd);
-        update_from_mouse(hwnd, x, y);
+static void focus_control(HWND hwnd, int id)
+{
+    g_focus_id = id;
+    g_focus_visible = true;
+    g_hot = 0;
+    set_tip(id, 700);
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+void show_page(int page)
+{
+    const int from = g_page;
+    g_page = page;
+    if (page == PAGE_MICROPHONE)
+        refresh_microphone();
+    if (page == PAGE_CONNECTORS)
+        refresh_connectors();
+    if (page != PAGE_MAIN && from == PAGE_MAIN) {
+        refresh_settings_cache();
+        maybe_auto_update_check(g_main_hwnd);
+    }
+    // The keyboard continues from the page just opened, or from the button that led to it.
+    if (page == PAGE_MAIN) {
+        g_focus_id = control_id("settings");
+    } else {
+        for (const Control& c : page_items())
+            if (c.look == Look::Nav && c.on)
+                g_focus_id = c.id;
+    }
+    g_hot = 0;
+    set_tip(0, 0);
+    repaint();
+}
+
+static void activate_control(HWND hwnd, int id)
+{
+    if (GetCapture() == hwnd)
+        return;
+    const std::vector<Control> all = page_items();
+    const Control* c = find_control(all, id);
+    if (c && c->enabled && c->press) {
+        const std::function<void()> press = c->press;
+        press();
+    }
+}
+
+static void set_control_value(HWND, int id, double value)
+{
+    const std::vector<Control> all = page_items();
+    const Control* c = find_control(all, id);
+    if (!c || !c->enabled || !c->set)
+        return;
+    value = clamp_d(value, c->min, c->max);
+    c->set(c->step > 0.0 && !c->log ? clamp_d(std::round(value / c->step) * c->step, c->min, c->max) : value);
+}
+
+static bool handle_control_key(HWND hwnd, WPARAM key, bool repeated)
+{
+    if (GetCapture() == hwnd)
+        return false;
+    const std::vector<AccControl> stops = page_controls();
+    if (key == VK_TAB) {
+        focus_control(hwnd, acc_next_stop(stops, g_focus_id, GetKeyState(VK_SHIFT) < 0 ? -1 : 1));
+        return true;
+    }
+    const std::vector<Control> all = page_items();
+    const Control* c = find_control(all, g_focus_id);
+    if (!c || !acc_focusable(*c))
+        return false;
+    if (key == VK_DELETE && c->remove) {
+        c->remove();
+        return true;
+    }
+    if (c->role != AccRole::Slider) {
+        if (key != VK_RETURN && key != VK_SPACE)
+            return false;
+        g_focus_visible = true;
+        if (!repeated)
+            activate_control(hwnd, c->id);
+        return true;
+    }
+    const int side = key == VK_RIGHT ? 1 : key == VK_LEFT ? -1 : 0;
+    if (side && c->wheel) {
+        c->wheel(side);
+        return true;
+    }
+    if (side && c->group) {
+        focus_control(hwnd, acc_next_in_group(stops, c->id, side));
+        return true;
+    }
+    const int steps = key == VK_UP ? 1 : key == VK_DOWN ? -1 : key == VK_PRIOR ? 10 : key == VK_NEXT ? -10 : side;
+    if (!steps && key != VK_HOME && key != VK_END)
+        return false;
+    g_focus_visible = true;
+    if (c->set)
+        c->set(key == VK_HOME ? c->min : key == VK_END ? c->max : control_step(*c, c->value, steps));
+    return true;
+}
+
+// ---- Mouse ----
+
+static int logical(int v)
+{
+    return (int)std::floor(v / g_scale);
+}
+
+static POINT mouse_position(LPARAM lp)
+{
+    return { logical(GET_X_LPARAM(lp)), logical(GET_Y_LPARAM(lp)) };
+}
+
+// Length of the travel and position along it, for controls that follow the mouse.
+static double fraction_at(const Control& c, int x, int y, double* travel)
+{
+    double from = 0.0, length = 1.0, at = 0.0;
+    if (c.look == Look::Slider) {
+        from = c.l + 8.0;
+        length = c.r - c.l - 16.0;
+        at = (x - from) / length;
+    } else {
+        const double top = c.look == Look::Band ? c.t + 24.0 : c.t + c.thumb / 2.0;
+        const double bottom = c.look == Look::Band ? c.b - 22.0 : c.b - c.thumb / 2.0;
+        length = bottom - top;
+        at = (bottom - y) / length;
+    }
+    *travel = length;
+    return at;
+}
+
+static bool follows_mouse(const Control& c)
+{
+    return c.look == Look::Fader || c.look == Look::Slider || c.look == Look::Band;
+}
+
+static void drag_to(int x, int y)
+{
+    if (g_drag.drag) {
+        g_drag.drag(x, y);
+    } else if (g_drag.look == Look::Knob) {
+        const bool fine = GetKeyState(VK_SHIFT) < 0;
+        const double moved = (g_drag_from.y - y) + (x - g_drag_from.x);
+        const double now = clamp_d(g_drag_fraction + moved / (g_drag_fine ? 900.0 : 160.0), 0.0, 1.0);
+        if (fine != g_drag_fine) { // continue from here with the other speed
+            g_drag_fine = fine;
+            g_drag_fraction = now;
+            g_drag_from = { x, y };
+        }
+        g_drag.set(control_value_at(g_drag, now));
+    } else {
+        double travel;
+        g_drag.set(control_value_at(g_drag, fraction_at(g_drag, x, y, &travel) + g_drag_fraction));
+    }
+}
+
+static void mouse_down(HWND hwnd, POINT p, bool twice)
+{
+    g_focus_visible = false;
+    set_tip(0, 0);
+    const std::vector<Control> all = page_items();
+    const Control* c = control_at(all, p.x, p.y);
+    if (!c || !c->enabled)
+        return;
+    g_focus_id = c->id;
+    if (twice && c->set && !std::isnan(c->def)) {
+        const Control copy = *c;
+        copy.set(copy.def);
         return;
     }
-    if (point_in_bass_gain_slider(x, y)) {
-        g_drag_kind = DRAG_BASS_GAIN;
-        SetCapture(hwnd);
-        update_from_mouse(hwnd, x, y);
-        return;
+    g_down = g_hot = c->id;
+    g_drag = *c;
+    g_drag_from = p;
+    SetCapture(hwnd);
+    if (c->look == Look::Knob) {
+        g_drag_fine = GetKeyState(VK_SHIFT) < 0;
+        g_drag_fraction = control_fraction(*c, c->value);
+    } else if (follows_mouse(*c)) {
+        // Taking the thumb must not move it; pressing elsewhere brings it to the mouse.
+        double travel;
+        const double offset = control_fraction(*c, c->value) - fraction_at(*c, p.x, p.y, &travel);
+        g_drag_fraction = std::fabs(offset * travel) <= 9.0 ? offset : 0.0;
+        if (g_drag_fraction == 0.0)
+            drag_to(p.x, p.y);
+    } else if (c->press && c->drag) {
+        const std::function<void()> press = c->press; // a point is chosen as soon as it is taken
+        press();
     }
-    if (point_in_bass_freq_slider(x, y)) {
-        g_drag_kind = DRAG_BASS_FREQ;
-        SetCapture(hwnd);
-        update_from_mouse(hwnd, x, y);
-        return;
-    }
-    if (point_in(x, y, kBandLeft, kFaderTop - 8, kBandRight, kFaderBottom + 8)) {
-        g_drag_band = nearest_band(x);
-        if (g_drag_band >= 0) {
-            g_drag_kind = DRAG_BAND;
-            SetCapture(hwnd);
-            update_from_mouse(hwnd, x, y);
+    repaint();
+}
+
+static void mouse_move(HWND hwnd, POINT p)
+{
+#ifndef LIGHTAPO_TEST_INSTANCE // UI tests send their own mouse messages; the real pointer is elsewhere
+    TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
+    TrackMouseEvent(&tme);
+#endif
+    if (g_down) {
+        if (g_drag.role == AccRole::Slider) {
+            drag_to(p.x, p.y);
+            return;
+        }
+        const bool over = p.x >= g_drag.l && p.x < g_drag.r && p.y >= g_drag.t && p.y < g_drag.b;
+        if ((over ? g_down : 0) != g_hot) {
+            g_hot = over ? g_down : 0;
+            InvalidateRect(hwnd, nullptr, FALSE);
         }
         return;
     }
+    const std::vector<Control> all = page_items();
+    const Control* c = control_at(all, p.x, p.y);
+    const int hot = c ? c->id : 0;
+    if (hot != g_hot) {
+        g_hot = hot;
+        set_tip(c && !c->tip.empty() ? hot : 0, 500);
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+}
+
+static void mouse_up(HWND hwnd, POINT p)
+{
+    if (!g_down)
+        return;
+    const Control c = g_drag;
+    const bool over = p.x >= c.l && p.x < c.r && p.y >= c.t && p.y < c.b;
+    g_down = 0;
+    if (GetCapture() == hwnd)
+        ReleaseCapture();
+    if (over && c.press && c.role != AccRole::Slider)
+        c.press();
+    repaint();
+}
+
+static void mouse_wheel(HWND hwnd, WPARAM wp, LPARAM lp)
+{
+    POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+    ScreenToClient(hwnd, &p);
+    // Precision touchpads send small deltas; add them up.
+    g_wheel_accum += GET_WHEEL_DELTA_WPARAM(wp);
+    const int steps = g_wheel_accum / WHEEL_DELTA;
+    g_wheel_accum -= steps * WHEEL_DELTA;
+    if (!steps || g_down)
+        return;
+    const std::vector<Control> all = page_items();
+    const Control* c = control_at(all, logical(p.x), logical(p.y));
+    if (!c || !c->enabled)
+        return;
+    const Control copy = *c;
+    if (copy.wheel && copy.role != AccRole::Slider)
+        copy.wheel(steps);
+    else if (copy.set)
+        copy.set(control_step(copy, copy.value, steps));
+}
+
+// ---- Meters ----
+
+static float read_float(volatile LONG* bits)
+{
+    return leqm_bits_to_float(InterlockedCompareExchange(bits, 0, 0));
+}
+
+static void auto_clip_step()
+{
+    // The limiter already controls peaks, so Auto clip does not lower the preamp.
+    if (!g_auto_clip || g_cfg.limiter_enabled)
+        return;
+    const LONG tick = InterlockedCompareExchange(&g_meter->clip_tick, 0, 0);
+    const LONG age = (LONG)((DWORD)GetTickCount() - (DWORD)tick);
+    const ULONGLONG now = GetTickCount64();
+    if (tick == 0 || age < 0 || age >= 250 || tick == g_clip_last_tick || now - g_clip_last_reduce < 300)
+        return;
+    g_clip_last_tick = tick;
+    g_clip_last_reduce = now;
+    const double next = clamp_d(g_cfg.preamp_db - 1.0, kPreampMin, kPreampMax);
+    if (next < g_cfg.preamp_db - 0.001) {
+        g_cfg.preamp_db = next;
+        g_unsaved = true;
+        save_now();
+        repaint();
+    }
+}
+
+static void update_meters(HWND hwnd)
+{
+    OutputMeter m = g_out;
+    m.active = false;
+    float peak[2] = {}, rms[2] = {};
+    if (g_meter && g_meter->magic == LIGHTEQ_METER_MAGIC) {
+        const LONG tick = InterlockedCompareExchange(&g_meter->update_tick, 0, 0);
+        const LONG age = (LONG)((DWORD)GetTickCount() - (DWORD)tick);
+        m.active = g_meter->active && age >= 0 && age < 250;
+        if (m.active) {
+            peak[0] = read_float(&g_meter->peak_l_bits);
+            peak[1] = read_float(&g_meter->peak_r_bits);
+            rms[0] = read_float(&g_meter->rms_l_bits);
+            rms[1] = read_float(&g_meter->rms_r_bits);
+            m.lufs_short = read_float(&g_meter->lufs_short_bits);
+        } else {
+            m.lufs_short = -200.0f;
+        }
+        m.reduction_db = m.active ? read_float(&g_meter->limiter_gr_bits) : 0.0f;
+        m.max[0] = read_float(&g_meter->max_l_bits);
+        m.max[1] = read_float(&g_meter->max_r_bits);
+        m.lufs_average = read_float(&g_meter->lufs_average_bits);
+        auto_clip_step();
+    }
+    if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) {
+        g_out = m;
+        return;
+    }
+    for (int ch = 0; ch < 2; ch++) {
+        m.peak[ch] = m.active ? m.peak[ch] + (peak[ch] - m.peak[ch]) * 0.5f : m.peak[ch] * 0.93f;
+        m.rms[ch] = m.active ? rms[ch] : m.rms[ch] * 0.93f;
+        if (m.peak[ch] < 0.0005f)
+            m.peak[ch] = 0.0f;
+        if (m.rms[ch] < 0.0005f)
+            m.rms[ch] = 0.0f;
+    }
+    static int slow = 0;
+    if (++slow % 8 == 0)
+        output_volume(&m.volume);
+    const bool volume_moved = std::fabs(m.volume - g_out.volume) >= 0.005f;
+    const bool changed = m.peak[0] != g_out.peak[0] || m.peak[1] != g_out.peak[1] || m.rms[0] != g_out.rms[0] ||
+                         m.rms[1] != g_out.rms[1] || m.max[0] != g_out.max[0] || m.max[1] != g_out.max[1] ||
+                         std::fabs(m.lufs_short - g_out.lufs_short) >= 0.05f || std::fabs(m.lufs_average - g_out.lufs_average) >= 0.05f;
+    g_out = m;
+    if (g_page != PAGE_MAIN)
+        return;
+    if (changed || volume_moved)
+        invalidate_logical(hwnd, 932, 92, kClientW, 566);
+}
+
+static void update_recorder(HWND hwnd)
+{
+    const bool recording = recorder_is_recording();
+    if (g_rec_ui_active && !recording) {
+        g_rec_ui_active = false;
+        const std::string err = recorder_last_error();
+        if (!err.empty()) {
+            log_line("recording stopped: %s", err.c_str());
+            prompt_alert(hwnd, "Recorder", recorder_last_file().empty() ? err.c_str() : (err + "\n\nThe recorded audio was saved.").c_str());
+        }
+        recorder_stop();
+        recording_changed();
+    }
+    const bool active = recording && !recorder_is_paused();
+    const RecorderLevels level = recorder_levels();
+    const float now[3] = { level.left, level.right, level.mic };
+    float* shown[3] = { &g_rec_level[0], &g_rec_level[1], &g_rec_mic_level };
+    bool moving = recording;
+    for (int i = 0; i < 3; i++) {
+        *shown[i] = active ? *shown[i] + (now[i] - *shown[i]) * 0.45f : *shown[i] * 0.85f;
+        if (*shown[i] < 0.0005f)
+            *shown[i] = 0.0f;
+        moving = moving || *shown[i] > 0.0f;
+    }
+    if (g_page == PAGE_MAIN && moving)
+        invalidate_logical(hwnd, 12, recorder_top(), 924, recorder_top() + 84);
 }
 
 // Hidden or minimized, nothing is drawn: Auto clip and the tray icon only need a slow check.
@@ -4241,388 +2421,79 @@ static void set_ui_timers(HWND hwnd, bool visible)
     SetTimer(hwnd, TIMER_RECORDER, ms, nullptr);
 }
 
-// Ids of the controls on every page, for the keyboard, screen readers and UI tests.
-enum {
-    ACC_TITLE = 1,
-    ACC_BACK,
-    ACC_PROFILE,
-    ACC_IGNORE,
-    ACC_SAVE,
-    ACC_SETTINGS,
-    ACC_BYPASS,
-    ACC_PREAMP,
-    ACC_BASS_GAIN,
-    ACC_BASS_FREQ,
-    ACC_MIXER,
-    ACC_CLIP,
-    ACC_MIC_NAV,
-    ACC_CONN_NAV,
-    ACC_UPDATE_STATUS,
-    ACC_UPDATE,
-    ACC_DIAGNOSTICS,
-    ACC_BAND_BASE = 100,
-    ACC_SETTING_BASE = 200,
-    ACC_REC_BASE = 300,
-    ACC_MIC_BASE = 400,
-    ACC_CONN_BASE = 500
-};
-static const int kAccBandGroup = 1;
-
-static int g_focus_id = 0;
-static bool g_focus_visible = false; // the ring appears once the keyboard is used
-
-static AccControl acc_item(int id, AccRole role, const std::string& key, const std::string& name,
-                           int l, int t, int r, int b, bool enabled = true)
+static void handle_timer(HWND hwnd, WPARAM id)
 {
-    AccControl c;
-    c.id = id;
-    c.role = role;
-    c.key = key;
-    c.name = name;
-    c.l = l;
-    c.t = t;
-    c.r = r;
-    c.b = b;
-    c.enabled = enabled;
-    return c;
-}
-
-static AccControl acc_toggle(int id, const std::string& key, const std::string& name,
-                             int l, int t, int r, int b, bool on, bool enabled = true)
-{
-    AccControl c = acc_item(id, AccRole::Toggle, key, name, l, t, r, b, enabled);
-    c.on = on;
-    return c;
-}
-
-static AccControl acc_slider(int id, const std::string& key, const std::string& name,
-                             int l, int t, int r, int b, double value, double min, double max,
-                             double step)
-{
-    AccControl c = acc_item(id, AccRole::Slider, key, name, l, t, r, b);
-    c.value = value;
-    c.min = min;
-    c.max = max;
-    c.step = step;
-    return c;
-}
-
-static void add_main_controls(std::vector<AccControl>& out)
-{
-    const AccRole button = AccRole::Button;
-    out.push_back(acc_item(ACC_PROFILE, button, "preset",
-                           "Preset: " + g_profile + (g_unsaved ? " (unsaved)" : ""),
-                           kProfileL, kProfileT, kProfileR, kProfileB));
-    out.push_back(acc_item(ACC_IGNORE, button, "ignore", "Ignore changes",
-                           kIgnoreL, kIgnoreT, kIgnoreR, kIgnoreB, g_unsaved));
-    out.push_back(acc_item(ACC_SAVE, button, "save", "Save preset",
-                           kSaveL, kSaveT, kSaveR, kSaveB, g_unsaved));
-    out.push_back(acc_item(ACC_SETTINGS, button, "settings", "More",
-                           kSettingsL, kSettingsT, kSettingsR, kSettingsB));
-    out.push_back(acc_toggle(ACC_BYPASS, "eq", "Equalizer",
-                             kBypassL, kBypassT, kBypassR, kBypassB, g_cfg.enabled));
-
-    struct Top { int id; const char* key; const char* name; int y; double value, min, max, step; };
-    const Top top[] = {
-        { ACC_PREAMP, "preamp", "Preamp (dB)", kPreampY, g_cfg.preamp_db,
-          kPreampMin, kPreampMax, kPreampStep },
-        { ACC_BASS_GAIN, "bass-gain", "Bass gain (dB)", kBassGainY, g_cfg.lowshelf_gain_db,
-          kBassGainMin, kBassGainMax, kBassGainStep },
-        { ACC_BASS_FREQ, "bass-freq", "Bass frequency (Hz)", kBassFreqY, g_cfg.lowshelf_fc,
-          kBassFreqMin, kBassFreqMax, kBassFreqStep }
-    };
-    for (const Top& s : top)
-        out.push_back(acc_slider(s.id, s.key, s.name, kTrackX - 12, s.y - 14,
-                                 kTrackX + kTrackW + 12, s.y + 14, s.value, s.min, s.max, s.step));
-
-    const float half = band_col_width() / 2.0f;
-    for (int i = 0; i < (int)g_cfg.bands.size() && ACC_BAND_BASE + i < ACC_SETTING_BASE; i++) {
-        const double freq = g_cfg.bands[i].freq;
-        char name[48], key[32];
-        snprintf(name, sizeof(name), freq >= 1000.0 ? "%.3g kHz (dB)" : "%.3g Hz (dB)",
-                 freq >= 1000.0 ? freq / 1000.0 : freq);
-        snprintf(key, sizeof(key), "band-%.0f", freq);
-        AccControl c = acc_slider(ACC_BAND_BASE + i, key, name,
-                                  (int)std::lround(band_center_x(i) - half), kValuesY,
-                                  (int)std::lround(band_center_x(i) + half), kFreqLabelY + 18,
-                                  g_cfg.bands[i].gain, kBandMin, kBandMax, kBandStep);
-        c.group = kAccBandGroup;
-        out.push_back(c);
+    switch (id) {
+    case TIMER_TRAY_CLICK:
+        KillTimer(hwnd, id);
+        show_tray_status_summary();
+        break;
+    case TIMER_SAVE:
+        save_now();
+        break;
+    case TIMER_TIP:
+        KillTimer(hwnd, id);
+        g_tip_id = g_focus_visible ? g_focus_id : g_hot;
+        InvalidateRect(hwnd, nullptr, FALSE);
+        break;
+    case TIMER_METER:
+        acc_sync();
+        update_meters(hwnd);
+        if (g_status[0] && GetTickCount64() >= g_status_until) {
+            g_status[0] = '\0';
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        break;
+    case TIMER_RECORDER:
+        update_recorder(hwnd);
+        break;
+    case TIMER_UPDATE_START:
+        KillTimer(hwnd, id);
+        maybe_auto_update_check(hwnd);
+        break;
+    case TIMER_UPDATE_POLL:
+        maybe_auto_update_check(hwnd);
+        break;
+    case TIMER_CONFIG_WATCH: {
+        check_external_config_change(hwnd);
+        static int ticks = 0;
+        if (++ticks % 4 == 0) {
+            mixer_service();
+            if (IsWindowVisible(hwnd) && !IsIconic(hwnd))
+                follow_default_output();
+        }
+        break;
     }
-
-    out.push_back(acc_item(ACC_MIXER, button, "mixer", "Mixer",
-                           kMixerL, kMixerT, kMixerR, kMixerB));
-    out.push_back(acc_toggle(ACC_CLIP, "auto-clip", "Auto clip", 880, 536, 928, 564, g_clip_guard));
-
-    const bool recording = recorder_is_recording();
-    out.push_back(acc_item(ACC_REC_BASE + REC_CTL_RECORD, button, "record",
-                           recording ? "Stop recording" : "Record",
-                           kRecButtonL, kRecButtonT, kRecButtonR, kRecButtonB));
-    out.push_back(acc_item(ACC_REC_BASE + REC_CTL_PAUSE, button, "pause",
-                           recorder_is_paused() ? "Resume recording" : "Pause recording",
-                           kRecPauseL, kRecPauseT, kRecPauseR, kRecPauseB, recording));
-    out.push_back(acc_item(ACC_REC_BASE + REC_CTL_SETTINGS, button, "record-source",
-                           std::string("Recording source: ") + recorder_source_name(g_rec_source),
-                           kRecSettingsL, kRecSettingsT, kRecSettingsR, kRecSettingsB, !recording));
-    out.push_back(acc_item(ACC_REC_BASE + REC_CTL_LIST, button, "recordings", "Recordings",
-                           kRecListBtnL, kRecListBtnT, kRecListBtnR, kRecListBtnB));
-    out.push_back(acc_slider(ACC_REC_BASE + REC_CTL_MIC_SLIDER, "record-mic",
-                             "Recorded microphone level (dB)", kRecMicL - 8, kRecSliderHitT,
-                             kRecMicR + 8, kRecSliderHitB, g_rec_mic_db, -kRecSliderMax,
-                             kRecSliderMax, kRecSliderStep));
-    out.push_back(acc_slider(ACC_REC_BASE + REC_CTL_STEREO_SLIDER, "record-stereo",
-                             "Recorded system audio level (dB)", kRecStereoL - 8, kRecSliderHitT,
-                             kRecStereoR + 8, kRecSliderHitB, g_rec_stereo_db, -kRecSliderMax,
-                             kRecSliderMax, kRecSliderStep));
-}
-
-static void add_settings_controls(std::vector<AccControl>& out)
-{
-    const AccRole button = AccRole::Button;
-    out.push_back(acc_item(ACC_MIC_NAV, button, "microphone", "Microphone",
-                           kMicNavL, kMicNavT, kMicNavR, kMicNavB));
-    out.push_back(acc_item(ACC_CONN_NAV, button, "connectors", "Connectors",
-                           kConnNavL, kConnNavT, kConnNavR, kConnNavB));
-    for (int i = 0; i < kSetRowCount; i++) {
-        const int id = kSettingIds[i];
-        out.push_back(acc_toggle(ACC_SETTING_BASE + i, "setting-" + std::to_string(id),
-                                 kSettingLabels[i], kSetRowX, kSetRowY + i * kSetRowH,
-                                 kSetRowX + kSetRowW, kSetRowY + (i + 1) * kSetRowH,
-                                 setting_is_on(id),
-                                 id != SETTINGS_ID_REALTEK_POPUP || g_realtek_detected));
     }
-    std::string status = g_update_checking     ? "Checking for updates"
-                         : update_available()  ? "Update available: v" + g_update_latest
-                         : g_update_error      ? "Could not check for updates"
-                         : g_update_checked    ? "You're up to date"
-                                               : "Updates not checked yet";
-    out.push_back(acc_item(ACC_UPDATE_STATUS, AccRole::Text, "update-status", status,
-                           44, kUpdateCardY + 25, 734, kUpdateCardY + 47));
-    out.push_back(acc_item(ACC_UPDATE, button, "update",
-                           update_available() ? "Update now" : "Check for updates now",
-                           kUpdateBtnL, kUpdateBtnT, kUpdateBtnR, kUpdateBtnB, !g_update_checking));
-    out.push_back(acc_item(ACC_DIAGNOSTICS, button, "copy-report", "Copy diagnostics report",
-                           kDiagBtnL, kDiagBtnT, kDiagBtnR, kDiagBtnB));
 }
 
-static void add_microphone_controls(std::vector<AccControl>& out)
+static void paint_window(HWND hwnd)
 {
-    if (!g_mic_available)
-        return;
-    const AccRole button = AccRole::Button;
-    const int boost_mid = (kMicBoostT + kMicBoostB) / 2;
-    char boost[48];
-    snprintf(boost, sizeof(boost), " microphone boost, now %.0f dB", g_mic_boost_db);
-    out.push_back(acc_slider(ACC_MIC_BASE + MIC_CTL_VOLUME, "mic-volume", "Microphone volume (%)",
-                             kMicVolTrackL - 12, kMicVolY - 14, kMicVolTrackR + 10, kMicVolY + 14,
-                             std::round(g_mic_volume * 100.0), 0.0, 100.0, 1.0));
-    out.push_back(acc_toggle(ACC_MIC_BASE + MIC_CTL_MUTE, "mic-mute", "Mute microphone",
-                             kMicMuteL, kMicMuteT, kMicMuteR, kMicMuteB, g_mic_muted));
-    out.push_back(acc_item(ACC_MIC_BASE + MIC_CTL_BOOST_UP, button, "mic-boost-up",
-                           std::string("Increase") + boost, kMicBoostR - 28, kMicBoostT,
-                           kMicBoostR, boost_mid, g_mic_boost_ok));
-    out.push_back(acc_item(ACC_MIC_BASE + MIC_CTL_BOOST_DOWN, button, "mic-boost-down",
-                           std::string("Decrease") + boost, kMicBoostR - 28, boost_mid,
-                           kMicBoostR, kMicBoostB, g_mic_boost_ok));
-    out.push_back(acc_toggle(ACC_MIC_BASE + MIC_CTL_NS, "mic-noise", "Noise suppression",
-                             28, kMicNsRowT, 932, kMicNsRowT + kMicRowH, g_mic_ns, g_mic_ns_ok));
-    out.push_back(acc_toggle(ACC_MIC_BASE + MIC_CTL_AEC, "mic-echo", "Acoustic echo cancellation",
-                             28, kMicAecRowT, 932, kMicAecRowT + kMicRowH, g_mic_aec, g_mic_aec_ok));
-    out.push_back(acc_item(ACC_MIC_BASE + MIC_CTL_FORMAT, button, "mic-format", "Default format",
-                           kMicFmtFieldL, kMicFmtFieldT, kMicFmtFieldR, kMicFmtFieldB,
-                           g_mic_format_ok));
-    out.push_back(acc_item(ACC_MIC_BASE + MIC_CTL_RESET, button, "mic-format-reset",
-                           "Reset default format", kMicFmtResetL, kMicFmtFieldT, kMicFmtResetR,
-                           kMicFmtFieldB, g_mic_format_ok));
+    PAINTSTRUCT ps;
+    HDC hdc = BeginPaint(hwnd, &ps);
+    RECT client;
+    GetClientRect(hwnd, &client);
+    HDC mem = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, client.right, client.bottom);
+    HGDIOBJ old = SelectObject(mem, bmp);
+    IntersectClipRect(mem, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
+    paint_page(mem);
+    BitBlt(hdc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right - ps.rcPaint.left,
+           ps.rcPaint.bottom - ps.rcPaint.top, mem, ps.rcPaint.left, ps.rcPaint.top, SRCCOPY);
+    SelectObject(mem, old);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+    EndPaint(hwnd, &ps);
 }
 
-static void add_connector_controls(std::vector<AccControl>& out)
+// Do not lose a change made just before closing.
+static void save_pending_change(HWND hwnd)
 {
-    out.push_back(acc_toggle(ACC_CONN_BASE + CONN_CTL_POPUP, "connector-popup",
-                             "Disable front panel popup dialog", 28, kConnPopupCardY + 2, 932,
-                             kConnPopupCardY + kConnPopupCardH - 2, g_conn_popup_disabled,
-                             g_realtek_detected));
-    for (int i = 0; i < (int)g_conn_pins.size(); i++) {
-        int l = 0, t = 0, r = 0, b = 0;
-        if (!connector_jack_rect(i, &l, &t, &r, &b))
-            continue;
-        out.push_back(acc_item(ACC_CONN_BASE + CONN_CTL_JACK_BASE + i, AccRole::Button,
-                               "connector-" + std::to_string(i + 1),
-                               std::string(g_conn_pins[i].front ? "Front" : "Back") +
-                                   " panel connector: " + rtk_role_name(g_conn_pins[i].role),
-                               l, t, r, b, g_realtek_detected));
+    if (g_save_pending) {
+        KillTimer(hwnd, TIMER_SAVE);
+        write_engine_config();
+        g_save_pending = false;
     }
-    out.push_back(acc_toggle(ACC_CONN_BASE + CONN_CTL_REC_TIE, "record-inputs-together",
-                             "Use input jacks of the same type as one device",
-                             28, kConnRecTieT, 932, kConnRecTieT + kConnRecH,
-                             !g_conn_rec_separate, g_realtek_detected));
-    out.push_back(acc_toggle(ACC_CONN_BASE + CONN_CTL_REC_SEP, "record-inputs-separate",
-                             "Use every input jack as its own device",
-                             28, kConnRecSepT, 932, kConnRecSepT + kConnRecH,
-                             g_conn_rec_separate, g_realtek_detected));
-}
-
-// Controls of the page on screen, in Tab order.
-static std::vector<AccControl> page_controls()
-{
-    std::vector<AccControl> out;
-    if (g_view == 0) {
-        add_main_controls(out);
-        return out;
-    }
-    const char* title = g_view == 1 ? "More" : g_view == 2 ? "Microphone" : "Connectors";
-    out.push_back(acc_item(ACC_TITLE, AccRole::Text, "title", title, kCardX + 16, 16, kBackL - 8, 48));
-    out.push_back(acc_item(ACC_BACK, AccRole::Button, "back", "Back",
-                           kBackL, kBackT, kBackR, kBackB));
-    if (g_view == 1)
-        add_settings_controls(out);
-    else if (g_view == 2)
-        add_microphone_controls(out);
-    else
-        add_connector_controls(out);
-    return out;
-}
-
-static int focused_control()
-{
-    return GetFocus() == g_main_hwnd && acc_find(page_controls(), g_focus_id) ? g_focus_id : 0;
-}
-
-static void focus_control(HWND hwnd, int id)
-{
-    g_focus_id = id;
-    g_focus_visible = true;
-    InvalidateRect(hwnd, nullptr, FALSE);
-}
-
-// Going into a page focuses its first control; going back focuses the button that opened it.
-static void focus_after_page_change(int from)
-{
-    if (g_view > from)
-        g_focus_id = acc_next_stop(page_controls(), 0, 1);
-    else
-        g_focus_id = from == 1 ? ACC_SETTINGS : from == 2 ? ACC_MIC_NAV : ACC_CONN_NAV;
-}
-
-static void activate_control(HWND hwnd, int id)
-{
-    const std::vector<AccControl> all = page_controls();
-    const AccControl* c = acc_find(all, id);
-    if (!c || !acc_focusable(*c) || c->role == AccRole::Slider || GetCapture() == hwnd)
-        return;
-    // Goes through the mouse code, so a key press does exactly what a click does.
-    const LPARAM center = MAKELPARAM(px((c->l + c->r) / 2.0f), px((c->t + c->b) / 2.0f));
-    const int from = g_view;
-    const bool ring = g_focus_visible;
-    SendMessageA(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, center);
-    SendMessageA(hwnd, WM_LBUTTONUP, 0, center);
-    if (!IsWindow(hwnd))
-        return;
-    SendMessageA(hwnd, WM_MOUSELEAVE, 0, 0);
-    g_focus_visible = ring;
-    if (g_view != from)
-        focus_after_page_change(from);
-}
-
-static void set_control_value(HWND hwnd, int id, double value)
-{
-    if (id == ACC_REC_BASE + REC_CTL_MIC_SLIDER || id == ACC_REC_BASE + REC_CTL_STEREO_SLIDER) {
-        set_rec_slider(hwnd, value, id == ACC_REC_BASE + REC_CTL_MIC_SLIDER ? 0 : 1);
-        return;
-    }
-    if (id == ACC_MIC_BASE + MIC_CTL_VOLUME) {
-        set_mic_volume(hwnd, (float)(value / 100.0));
-        return;
-    }
-    char buf[96];
-    const int band = id - ACC_BAND_BASE;
-    if (id == ACC_PREAMP) {
-        g_cfg.preamp_db = clamp_d(snap_d(value, kPreampStep), kPreampMin, kPreampMax);
-        snprintf(buf, sizeof(buf), "Preamp: %.2f dB", g_cfg.preamp_db);
-    } else if (id == ACC_BASS_GAIN) {
-        g_cfg.lowshelf_gain_db = clamp_d(snap_d(value, kBassGainStep), kBassGainMin, kBassGainMax);
-        snprintf(buf, sizeof(buf), "Bass gain: %.2f dB", g_cfg.lowshelf_gain_db);
-    } else if (id == ACC_BASS_FREQ) {
-        g_cfg.lowshelf_fc = clamp_d(snap_d(value, kBassFreqStep), kBassFreqMin, kBassFreqMax);
-        snprintf(buf, sizeof(buf), "Bass freq: %.0f Hz", g_cfg.lowshelf_fc);
-    } else if (band >= 0 && band < (int)g_cfg.bands.size()) {
-        g_cfg.bands[band].gain = clamp_d(snap_d(value, kBandStep), kBandMin, kBandMax);
-        snprintf(buf, sizeof(buf), "%.0f Hz: %.1f dB", g_cfg.bands[band].freq,
-                 g_cfg.bands[band].gain);
-    } else {
-        return;
-    }
-    set_status(buf);
-    g_unsaved = true;
-    InvalidateRect(hwnd, nullptr, FALSE);
-    schedule_save(hwnd);
-}
-
-static bool handle_control_key(HWND hwnd, WPARAM key, bool repeated)
-{
-    if (GetCapture() == hwnd)
-        return false;
-    const std::vector<AccControl> all = page_controls();
-    if (key == VK_TAB) {
-        focus_control(hwnd, acc_next_stop(all, g_focus_id, GetKeyState(VK_SHIFT) < 0 ? -1 : 1));
-        return true;
-    }
-    const AccControl* c = acc_find(all, g_focus_id);
-    if (!c || !acc_focusable(*c))
-        return false;
-    if (c->role != AccRole::Slider) {
-        if (key != VK_RETURN && key != VK_SPACE)
-            return false;
-        g_focus_visible = true;
-        if (!repeated)
-            activate_control(hwnd, c->id);
-        return true;
-    }
-    const int side = key == VK_RIGHT ? 1 : key == VK_LEFT ? -1 : 0;
-    if (side && c->group) {
-        focus_control(hwnd, acc_next_in_group(all, c->id, side));
-        return true;
-    }
-    const int steps = key == VK_UP ? 1 : key == VK_DOWN ? -1 : key == VK_PRIOR ? 10
-                      : key == VK_NEXT ? -10 : side;
-    if (!steps)
-        return false;
-    g_focus_visible = true;
-    set_control_value(hwnd, c->id, c->value + steps * c->step);
-    return true;
-}
-
-static void draw_focus_ring(HDC dc)
-{
-    if (!g_focus_visible)
-        return;
-    const std::vector<AccControl> all = page_controls();
-    const AccControl* c = acc_find(all, focused_control());
-    if (!c)
-        return;
-    Gdiplus::Graphics g(dc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    g.ScaleTransform(g_scale, g_scale);
-    Gdiplus::GraphicsPath path;
-    rounded_path(path, c->l - 2.0f, c->t - 2.0f, c->r - c->l + 4.0f, c->b - c->t + 4.0f, 6.0f);
-    Gdiplus::Pen pen(gp(g_theme.text), 2.0f);
-    g.DrawPath(&pen, &path);
-}
-
-static void acc_post_activate(HWND hwnd, int id)
-{
-    PostMessageA(hwnd, WM_ACC_ACTIVATE, (WPARAM)id, 0); // a menu must not block the caller
-}
-
-static void acc_take_focus(HWND hwnd, int id)
-{
-    SetFocus(hwnd);
-    focus_control(hwnd, id);
-}
-
-static float acc_scale()
-{
-    return g_scale;
 }
 
 static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -4636,16 +2507,24 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_ACTIVATE:
         if (LOWORD(wp) != WA_INACTIVE) {
             refresh_settings_cache();
-            if (g_view == 1 || g_view == 3)
+            if (g_page == PAGE_CONNECTORS)
+                refresh_connectors();
+            if (g_page == PAGE_MICROPHONE)
+                refresh_microphone();
+            if (g_page != PAGE_MAIN)
                 InvalidateRect(hwnd, nullptr, FALSE);
         }
         return 0;
 
     case WM_CREATE:
         g_main_hwnd = hwnd;
-        acc_init(hwnd, { page_controls, acc_post_activate, set_control_value, acc_take_focus,
-                         focused_control, acc_scale });
+        acc_init(hwnd, { page_controls,
+                         [](HWND h, int id) { PostMessageA(h, WM_ACC_ACTIVATE, (WPARAM)id, 0); }, // a menu must not block the caller
+                         set_control_value,
+                         [](HWND h, int id) { SetFocus(h); focus_control(h, id); },
+                         focused_control, [] { return g_scale; } });
         open_meter_shared();
+        output_volume(&g_out.volume);
         add_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
         set_ui_timers(hwnd, false);
         SetTimer(hwnd, TIMER_UPDATE_START, 4500, nullptr);
@@ -4670,18 +2549,15 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             InvalidateRect(hwnd, nullptr, FALSE);
         break;
 
-    case WM_UPDATE_RESULT: {
-        UpdateResult* res = (UpdateResult*)lp;
-        if (res) {
-            handle_update_result(hwnd, res);
+    case WM_UPDATE_RESULT:
+        if (UpdateResult* res = (UpdateResult*)lp) {
+            handle_update_result(*res);
             delete res;
         }
         return 0;
-    }
 
     case WM_SHOW_EXISTING:
-        ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
-        SetForegroundWindow(hwnd);
+        show_window(hwnd);
         return 0;
 
     case WM_SHOWWINDOW:
@@ -4701,8 +2577,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_LBUTTONDBLCLK:
             KillTimer(hwnd, TIMER_TRAY_CLICK);
             g_last_tray_dblclick = GetTickCount();
-            ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
-            SetForegroundWindow(hwnd);
+            show_window(hwnd);
             break;
         case WM_RBUTTONUP:
         case WM_CONTEXTMENU:
@@ -4721,7 +2596,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_CLOSE:
-        if (!g_really_quit && g_minimize_on_close) {
+        if (!g_really_quit && g_close_to_tray) {
             ShowWindow(hwnd, SW_HIDE);
             return 0;
         }
@@ -4732,844 +2607,79 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_ERASEBKGND:
         return 1;
 
-    case WM_PAINT: {
-        PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
-        RECT client;
-        GetClientRect(hwnd, &client);
-        HDC mem = CreateCompatibleDC(hdc);
-        HBITMAP bmp = CreateCompatibleBitmap(hdc, client.right, client.bottom);
-        HGDIOBJ old = SelectObject(mem, bmp);
-        IntersectClipRect(mem, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
-        paint_all(mem);
-        draw_focus_ring(mem);
-        BitBlt(hdc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right - ps.rcPaint.left,
-               ps.rcPaint.bottom - ps.rcPaint.top, mem, ps.rcPaint.left, ps.rcPaint.top, SRCCOPY);
-        SelectObject(mem, old);
-        DeleteObject(bmp);
-        DeleteDC(mem);
-        EndPaint(hwnd, &ps);
+    case WM_PAINT:
+        paint_window(hwnd);
         return 0;
-    }
 
-    case WM_LBUTTONDOWN: {
-        int x = logical_x((short)LOWORD(lp));
-        int y = logical_x((short)HIWORD(lp));
-        g_focus_visible = false;
-        for (const AccControl& c : page_controls())
-            if (acc_focusable(c) && point_in(x, y, c.l, c.t, c.r, c.b))
-                g_focus_id = c.id;
-        if (g_view != 0) {
-            if (point_in_back(x, y)) {
-                g_back_pressed = true;
-                g_back_hover = true;
-                SetCapture(hwnd);
-                InvalidateRect(hwnd, nullptr, FALSE);
-                return 0;
-            }
-            if (g_view == 1) {
-                if (point_in(x, y, kMicNavL, kMicNavT, kMicNavR, kMicNavB)) {
-                    g_mic_nav_pressed = true;
-                    g_mic_nav_hover = true;
-                    SetCapture(hwnd);
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                } else if (point_in(x, y, kConnNavL, kConnNavT, kConnNavR, kConnNavB)) {
-                    g_conn_nav_pressed = true;
-                    g_conn_nav_hover = true;
-                    SetCapture(hwnd);
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                } else if (point_in_update_button(x, y) && !g_update_checking) {
-                    g_update_btn_pressed = true;
-                    g_update_btn_hover = true;
-                    SetCapture(hwnd);
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                } else if (point_in_diag_button(x, y)) {
-                    g_diag_btn_pressed = true;
-                    g_diag_btn_hover = true;
-                    SetCapture(hwnd);
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                } else {
-                    int row = setting_row_at(x, y);
-                    if (row >= 0) {
-                        g_pressed_setting = row;
-                        g_hover_setting = row;
-                        SetCapture(hwnd);
-                        InvalidateRect(hwnd, nullptr, FALSE);
-                    }
-                }
-            } else if (g_view == 2) {
-                int ctl = mic_control_at(x, y);
-                if (ctl != MIC_CTL_NONE) {
-                    g_mic_pressed = ctl;
-                    g_mic_hover = ctl;
-                    if (ctl == MIC_CTL_VOLUME) {
-                        g_mic_dragging_volume = true;
-                        update_mic_volume_from_x(hwnd, x);
-                    }
-                    SetCapture(hwnd);
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                }
-            } else if (g_view == 3) {
-                int ctl = connector_control_at(x, y);
-                if (ctl != CONN_CTL_NONE) {
-                    g_conn_pressed = ctl;
-                    g_conn_hover = ctl;
-                    SetCapture(hwnd);
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                }
-            }
-            return 0;
-        }
-        hit_test_and_begin_drag(hwnd, x, y);
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+        mouse_down(hwnd, mouse_position(lp), msg == WM_LBUTTONDBLCLK);
         return 0;
-    }
 
-    case WM_MOUSEMOVE: {
-        int x = logical_x((short)LOWORD(lp));
-        int y = logical_x((short)HIWORD(lp));
-#ifndef LIGHTAPO_TEST_INSTANCE // UI tests send their own mouse messages; the real pointer is elsewhere
-        TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
-        TrackMouseEvent(&tme);
-#endif
-        if (g_view != 0) {
-            bool changed = false;
-            if (g_back_pressed) {
-                bool over = point_in_back(x, y);
-                if (over != g_back_hover) {
-                    g_back_hover = over;
-                    changed = true;
-                }
-            } else if (g_view == 1) {
-                bool mh = point_in(x, y, kMicNavL, kMicNavT, kMicNavR, kMicNavB);
-                bool ch = point_in(x, y, kConnNavL, kConnNavT, kConnNavR, kConnNavB);
-                if (g_mic_nav_pressed) {
-                    if (mh != g_mic_nav_hover) {
-                        g_mic_nav_hover = mh;
-                        changed = true;
-                    }
-                } else if (g_conn_nav_pressed) {
-                    if (ch != g_conn_nav_hover) {
-                        g_conn_nav_hover = ch;
-                        changed = true;
-                    }
-                } else if (g_update_btn_pressed) {
-                    bool over = point_in_update_button(x, y);
-                    if (over != g_update_btn_hover) {
-                        g_update_btn_hover = over;
-                        changed = true;
-                    }
-                } else if (g_diag_btn_pressed) {
-                    bool over = point_in_diag_button(x, y);
-                    if (over != g_diag_btn_hover) {
-                        g_diag_btn_hover = over;
-                        changed = true;
-                    }
-                } else if (g_pressed_setting >= 0) {
-                    int row = setting_row_at(x, y);
-                    int hover = (row == g_pressed_setting) ? row : -1;
-                    if (hover != g_hover_setting) {
-                        g_hover_setting = hover;
-                        changed = true;
-                    }
-                } else {
-                    bool bh = point_in_back(x, y);
-                    int hr = setting_row_at(x, y);
-                    bool uh = point_in_update_button(x, y) && !g_update_checking;
-                    bool dh = point_in_diag_button(x, y);
-                    if (bh != g_back_hover || hr != g_hover_setting || uh != g_update_btn_hover ||
-                        dh != g_diag_btn_hover || mh != g_mic_nav_hover || ch != g_conn_nav_hover) {
-                        g_back_hover = bh;
-                        g_hover_setting = hr;
-                        g_update_btn_hover = uh;
-                        g_diag_btn_hover = dh;
-                        g_mic_nav_hover = mh;
-                        g_conn_nav_hover = ch;
-                        changed = true;
-                    }
-                }
-            } else if (g_view == 2) {
-                int h = mic_control_at(x, y);
-                if (g_mic_dragging_volume) {
-                    update_mic_volume_from_x(hwnd, x);
-                    h = MIC_CTL_VOLUME;
-                } else if (g_mic_pressed != MIC_CTL_NONE) {
-                    if (h != g_mic_pressed)
-                        h = MIC_CTL_NONE;
-                }
-                bool bh = !g_mic_dragging_volume && g_mic_pressed == MIC_CTL_NONE &&
-                          point_in_back(x, y);
-                if (h != g_mic_hover || bh != g_back_hover) {
-                    g_mic_hover = h;
-                    g_back_hover = bh;
-                    changed = true;
-                }
-            } else if (g_view == 3) {
-                int h = connector_control_at(x, y);
-                if (g_conn_pressed != CONN_CTL_NONE && h != g_conn_pressed)
-                    h = CONN_CTL_NONE;
-                bool bh = g_conn_pressed == CONN_CTL_NONE && point_in_back(x, y);
-                if (h != g_conn_hover || bh != g_back_hover) {
-                    g_conn_hover = h;
-                    g_back_hover = bh;
-                    changed = true;
-                }
-            }
-            if (changed)
-                InvalidateRect(hwnd, nullptr, FALSE);
-            return 0;
-        }
-        if (g_profile_pressed) {
-            bool over = point_in_profile(x, y);
-            if (over != g_profile_hover) {
-                g_profile_hover = over;
-                invalidate_logical(hwnd, kProfileL - 2, kProfileT - 2, kProfileR + 2, kProfileB + 2);
-            }
-        } else if (g_mixer_pressed) {
-            bool over = point_in_mixer(x, y);
-            if (over != g_mixer_hover) {
-                g_mixer_hover = over;
-                invalidate_logical(hwnd, kMixerL - 2, kMixerT - 2, kMixerR + 2, kMixerB + 2);
-            }
-        } else if (g_save_pressed) {
-            bool over = point_in_save(x, y);
-            if (over != g_save_hover) {
-                g_save_hover = over;
-                invalidate_logical(hwnd, kSaveL - 2, kSaveT - 2, kSaveR + 2, kSaveB + 2);
-            }
-        } else if (g_ignore_pressed) {
-            bool over = point_in_ignore(x, y);
-            if (over != g_ignore_hover) {
-                g_ignore_hover = over;
-                invalidate_logical(hwnd, kIgnoreL - 2, kIgnoreT - 2, kIgnoreR + 2, kIgnoreB + 2);
-            }
-        } else if (g_settings_pressed) {
-            bool over = point_in_settings(x, y);
-            if (over != g_settings_hover) {
-                g_settings_hover = over;
-                invalidate_logical(hwnd, kSettingsL - 2, kSettingsT - 2, kSettingsR + 2, kSettingsB + 2);
-            }
-        } else if (g_bypass_pressed) {
-            bool over = point_in_bypass(x, y);
-            if (over != g_bypass_hover) {
-                g_bypass_hover = over;
-                invalidate_logical(hwnd, kBypassL - 2, kBypassT - 2, kBypassR + 2, kBypassB + 2);
-            }
-        } else if (g_clip_pressed) {
-            bool over = point_in_clip(x, y);
-            if (over != g_clip_hover) {
-                g_clip_hover = over;
-                invalidate_logical(hwnd, 876, 532, 932, 568);
-            }
-        } else if (g_rec_pressed == REC_CTL_MIC_SLIDER) {
-            update_rec_slider_from_x(hwnd, x, 0);
-        } else if (g_rec_pressed == REC_CTL_STEREO_SLIDER) {
-            update_rec_slider_from_x(hwnd, x, 1);
-        } else if (g_rec_pressed != REC_CTL_NONE) {
-            int h = recorder_control_at(x, y);
-            if (h != g_rec_pressed)
-                h = REC_CTL_NONE;
-            if (h != g_rec_hover) {
-                g_rec_hover = h;
-                invalidate_logical(hwnd, kCardX, kRecCardY, kCardX + kCardW, kRecCardY + kRecCardH);
-            }
-        } else if (g_drag_kind != DRAG_NONE && GetCapture() == hwnd) {
-            update_from_mouse(hwnd, x, y);
-        } else {
-            update_hover(hwnd, x, y);
-        }
+    case WM_MOUSEMOVE:
+        mouse_move(hwnd, mouse_position(lp));
         return 0;
-    }
+
+    case WM_LBUTTONUP:
+        mouse_up(hwnd, mouse_position(lp));
+        return 0;
+
+    case WM_MOUSEWHEEL:
+        mouse_wheel(hwnd, wp, lp);
+        return 0;
 
     case WM_MOUSELEAVE:
-        g_hover_kind = DRAG_NONE;
-        g_hover_band = -1;
-        g_profile_hover = false;
-        g_mixer_hover = false;
-        g_save_hover = false;
-        g_ignore_hover = false;
-        g_settings_hover = false;
-        g_bypass_hover = false;
-        g_clip_hover = false;
-        g_back_hover = false;
-        g_hover_setting = -1;
-        g_update_btn_hover = false;
-        g_update_btn_pressed = false;
-        g_diag_btn_hover = false;
-        g_diag_btn_pressed = false;
-        g_mic_nav_hover = false;
-        g_conn_nav_hover = false;
-        g_mic_hover = MIC_CTL_NONE;
-        g_conn_hover = CONN_CTL_NONE;
-        g_rec_hover = REC_CTL_NONE;
+        g_hot = 0;
+        set_tip(0, 0);
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
-
-    case WM_LBUTTONUP: {
-        int x = logical_x((short)LOWORD(lp));
-        int y = logical_x((short)HIWORD(lp));
-        if (g_view != 0) {
-            if (g_back_pressed) {
-                g_back_pressed = false;
-                bool click = point_in_back(x, y);
-                if (GetCapture() == hwnd)
-                    ReleaseCapture();
-                if (click) {
-                    if (g_view == 1)
-                        g_view = 0;
-                    else
-                        g_view = 1;
-                    reset_page_interaction();
-                    g_hover_setting = -1;
-                    g_pressed_setting = -1;
-                    set_status("");
-                } else {
-                    g_back_hover = false;
-                }
-                InvalidateRect(hwnd, nullptr, FALSE);
-                return 0;
-            }
-            if (g_view == 1) {
-                if (g_mic_nav_pressed) {
-                    g_mic_nav_pressed = false;
-                    bool click = point_in(x, y, kMicNavL, kMicNavT, kMicNavR, kMicNavB);
-                    if (GetCapture() == hwnd)
-                        ReleaseCapture();
-                    if (click) {
-                        g_view = 2;
-                        reset_page_interaction();
-                        g_hover_setting = -1;
-                        g_pressed_setting = -1;
-                        refresh_microphone_state();
-                        set_status("");
-                    }
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                    return 0;
-                }
-                if (g_conn_nav_pressed) {
-                    g_conn_nav_pressed = false;
-                    bool click = point_in(x, y, kConnNavL, kConnNavT, kConnNavR, kConnNavB);
-                    if (GetCapture() == hwnd)
-                        ReleaseCapture();
-                    if (click) {
-                        g_view = 3;
-                        reset_page_interaction();
-                        g_hover_setting = -1;
-                        g_pressed_setting = -1;
-                        refresh_connectors_state();
-                        set_status("");
-                    }
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                    return 0;
-                }
-                if (g_update_btn_pressed) {
-                    g_update_btn_pressed = false;
-                    bool click = point_in_update_button(x, y) && !g_update_checking;
-                    if (GetCapture() == hwnd)
-                        ReleaseCapture();
-                    if (click) {
-                        if (update_available())
-                            open_update_url();
-                        else
-                            start_update_check(hwnd, true);
-                    }
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                    return 0;
-                }
-                if (g_diag_btn_pressed) {
-                    g_diag_btn_pressed = false;
-                    bool click = point_in_diag_button(x, y);
-                    if (GetCapture() == hwnd)
-                        ReleaseCapture();
-                    if (click) {
-                        if (copy_text_to_clipboard(hwnd, build_diagnostics_report(collect_diagnostics_snapshot()))) {
-                            log_line("diagnostics copied to clipboard");
-                            set_status("Diagnostics copied to clipboard");
-                        } else {
-                            set_status("Could not copy diagnostics");
-                        }
-                    }
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                    return 0;
-                }
-                if (g_pressed_setting >= 0) {
-                    int row = g_pressed_setting;
-                    g_pressed_setting = -1;
-                    bool click = setting_row_at(x, y) == row;
-                    if (GetCapture() == hwnd)
-                        ReleaseCapture();
-                    if (click)
-                        toggle_setting(hwnd, kSettingIds[row]);
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                    return 0;
-                }
-                return 0;
-            }
-            if (g_view == 2) {
-                if (g_mic_dragging_volume) {
-                    update_mic_volume_from_x(hwnd, x);
-                    g_mic_dragging_volume = false;
-                    g_mic_pressed = MIC_CTL_NONE;
-                    if (GetCapture() == hwnd)
-                        ReleaseCapture();
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                    return 0;
-                }
-                if (g_mic_pressed != MIC_CTL_NONE) {
-                    int ctl = g_mic_pressed;
-                    g_mic_pressed = MIC_CTL_NONE;
-                    bool click = mic_control_at(x, y) == ctl;
-                    if (GetCapture() == hwnd)
-                        ReleaseCapture();
-                    if (click) {
-                        if (ctl == MIC_CTL_MUTE) {
-                            bool target = !g_mic_muted;
-                            if (rtk_mic_set_muted(target)) {
-                                refresh_microphone_state();
-                                set_status(target ? "Microphone muted" : "Microphone unmuted");
-                            } else {
-                                set_status("Could not update mute");
-                            }
-                        } else if (ctl == MIC_CTL_BOOST_UP) {
-                            adjust_mic_boost(hwnd, g_mic_boost_step);
-                        } else if (ctl == MIC_CTL_BOOST_DOWN) {
-                            adjust_mic_boost(hwnd, -g_mic_boost_step);
-                        } else if (ctl == MIC_CTL_NS) {
-                            toggle_mic_ns(hwnd);
-                        } else if (ctl == MIC_CTL_AEC) {
-                            toggle_mic_aec(hwnd);
-                        } else if (ctl == MIC_CTL_FORMAT) {
-                            show_mic_format_menu(hwnd);
-                        } else if (ctl == MIC_CTL_RESET) {
-                            reset_mic_format(hwnd);
-                        }
-                    }
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                    return 0;
-                }
-                return 0;
-            }
-            if (g_view == 3) {
-                if (g_conn_pressed != CONN_CTL_NONE) {
-                    int ctl = g_conn_pressed;
-                    g_conn_pressed = CONN_CTL_NONE;
-                    bool click = connector_control_at(x, y) == ctl;
-                    if (GetCapture() == hwnd)
-                        ReleaseCapture();
-                    if (click) {
-                        if (ctl == CONN_CTL_POPUP)
-                            toggle_connector_popup(hwnd);
-                        else if (ctl == CONN_CTL_REC_TIE)
-                            set_recording_separate(hwnd, false);
-                        else if (ctl == CONN_CTL_REC_SEP)
-                            set_recording_separate(hwnd, true);
-                        else if (ctl >= CONN_CTL_JACK_BASE)
-                            show_jack_role_menu(hwnd, ctl - CONN_CTL_JACK_BASE);
-                    }
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                    return 0;
-                }
-                return 0;
-            }
-            return 0;
-        }
-        if (g_bypass_pressed) {
-            g_bypass_pressed = false;
-            bool click = point_in_bypass(x, y);
-            if (GetCapture() == hwnd)
-                ReleaseCapture();
-            if (click)
-                toggle_eq(hwnd);
-            InvalidateRect(hwnd, nullptr, FALSE);
-            return 0;
-        }
-        if (g_clip_pressed) {
-            g_clip_pressed = false;
-            bool click = point_in_clip(x, y);
-            if (GetCapture() == hwnd)
-                ReleaseCapture();
-            if (click)
-                toggle_clip_guard(hwnd);
-            InvalidateRect(hwnd, nullptr, FALSE);
-            return 0;
-        }
-        if (g_rec_pressed != REC_CTL_NONE) {
-            int ctl = g_rec_pressed;
-            if (ctl == REC_CTL_MIC_SLIDER || ctl == REC_CTL_STEREO_SLIDER) {
-                g_rec_pressed = REC_CTL_NONE;
-                update_rec_slider_from_x(hwnd, x, ctl == REC_CTL_MIC_SLIDER ? 0 : 1);
-                if (GetCapture() == hwnd)
-                    ReleaseCapture();
-                InvalidateRect(hwnd, nullptr, FALSE);
-                return 0;
-            }
-            g_rec_pressed = REC_CTL_NONE;
-            bool click = recorder_control_at(x, y) == ctl;
-            if (GetCapture() == hwnd)
-                ReleaseCapture();
-            if (click) {
-                if (ctl == REC_CTL_RECORD)
-                    toggle_recording(hwnd);
-                else if (ctl == REC_CTL_PAUSE)
-                    toggle_recording_pause(hwnd);
-                else if (ctl == REC_CTL_SETTINGS)
-                    show_recorder_source_menu(hwnd);
-                else if (ctl == REC_CTL_LIST)
-                    open_recordings_window(hwnd, recordings_host());
-            }
-            InvalidateRect(hwnd, nullptr, FALSE);
-            return 0;
-        }
-        if (g_settings_pressed) {
-            g_settings_pressed = false;
-            bool click = point_in_settings(x, y);
-            if (GetCapture() == hwnd)
-                ReleaseCapture();
-            InvalidateRect(hwnd, nullptr, FALSE);
-            if (click) {
-                g_view = 1;
-                g_hover_setting = -1;
-                g_pressed_setting = -1;
-                g_mic_nav_hover = g_mic_nav_pressed = false;
-                g_conn_nav_hover = g_conn_nav_pressed = false;
-                g_back_hover = false;
-                g_back_pressed = false;
-                g_hover_kind = DRAG_NONE;
-                g_hover_band = -1;
-                g_profile_hover = g_mixer_hover = g_save_hover = g_ignore_hover =
-                    g_settings_hover = false;
-                g_update_btn_hover = false;
-                g_update_btn_pressed = false;
-                g_diag_btn_hover = false;
-                g_diag_btn_pressed = false;
-                refresh_settings_cache();
-                maybe_auto_update_check(hwnd);
-                set_status("");
-                InvalidateRect(hwnd, nullptr, FALSE);
-            }
-            return 0;
-        }
-        if (g_mixer_pressed) {
-            g_mixer_pressed = false;
-            bool click = point_in_mixer(x, y);
-            if (GetCapture() == hwnd)
-                ReleaseCapture();
-            InvalidateRect(hwnd, nullptr, FALSE);
-            if (click) {
-                g_mixer_hover = false;
-                open_mixer(hwnd);
-            }
-            return 0;
-        }
-        if (g_profile_pressed) {
-            g_profile_pressed = false;
-            bool click = point_in_profile(x, y);
-            if (GetCapture() == hwnd)
-                ReleaseCapture();
-            InvalidateRect(hwnd, nullptr, FALSE);
-            if (click)
-                open_presets_window(hwnd);
-            return 0;
-        }
-        if (g_save_pressed) {
-            g_save_pressed = false;
-            bool click = point_in_save(x, y);
-            if (GetCapture() == hwnd)
-                ReleaseCapture();
-            if (click) {
-                g_save_hover = false;
-                action_save_prompt(hwnd);
-            }
-            InvalidateRect(hwnd, nullptr, FALSE);
-            return 0;
-        }
-        if (g_ignore_pressed) {
-            g_ignore_pressed = false;
-            bool click = point_in_ignore(x, y);
-            if (GetCapture() == hwnd)
-                ReleaseCapture();
-            if (click) {
-                g_ignore_hover = false;
-                select_profile(hwnd, g_profile);
-            }
-            InvalidateRect(hwnd, nullptr, FALSE);
-            return 0;
-        }
-        if (g_drag_kind != DRAG_NONE) {
-            update_from_mouse(hwnd, x, y);
-            g_drag_kind = DRAG_NONE;
-            g_drag_band = -1;
-        }
-        if (GetCapture() == hwnd)
-            ReleaseCapture();
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return 0;
-    }
 
     case WM_CAPTURECHANGED:
-        g_profile_pressed = false;
-        g_profile_hover = false;
-        g_mixer_pressed = false;
-        g_mixer_hover = false;
-        g_save_pressed = false;
-        g_save_hover = false;
-        g_ignore_pressed = false;
-        g_ignore_hover = false;
-        g_settings_pressed = false;
-        g_settings_hover = false;
-        g_bypass_pressed = false;
-        g_bypass_hover = false;
-        g_clip_pressed = false;
-        g_clip_hover = false;
-        g_rec_pressed = REC_CTL_NONE;
-        g_rec_hover = REC_CTL_NONE;
-        g_mic_nav_pressed = false;
-        g_mic_nav_hover = false;
-        g_conn_nav_pressed = false;
-        g_conn_nav_hover = false;
-        g_back_pressed = false;
-        g_back_hover = false;
-        g_pressed_setting = -1;
-        g_mic_pressed = MIC_CTL_NONE;
-        g_mic_hover = MIC_CTL_NONE;
-        g_conn_pressed = CONN_CTL_NONE;
-        g_conn_hover = CONN_CTL_NONE;
-        g_mic_dragging_volume = false;
-        g_drag_kind = DRAG_NONE;
-        g_drag_band = -1;
+        g_down = 0;
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
 
     case WM_SETTINGCHANGE:
     case WM_DWMCOLORIZATIONCOLORCHANGED:
-        load_theme();
-        apply_title_bar(hwnd);
-        mixer_set_theme(g_theme);
-        InvalidateRect(hwnd, nullptr, FALSE);
+        if (read_setting(SETTING_WINDOWS_ACCENT))
+            theme_changed();
         return 0;
 
     case WM_DPICHANGED: {
         const RECT* suggested = reinterpret_cast<const RECT*>(lp);
         MONITORINFO mi = { sizeof(mi) };
         GetMonitorInfoA(MonitorFromRect(suggested, MONITOR_DEFAULTTONEAREST), &mi);
-        UINT dpi = HIWORD(wp);
+        const UINT dpi = HIWORD(wp);
         g_scale = fit_scale(dpi, mi.rcWork);
-        destroy_gdi_objects();
-        create_gdi_objects();
-        SIZE s = window_size_for_client((DWORD)GetWindowLongA(hwnd, GWL_STYLE), dpi,
-                                        kClientH);
-        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, s.cx, s.cy,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
+        load_fonts();
+        const SIZE s = window_size((DWORD)GetWindowLongA(hwnd, GWL_STYLE), dpi);
+        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, s.cx, s.cy, SWP_NOZORDER | SWP_NOACTIVATE);
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     }
 
+#ifdef LIGHTAPO_TEST_INSTANCE
+    case WM_GETMINMAXINFO: // Windows does not let a window be larger than the screens
+        reinterpret_cast<MINMAXINFO*>(lp)->ptMaxTrackSize = { 10000, 10000 };
+        return 0;
+#endif
+
     case WM_KEYDOWN:
-        if (wp == VK_ESCAPE && g_view != 0) {
-            const int from = g_view;
-            if (g_view == 2 || g_view == 3)
-                g_view = 1;
-            else
-                g_view = 0;
-            reset_page_interaction();
-            g_hover_setting = -1;
-            g_pressed_setting = -1;
-            focus_after_page_change(from);
-            set_status("");
-            InvalidateRect(hwnd, nullptr, FALSE);
+        if (wp == VK_ESCAPE && g_page != PAGE_MAIN) {
+            show_page(PAGE_MAIN);
             return 0;
         }
         handle_control_key(hwnd, wp, (lp & 0x40000000) != 0);
         return 0;
 
-    case WM_MOUSEWHEEL: {
-        if (g_view != 0)
-            return 0;
-        POINT pt;
-        pt.x = (short)LOWORD(lp);
-        pt.y = (short)HIWORD(lp);
-        ScreenToClient(hwnd, &pt);
-        pt.x = logical_x(pt.x);
-        pt.y = logical_x(pt.y);
-        // Precision touchpads send small deltas; add them up.
-        g_wheel_accum += GET_WHEEL_DELTA_WPARAM(wp);
-        int delta = g_wheel_accum / WHEEL_DELTA;
-        g_wheel_accum -= delta * WHEEL_DELTA;
-        if (delta == 0)
-            return 0;
-
-        bool changed = false;
-        if (point_in_preamp_slider(pt.x, pt.y)) {
-            g_cfg.preamp_db = clamp_d(g_cfg.preamp_db + delta * kPreampStep, kPreampMin, kPreampMax);
-            changed = true;
-        } else if (point_in_bass_gain_slider(pt.x, pt.y)) {
-            g_cfg.lowshelf_gain_db = clamp_d(g_cfg.lowshelf_gain_db + delta * kBassGainStep, kBassGainMin, kBassGainMax);
-            changed = true;
-        } else if (point_in_bass_freq_slider(pt.x, pt.y)) {
-            g_cfg.lowshelf_fc = clamp_d(g_cfg.lowshelf_fc + delta * kBassFreqStep, kBassFreqMin, kBassFreqMax);
-            changed = true;
-        } else if (point_in(pt.x, pt.y, kBandLeft, kFaderTop - 8, kBandRight, kFaderBottom + 8)) {
-            int idx = nearest_band(pt.x);
-            if (idx >= 0) {
-                g_cfg.bands[idx].gain = clamp_d(g_cfg.bands[idx].gain + delta * kBandStep, kBandMin, kBandMax);
-                char buf[128];
-                snprintf(buf, sizeof(buf), "%.0f Hz: %.1f dB", g_cfg.bands[idx].freq, g_cfg.bands[idx].gain);
-                set_status(buf);
-                changed = true;
-            }
-        }
-        if (changed) {
-            g_unsaved = true;
-            InvalidateRect(hwnd, nullptr, FALSE);
-            schedule_save(hwnd);
-        }
-        return 0;
-    }
-
     case WM_TIMER:
-        if (wp == TIMER_TRAY_CLICK) {
-            KillTimer(hwnd, TIMER_TRAY_CLICK);
-            show_tray_status_summary();
-            return 0;
-        }
-        if (wp == TIMER_SAVE) {
-            KillTimer(hwnd, TIMER_SAVE);
-            g_save_pending = false;
-            if (!write_engine_config())
-                set_status("Could not write config.txt");
-            InvalidateRect(hwnd, nullptr, FALSE);
-            return 0;
-        }
-        if (wp == TIMER_METER) {
-            acc_sync();
-            float pl = 0.0f, pr = 0.0f;
-            float gr_db = 0.0f;
-            bool active = false;
-            bool auto_clipped = false;
-            if (g_meter && g_meter->magic == LIGHTEQ_METER_MAGIC) {
-                LONG tick = InterlockedCompareExchange(&g_meter->update_tick, 0, 0);
-                LONG age = (LONG)((DWORD)GetTickCount() - (DWORD)tick);
-                if (g_meter->active && age >= 0 && age < 250) {
-                    pl = leqm_bits_to_float(InterlockedCompareExchange(&g_meter->peak_l_bits, 0, 0));
-                    pr = leqm_bits_to_float(InterlockedCompareExchange(&g_meter->peak_r_bits, 0, 0));
-                    gr_db = leqm_bits_to_float(InterlockedCompareExchange(&g_meter->limiter_gr_bits, 0, 0));
-                    active = true;
-                }
-                // The limiter already controls peaks, so Auto clip does not lower the preamp.
-                if (g_clip_guard && !g_cfg.limiter_enabled) {
-                    LONG ct = InterlockedCompareExchange(&g_meter->clip_tick, 0, 0);
-                    LONG clip_age = (LONG)((DWORD)GetTickCount() - (DWORD)ct);
-                    ULONGLONG now64 = GetTickCount64();
-                    if (ct != 0 && clip_age >= 0 && clip_age < 250 &&
-                        ct != g_clip_last_tick && now64 - g_clip_last_reduce >= 300) {
-                        g_clip_last_tick = ct;
-                        g_clip_last_reduce = now64;
-                        double next_preamp = clamp_d(g_cfg.preamp_db - 1.0, kPreampMin, kPreampMax);
-                        if (next_preamp < g_cfg.preamp_db - 0.001) {
-                            g_cfg.preamp_db = next_preamp;
-                            g_unsaved = true;
-                            if (write_engine_config()) {
-                                auto_clipped = true;
-                                char msg[96];
-                                snprintf(msg, sizeof(msg), "Auto clip: preamp %.2f dB",
-                                         g_cfg.preamp_db);
-                                set_status(msg);
-                            } else {
-                                set_status("Could not write config.txt");
-                            }
-                            InvalidateRect(hwnd, nullptr, FALSE);
-                        }
-                    }
-                }
-            }
-            (void)auto_clipped;
-            g_limiter_gr_db = active ? gr_db : 0.0f;
-            if (active) {
-                g_disp_l += (pl - g_disp_l) * 0.5f;
-                g_disp_r += (pr - g_disp_r) * 0.5f;
-            } else {
-                g_disp_l *= 0.965f;
-                g_disp_r *= 0.965f;
-            }
-            if (g_disp_l < 0.0005f) g_disp_l = 0.0f;
-            if (g_disp_r < 0.0005f) g_disp_r = 0.0f;
-            if (++g_meter_text_div >= 4) {
-                g_meter_text_div = 0;
-                g_num_l = g_disp_l;
-                g_num_r = g_disp_r;
-            }
-            if (g_status[0] && GetTickCount64() >= g_status_until) {
-                g_status[0] = '\0';
-                InvalidateRect(hwnd, nullptr, FALSE);
-            }
-            invalidate_meter(hwnd);
-            return 0;
-        }
-        if (wp == TIMER_UPDATE_START || wp == TIMER_UPDATE_POLL) {
-            if (wp == TIMER_UPDATE_START)
-                KillTimer(hwnd, TIMER_UPDATE_START);
-            maybe_auto_update_check(hwnd);
-            return 0;
-        }
-        if (wp == TIMER_CONFIG_WATCH) {
-            check_external_config_change(hwnd);
-            static int mixer_ticks = 0;
-            if (++mixer_ticks % 4 == 0) {
-                mixer_service();
-                if (IsWindowVisible(hwnd) && !IsIconic(hwnd))
-                    follow_default_output();
-            }
-            return 0;
-        }
-        if (wp == TIMER_RECORDER) {
-            RecorderVisualizer rv;
-            recorder_get_visualizer(&rv);
-            bool recording = recorder_is_recording();
-            if (g_rec_ui_active && !recording) {
-                g_rec_ui_active = false;
-                std::string err = recorder_last_error();
-                if (!err.empty()) {
-                    log_line("recording stopped: %s", err.c_str());
-                    std::string msg = err;
-                    std::string last = recorder_last_file();
-                    if (!last.empty())
-                        msg += "\n\nThe recorded audio was saved.";
-                    prompt_alert(hwnd, "Recorder", msg.c_str());
-                    set_status("Recording stopped: audio device disconnected");
-                }
-                recorder_stop();
-                update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
-                InvalidateRect(hwnd, nullptr, FALSE);
-            }
-            bool active = recording && !recorder_is_paused();
-            if (active) {
-                g_rec_meter_l += (rv.peak_l - g_rec_meter_l) * 0.45f;
-                g_rec_meter_r += (rv.peak_r - g_rec_meter_r) * 0.45f;
-            } else {
-                g_rec_meter_l *= 0.85f;
-                g_rec_meter_r *= 0.85f;
-            }
-            if (g_rec_meter_l < 0.0005f) g_rec_meter_l = 0.0f;
-            if (g_rec_meter_r < 0.0005f) g_rec_meter_r = 0.0f;
-            if (++g_rec_text_div >= 4) {
-                g_rec_text_div = 0;
-                g_rec_num_l = g_rec_meter_l;
-                g_rec_num_r = g_rec_meter_r;
-            }
-            if (g_view == 0 && (recording || g_rec_meter_l > 0.0f || g_rec_meter_r > 0.0f))
-                invalidate_logical(hwnd, kCardX, kRecCardY, kCardX + kCardW,
-                                   kRecCardY + kRecCardH + 2);
-            return 0;
-        }
+        handle_timer(hwnd, wp);
         return 0;
 
     case WM_ENDSESSION:
         // Windows ends the process after this message, without WM_DESTROY.
         if (wp) {
-            if (g_save_pending) {
-                KillTimer(hwnd, TIMER_SAVE);
-                write_engine_config();
-                g_save_pending = false;
-            }
+            save_pending_change(hwnd);
             recorder_stop();
         }
         return 0;
@@ -5579,21 +2689,13 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (g_remember_pos)
             save_window_position(hwnd);
         remove_tray_icon();
-        // Do not lose a change made just before closing.
-        if (g_save_pending) {
-            KillTimer(hwnd, TIMER_SAVE);
-            write_engine_config();
-            g_save_pending = false;
-        }
+        save_pending_change(hwnd);
         recorder_stop();
         mixer_shutdown();
-        KillTimer(hwnd, TIMER_METER);
-        KillTimer(hwnd, TIMER_RECORDER);
-        KillTimer(hwnd, TIMER_UPDATE_START);
-        KillTimer(hwnd, TIMER_UPDATE_POLL);
-        KillTimer(hwnd, TIMER_CONFIG_WATCH);
+        for (UINT_PTR id : { TIMER_METER, TIMER_RECORDER, TIMER_UPDATE_START, TIMER_UPDATE_POLL, TIMER_CONFIG_WATCH })
+            KillTimer(hwnd, id);
         close_meter_shared();
-        destroy_gdi_objects();
+        ui_fonts_reset();
         PostQuitMessage(0);
         return 0;
     }
@@ -5647,7 +2749,7 @@ static void bind_presets_host()
     host.main_hwnd = &g_main_hwnd;
     host.save_timer = TIMER_SAVE;
     host.px = px;
-    host.logical_x = logical_x;
+    host.logical_x = [](int v) { return (int)std::floor(v / g_scale); };
     host.text = draw_text;
     host.fill_round = fill_round;
     host.plain_button = draw_plain_button;
@@ -5708,7 +2810,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     Gdiplus::GdiplusStartupInput gdiplus_input;
     if (Gdiplus::GdiplusStartup(&g_gdiplus_token, &gdiplus_input, nullptr) != Gdiplus::Ok)
         return 1;
-    load_theme();
+    g_theme = make_theme(theme_choice());
 
     g_msg_taskbar_created = RegisterWindowMessageA("TaskbarCreated");
     g_icon_big = (HICON)LoadImageA(inst, MAKEINTRESOURCEA(1), IMAGE_ICON,
@@ -5721,6 +2823,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
 
     WNDCLASSA wc;
     memset(&wc, 0, sizeof(wc));
+    wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = wnd_proc;
     wc.hInstance = inst;
     wc.hIcon = g_icon_big ? g_icon_big : LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
@@ -5751,8 +2854,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
 
     UINT dpi = window_dpi(hwnd);
     g_scale = fit_scale(dpi, work);
-    create_gdi_objects();
-    SIZE size = window_size_for_client(style, dpi, kClientH);
+    load_fonts();
+    SIZE size = window_size(style, dpi);
     int x = work.left + (work.right - work.left - size.cx) / 2;
     int y = work.top + (work.bottom - work.top - size.cy) / 2;
     SetWindowPos(hwnd, nullptr, x, y, size.cx, size.cy, SWP_NOZORDER | SWP_NOACTIVATE);

@@ -1,0 +1,132 @@
+#pragma once
+
+#include <windows.h>
+
+#include <string>
+#include <vector>
+
+#include "config_format.h"
+#include "rtk_audio.h"
+#include "ui_kit.h"
+
+// State and actions of the main window, shared by its pages. They live in eq_gui.cpp.
+
+static const int kClientW = 1120; // logical pixels
+static const int kClientH = 728;
+
+enum Page {
+    PAGE_MAIN,
+    PAGE_MICROPHONE,
+    PAGE_CONNECTORS,
+    PAGE_EQUALIZER,
+    PAGE_RECORDING,
+    PAGE_APPEARANCE,
+    PAGE_GENERAL,
+    PAGE_HELP,
+    PAGE_COUNT
+};
+
+enum Setting {
+    SETTING_STARTUP,
+    SETTING_START_IN_TRAY,
+    SETTING_CLOSE_TO_TRAY,
+    SETTING_TOPMOST,
+    SETTING_REMEMBER_POSITION,
+    SETTING_UPDATES,
+    SETTING_MPO,
+    SETTING_WINDOWS_ACCENT
+};
+
+extern HWND g_main_hwnd;
+extern int g_page;
+extern LightEqConfig g_cfg;
+extern std::string g_profile;
+extern bool g_unsaved;
+
+void repaint();
+void show_page(int page);
+void set_status(const char* text);
+void eq_changed();                 // after changing g_cfg: marks the preset and writes the file soon
+int popup_menu(int l, int b, const std::vector<std::string>& items, int checked); // index or -1
+
+bool read_setting(int setting);
+void toggle_setting(int setting);
+void set_theme(int theme);         // -1 keeps the current value
+void set_theme_colors(int tone, int accent);
+ThemeChoice theme_choice();
+
+// Main page
+void open_presets();
+void save_preset();
+void revert_preset();
+void toggle_eq();
+void toggle_auto_clip();
+bool auto_clip();
+void toggle_mixer();
+
+struct OutputMeter {
+    bool active = false;           // audio is passing through LightAPO now
+    float peak[2] = {}, max[2] = {}, rms[2] = {};
+    float lufs_short = -200.0f, lufs_average = -200.0f;
+    float reduction_db = 0.0f;
+    float volume = -1.0f;          // of the Windows output, 0 to 1; -1 unknown
+};
+extern OutputMeter g_out;
+void reset_max();
+void reset_loudness();
+void set_volume(double volume);
+
+// Recorder
+extern int g_rec_source;           // RecorderSource
+extern bool g_rec_auto_level;
+extern float g_rec_mic_db, g_rec_pc_db;
+extern float g_rec_level[2], g_rec_mic_level;
+int recorder_top();                // y of the recorder on the main page
+void toggle_recording();
+void toggle_recording_pause();
+void set_rec_source(int source);
+void set_rec_auto_level(bool on);
+void set_rec_gain(bool mic, double db);
+void open_recordings();
+void open_recordings_folder();
+
+// Microphone and connectors
+struct MicState {
+    bool available = false;
+    float volume = 1.0f;
+    bool muted = false;
+    bool boost_ok = false;
+    float boost = 0.0f, boost_min = 0.0f, boost_max = 30.0f, boost_step = 10.0f;
+    bool ns_ok = false, ns = false, aec_ok = false, aec = false;
+    bool format_ok = false;
+    RtkCaptureFormat format;
+    std::vector<RtkCaptureFormat> formats;
+};
+extern MicState g_mic;
+void set_mic_volume(double percent);
+void toggle_mic_mute();
+void set_mic_boost(double db);
+void toggle_mic_noise();
+void toggle_mic_echo();
+void set_mic_format(int index);
+void reset_mic_format();
+std::string mic_format_label(const RtkCaptureFormat& f);
+
+extern bool g_realtek_detected;
+extern bool g_front_popup_disabled;
+extern bool g_inputs_separate;
+extern std::vector<RtkJackPin> g_jacks;
+void toggle_front_popup();
+void toggle_inputs_separate();
+void set_jack_role(int index, unsigned role);
+
+// Help
+std::string update_status();
+bool update_ready();
+bool update_checking();
+void update_pressed();             // checks, or opens the page of the new version
+void copy_report();
+
+// The pages
+void main_page(Ui& ui);
+void settings_page(Ui& ui);

@@ -35,7 +35,6 @@ static std::wstring default_output_flat_path()
 }
 
 static const int kOutRate = 44100;
-static const int kBars = 64;
 static const int kFramesPerChunk = 4410; // 100 ms at 44.1 kHz
 
 static std::atomic<bool> g_recording{false};
@@ -51,15 +50,12 @@ static HANDLE g_init_event = nullptr;
 static std::thread g_thread;
 static std::atomic<float> g_peak_l{0.0f};
 static std::atomic<float> g_peak_r{0.0f};
+static std::atomic<float> g_peak_mic{0.0f};
 static ULONGLONG g_start_ms = 0;
 
 static std::mutex g_state_mutex;
 static std::wstring g_last_file;
 static std::string g_error;
-
-static std::mutex g_vis_mutex;
-static float g_bars[kBars] = {};
-static int g_bar_pos = 0;
 
 static void set_error(const std::string& text)
 {
@@ -120,20 +116,11 @@ static std::wstring make_recording_path(const std::wstring& folder)
     return path;
 }
 
-static void clear_visualizer()
+static void store_levels(float left, float right, float mic)
 {
-    std::lock_guard<std::mutex> lock(g_vis_mutex);
-    std::memset(g_bars, 0, sizeof(g_bars));
-    g_bar_pos = 0;
-    g_peak_l.store(0.0f);
-    g_peak_r.store(0.0f);
-}
-
-static void push_visualizer_bar(float peak)
-{
-    std::lock_guard<std::mutex> lock(g_vis_mutex);
-    g_bars[g_bar_pos] = peak;
-    g_bar_pos = (g_bar_pos + 1) % kBars;
+    g_peak_l.store(left);
+    g_peak_r.store(right);
+    g_peak_mic.store(mic);
 }
 
 struct StereoResampler {
@@ -649,7 +636,7 @@ static void record_thread(int source)
     }
 
     if (ok) {
-        clear_visualizer();
+        store_levels(0.0f, 0.0f, 0.0f);
         started = true;
         g_init_ok.store(true);
         SetEvent(g_init_event);
@@ -665,7 +652,7 @@ static void record_thread(int source)
         pending.reserve((size_t)kFramesPerChunk * 2 * 2);
         LONGLONG frames_written = 0;
         ULONGLONG last_bar = GetTickCount64();
-        float peak_l = 0.0f, peak_r = 0.0f;
+        float peak_l = 0.0f, peak_r = 0.0f, peak_mic = 0.0f;
         bool both_sources = use_mic && use_stereo;
         bool start_auto = g_auto_level.load() && both_sources;
         float mic_gain = start_auto ? 1.0f : g_manual_mic_gain.load();
@@ -688,10 +675,8 @@ static void record_thread(int source)
                     set_error("Audio device disconnected");
                     break;
                 }
-                g_peak_l.store(0.0f);
-                g_peak_r.store(0.0f);
-                peak_l = 0.0f;
-                peak_r = 0.0f;
+                store_levels(0.0f, 0.0f, 0.0f);
+                peak_l = peak_r = peak_mic = 0.0f;
                 Sleep(10);
                 continue;
             }
@@ -782,6 +767,7 @@ static void record_thread(int source)
                     if (use_mic && i < fm) {
                         l += mic_buf[2 * i] * applied_mic_gain;
                         r += mic_buf[2 * i + 1] * applied_mic_gain;
+                        peak_mic = std::max(peak_mic, std::max(std::fabs(l), std::fabs(r)));
                     }
                     if (use_stereo && i < fs) {
                         l += stereo_buf[2 * i] * applied_stereo_gain;
@@ -826,11 +812,10 @@ static void record_thread(int source)
 
             ULONGLONG now = GetTickCount64();
             if (now - last_bar >= 33) {
-                g_peak_l.store(peak_l);
-                g_peak_r.store(peak_r);
-                push_visualizer_bar(std::max(peak_l, peak_r));
+                store_levels(peak_l, peak_r, peak_mic);
                 peak_l *= 0.45f;
                 peak_r *= 0.45f;
+                peak_mic *= 0.45f;
                 last_bar = now;
             }
             Sleep(10);
@@ -848,8 +833,7 @@ static void record_thread(int source)
             std::lock_guard<std::mutex> lock(g_state_mutex);
             g_last_file = out_path; // keep any earlier write error; recorder_start clears it
         }
-        g_peak_l.store(0.0f);
-        g_peak_r.store(0.0f);
+        store_levels(0.0f, 0.0f, 0.0f);
     }
 
     if (in_type) in_type->Release();
@@ -971,16 +955,13 @@ double recorder_elapsed_seconds()
     return (double)active / 1000.0;
 }
 
-void recorder_get_visualizer(RecorderVisualizer* out)
+RecorderLevels recorder_levels()
 {
-    if (!out)
-        return;
-    out->peak_l = g_peak_l.load();
-    out->peak_r = g_peak_r.load();
-    out->bar_count = kBars;
-    std::lock_guard<std::mutex> lock(g_vis_mutex);
-    for (int i = 0; i < kBars; i++)
-        out->bars[i] = g_bars[(g_bar_pos + i) % kBars];
+    RecorderLevels levels;
+    levels.left = g_peak_l.load();
+    levels.right = g_peak_r.load();
+    levels.mic = g_peak_mic.load();
+    return levels;
 }
 
 std::string recorder_last_file()

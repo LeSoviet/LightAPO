@@ -8,11 +8,10 @@ enum RecorderSource {
     RECORDER_SOURCE_BOTH = 2
 };
 
-struct RecorderVisualizer {
-    float peak_l;
-    float peak_r;
-    float bars[64];
-    int bar_count;
+struct RecorderLevels {
+    float left = 0.0f;  // of the recording
+    float right = 0.0f;
+    float mic = 0.0f;   // of the microphone after its gain
 };
 
 bool recorder_start(int source, bool auto_level);
@@ -24,7 +23,7 @@ void recorder_resume();
 bool recorder_is_recording();
 bool recorder_is_paused();
 double recorder_elapsed_seconds();
-void recorder_get_visualizer(RecorderVisualizer* out);
+RecorderLevels recorder_levels();
 std::string recorder_last_file();
 std::string recorder_save_folder();
 std::wstring recorder_save_folder_wide();

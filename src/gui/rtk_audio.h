@@ -5,6 +5,7 @@
 
 struct RtkJackPin {
     unsigned widget = 0;
+    bool located = true;  // the driver says if it is at the front or at the back
     bool front = false;
     unsigned role = 0;
     unsigned color = 0;
@@ -19,7 +20,12 @@ struct RtkCaptureFormat {
 };
 
 bool rtk_audio_init();
-bool rtk_realtek_available();
+
+struct RtkDriver {
+    std::string name;     // empty without a Realtek driver
+    std::string version;
+};
+RtkDriver rtk_driver();
 const std::string& rtk_mic_endpoint_id();
 
 bool rtk_mic_read_volume(float* scalar, bool* muted);
@@ -43,4 +49,3 @@ bool rtk_set_recording_separate(bool separate);
 bool rtk_get_jack_pins(std::vector<RtkJackPin>* pins);
 bool rtk_pin_config_present();
 bool rtk_retask_jack(unsigned widget, unsigned role);
-const char* rtk_role_name(unsigned role);

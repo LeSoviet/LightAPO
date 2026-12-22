@@ -36,9 +36,11 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
   - `lighteq_data_dir()` resolves `%ProgramData%\LightAPO`; if that does not exist but legacy `%ProgramData%\LightEQ` exists, it falls back to the legacy directory.
   - Paths: `config.txt`, `meter.bin`, `flat.bin`, `profiles\`, `history\`, `active_profile.txt`.
   - Config format: `enabled`, `preamp_db`, `lowshelf_fc`, `lowshelf_gain_db`, `graphic_eq=freq:gain,...` (31 bands from 20 Hz to 20 kHz).
-- `src/gui/eq_gui.cpp` - single custom-drawn GDI+ Win32 UI: main window, More settings (including automatic update check), Microphone, Connectors, Presets window, Recent recordings window, tray icon/menu.
+- `src/gui/eq_gui.cpp` - the main window: state, actions, mouse, keyboard, timers, tray and start of the program. `src/gui/app.h` is what it offers to the pages.
+- `src/gui/page_main.cpp`, `src/gui/page_settings.cpp` - what is on screen. A page is a function that receives a `Ui` and puts texts and controls on it; the same function runs to paint, to find what is under the mouse, for the keyboard, screen readers and tests. Add a control in one place and all of that works.
+- `src/gui/ui_kit.*` - drawing helpers, fonts and the look of every control. `src/gui/ui_theme.*` - the colors of the themes.
   - Update check: background WinHTTP GET to GitHub Releases `latest` (max once per 24 h, cached in `HKCU\Software\LightAPO`, toggle `UpdateCheckEnabled`), never downloads or executes anything; only opens the release page via `ShellExecuteW`.
-  - Diagnostics in More copies a system report (OS, settings, Realtek detection, APO registration/endpoints, update state, tails of `lightapo.log`/`install.log`) with `%USERPROFILE%` redacted. `log_line()` appends to `%ProgramData%\LightAPO\lightapo.log` (rotated at 512 KB).
+  - Help in Settings copies a system report (OS, settings, Realtek detection, APO registration/endpoints, update state, tails of `lightapo.log`/`install.log`) with `%USERPROFILE%` redacted. `log_line()` appends to `%ProgramData%\LightAPO\lightapo.log` (rotated at 512 KB).
 - `src/gui/mixer_window.cpp/.h` - mixer window: one strip per app (volume, pan, mute, solo) and a master strip with the limiter controls.
 - `src/gui/mixer_sessions.cpp/.h` - Windows audio session backend on the default output. Solo mutes other apps and Windows remembers that mute, so apps muted by solo are saved in `HKCU\Software\LightAPO\MixerSoloMuted` before muting and restored on exit, or on the next start after a crash. Keep that order.
 - `src/gui/accessibility.*` - UI Automation view of the painted controls; loaded only when a screen reader or a test asks. `accessibility_logic.h` holds the Tab and arrow rules, covered by `test_engine`.
@@ -46,6 +48,8 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 - `src/gui/mixer_logic.h` - pan, fader and solo rules without Windows calls; covered by `test_engine`.
 - `src/gui/audio_recorder.cpp/.h` - WASAPI microphone capture, flat pre-EQ tap for stereo mix, loopback fallback, resampling, mixing, pause/resume, auto-level/limiter and MP3 encoding.
 - `src/gui/rtk_audio.cpp/.h` - Realtek COM/Core Audio backend (popup toggle, mic controls, jack retasking, recording mode).
+- `src/gui/audio_devices.*` - Core Audio code that works with any driver.
+- `src/tests/fake_audio.cpp` - made-up sound card, recorder and apps for `LightAPOTest.exe`. Whatever the four real audio files gain, it needs too.
 - `src/setup/setup.cpp` - self-contained setup executable: embeds payload as RCDATA, extracts to temp, runs `install.ps1`, installs `Uninstall.exe` and uninstall registry entry, self-elevates via `ShellExecuteEx`.
 - `resources/` - app icon, Win32 resource script, default config and bundled public profiles.
 - `scripts/` - build, install, uninstall and local release workflow.
@@ -62,9 +66,9 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 
 ## UI Rules
 
-- All layout is logical at 96 DPI and scaled by `g_scale`; use existing helpers (`px`, `draw_text`, `fill_round`, `draw_thumb`, `draw_plain_button`, `draw_action_button`).
+- All layout is logical at 96 DPI and scaled by `g_scale`; use the helpers and controls of `ui_kit.h`.
 - Preserve theme colors, hover/pressed states and live-state reads (never cache toggle state without reading system state).
-- Header order: profile button, Save icon, Ignore icon, Settings, power-icon Bypass. Bypass/EQ: green = on, neutral = off. CLIP: green = auto-clip on, neutral = off, red only while clipping.
+- Top bar order: preset, Save, Revert, Settings, On. On is green when the processing is on and neutral when it is off. Red is only for clipping and recording.
 - Tray icon states: green = EQ on, grayscale = EQ off, red dot overlay = recording (combined states supported).
 - Tray menu: Open LightAPO, EQ Enabled, Auto clip, Presets submenu, Recorder submenu (Record/Stop, Pause/Resume, Auto-level, Source, Recent recordings), Settings, Quit. Tray left click shows a Windows notification with EQ On/Off and the active preset; right click opens the menu.
 - Do not add literal tutorial text where concise labels suffice; keep status feedback contextual.
@@ -80,7 +84,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
   5. Hints, empty states and metadata - small regular font, secondary text color.
   6. Feedback / status - small semibold font, accent color (or primary when transient), never the same style as a hint.
 - Before finishing any UI change, capture and inspect a screenshot: check grid alignment, >= 8 px gutters, and that description, section headers, bodies, hints and status are distinguishable at a glance.
-- **Accessibility**: every control of the main window must be listed in `page_controls()` in `eq_gui.cpp`, with a clear name. That one list gives it keyboard focus, screen reader support and UI tests. Marks without text (switches, checkboxes, radio buttons) need 3:1 contrast or more: use `g_theme.mark`.
+- **Accessibility**: every control of the main window goes on its page with `Ui::put()`, with a clear name. That one step gives it keyboard focus, screen reader support and UI tests. Marks without text (switches, checkboxes, radio buttons) need 3:1 contrast or more: use `g_theme.mark`.
 - **Interaction direction**: mouse wheel up increases the value under the cursor (sliders/knobs) or scrolls lists toward the top; wheel down decreases the value or scrolls toward the end. Dragging up/right increases; scrollbar thumbs move down/right as the scroll offset grows. Never invert wheel, drag or scrollbar direction.
 
 ## Installer and Data Rules

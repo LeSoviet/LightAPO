@@ -2,6 +2,14 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - redesign stage 4: new window and Settings
+
+- Branch `redesign/04-window`, on top of `03-meter`. The window is 1120x728: equalizer in the middle, recorder and mixer below it, Master with vertical meter, LUFS and Windows volume at the right. Settings has a list of pages and replaces More, Microphone and Connectors.
+- `eq_gui.cpp` lost all its painting and hit testing (5,787 to about 2,900 lines). Pages are functions over `ui_kit`; see `AGENTS.md`. The mixer still opens in its own window.
+- `LightAPOTest.exe` now uses a made-up sound card (`src/tests/fake_audio.cpp`), so the UI tests press every control. They also check that hovering a control changes that control and nothing else, on every page, and that everything fits at 125, 150 and 200 %.
+- Weight, before and after, measured with the new `--weight`: visible without sound 0.360 to 0.016 % CPU; with sound 0.365 to 0.278 %; private memory 4.7 to 3.5 MB.
+- Not verified: real recording and real Realtek controls through the new window.
+
 ## 2026-12-22 - redesign approved on paper (docs only, nothing programmed)
 
 - Added `docs/redesign/` (research, plan in 14 stages, exact theme colors, sketches, English summary for the owner) and `skills/lightapo-redesign/SKILL.md`; listed the skill in `AGENTS.md`.
