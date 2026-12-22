@@ -2,6 +2,16 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - #16 refactor PRs (pending review)
+
+- Four independent PRs from `main` (`cef1502`), each moving one module out of `src/gui/eq_gui.cpp` with no behavior changes and Win32-free logic covered by `test_engine` (all built with `scripts\build.bat`, `test_engine` + `test_com` green):
+  - #44 `refactor/presets-history`: presets/history helpers + presets window (`presets_window.*`, `presets_logic.*`), eq_gui 6921 -> 6259, 91 PASS.
+  - #45 `refactor/diagnostics-report`: diagnostics report (`diagnostics.*`, `diagnostics_logic.*`), eq_gui -> 6655, 102 PASS.
+  - #46 `refactor/tray-icon-menu`: tray icons/menu (`tray.*`, `tray_logic.h`), eq_gui -> 6691, 109 PASS.
+  - #47 `refactor/recordings-window`: recent recordings window (`recordings_window.*`, `recordings_window_logic.h`), eq_gui -> 6341, 118 PASS.
+- Branches are parallel from main, so they conflict on shared files (`eq_gui.cpp`, `scripts/build.bat`, `src/tests/test_engine.cpp`); merge order will need rebasing.
+- Worktrees under `..\lightapo-wt\{presets,diagnostics,tray,recordings}` kept for review follow-ups. Do not merge until owner review.
+
 ## 2026-12-22 - v1.2.18 window layout polish
 
 - Fixed window size for all pages (`kClientH = 824`); removed the per-page resizing experiment (user disliked the window jumping).
