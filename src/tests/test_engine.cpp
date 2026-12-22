@@ -6,6 +6,7 @@
 
 #include "apo_engine.h"
 #include "config_format.h"
+#include "update_check.h"
 
 static const double kTwoPi = 6.28318530717958647692;
 static int g_failures = 0;
@@ -166,6 +167,25 @@ static void run_checks()
     for (const char* bad : { "preamp_db=abc\n", "preamp_db=nan\n", "lowshelf_fc=0\n",
                              "enabled=maybe\n", "graphic_eq=1000\n", "no equals sign\n" })
         check(!load_text(bad, &cfg), "parser rejects invalid config", 0.0);
+
+    AppVersion current{ 1, 2, 12 };
+    check(version_is_newer("1.2.13", current), "update check detects newer patch", 0);
+    check(!version_is_newer("1.2.12", current), "update check rejects same version", 0);
+    check(!version_is_newer("1.2.11", current), "update check rejects older version", 0);
+    check(version_is_newer("v2.0.0", current), "update check accepts v prefix", 0);
+    check(!version_is_newer("not-a-version", current), "update check rejects invalid version", 0);
+    std::string ver, url;
+    bool release_ok = parse_latest_release(
+        "{\"tag_name\": \"v1.2.13\", \"html_url\": "
+        "\"https://github.com/LeSoviet/LightAPO/releases/tag/v1.2.13\"}",
+        &ver, &url);
+    check(release_ok && ver == "1.2.13" && url.find("/releases/tag/v1.2.13") != std::string::npos,
+          "release JSON parsed", 0);
+    check(!parse_latest_release(
+              "{\"tag_name\":\"v1.2.13\",\"html_url\":\"https://evil.example/x\"}", &ver, &url),
+          "release URL validated", 0);
+    check(!parse_latest_release("{\"tag_name\":\"v1.2.13\"}", &ver, &url),
+          "missing release URL rejected", 0);
 }
 
 int main(int argc, char** argv)
