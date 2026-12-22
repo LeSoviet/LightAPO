@@ -778,7 +778,7 @@ static void run_tray_checks()
     flags.paused = true;
     flags.auto_level = false;
     item = tray_menu_item_state(TRAY_CMD_RECORD, flags, 0);
-    check(strcmp(item.label, "Stop recording") == 0, "tray menu record item while recording", 0.0);
+    check(strcmp(item.label, "Stop") == 0, "tray menu record item while recording", 0.0);
     item = tray_menu_item_state(TRAY_CMD_PAUSE, flags, 0);
     check(strcmp(item.label, "Resume") == 0 && item.enabled,
           "tray menu pause item while paused", 0.0);

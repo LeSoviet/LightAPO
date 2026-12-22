@@ -226,7 +226,7 @@ inline TrayMenuItemState tray_menu_item_state(TrayCommandAction action, const Tr
         item.label = "Recent recordings...";
         break;
     case TRAY_CMD_RECORD:
-        item.label = flags.recording ? "Stop recording" : "Record";
+        item.label = flags.recording ? "Stop" : "Record";
         break;
     case TRAY_CMD_PAUSE:
         item.label = flags.paused ? "Resume" : "Pause";

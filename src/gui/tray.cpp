@@ -203,32 +203,11 @@ void show_tray_menu(const TrayMenuHost& host)
         AppendMenuA(menu, MF_POPUP, (UINT_PTR)preset_menu, "Presets");
     }
 
-    HMENU rec_menu = CreatePopupMenu();
-    if (rec_menu) {
-        item = tray_menu_item_state(TRAY_CMD_RECORD, flags, 0);
-        AppendMenuA(rec_menu, tray_item_flags(item), TRAY_ID_RECORD, item.label);
-        item = tray_menu_item_state(TRAY_CMD_PAUSE, flags, 0);
-        AppendMenuA(rec_menu, tray_item_flags(item), TRAY_ID_PAUSE, item.label);
-        item = tray_menu_item_state(TRAY_CMD_AUTOLEVEL, flags, 0);
-        AppendMenuA(rec_menu, tray_item_flags(item), TRAY_ID_AUTOLEVEL, item.label);
-        HMENU src_menu = CreatePopupMenu();
-        if (src_menu) {
-            for (int i = 0; i < kTraySourceCount; i++) {
-                item = tray_menu_item_state(TRAY_CMD_SOURCE, flags, i);
-                AppendMenuA(src_menu, tray_item_flags(item), TRAY_ID_SOURCE_BASE + i, item.label);
-            }
-            AppendMenuA(rec_menu, MF_POPUP, (UINT_PTR)src_menu, "Source");
-        }
-        AppendMenuA(rec_menu, MF_SEPARATOR, 0, nullptr);
-        item = tray_menu_item_state(TRAY_CMD_RECORDINGS, flags, 0);
-        AppendMenuA(rec_menu, tray_item_flags(item), TRAY_ID_RECORDINGS, item.label);
-        AppendMenuA(menu, MF_POPUP, (UINT_PTR)rec_menu, "Recorder");
-    }
+    item = tray_menu_item_state(TRAY_CMD_RECORD, flags, 0);
+    AppendMenuA(menu, tray_item_flags(item), TRAY_ID_RECORD, item.label);
 
     item = tray_menu_item_state(TRAY_CMD_MIXER, flags, 0);
     AppendMenuA(menu, tray_item_flags(item), TRAY_ID_MIXER, item.label);
-    item = tray_menu_item_state(TRAY_CMD_SETTINGS, flags, 0);
-    AppendMenuA(menu, tray_item_flags(item), TRAY_ID_SETTINGS, item.label);
     AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
     item = tray_menu_item_state(TRAY_CMD_QUIT, flags, 0);
     AppendMenuA(menu, tray_item_flags(item), TRAY_ID_QUIT, item.label);
