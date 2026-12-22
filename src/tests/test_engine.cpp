@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include <windows.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -245,6 +246,47 @@ static void run_checks()
     ok = load_text("limiter_enabled=1\n", &cfg);
     check(ok && cfg.limiter_lookahead_ms == 3.0, "lookahead defaults to 3 ms", 0);
 
+    ok = load_text("normalizer_enabled=1\nnormalizer_target_db=-3\nnormalizer_max_boost_db=6\n"
+                   "normalizer_max_cut_db=12\nnormalizer_response_ms=2000\n", &cfg);
+    check(ok && cfg.normalizer_enabled && cfg.normalizer_target_db == -3.0 &&
+          cfg.normalizer_max_boost_db == 6.0 && cfg.normalizer_max_cut_db == 12.0 &&
+          cfg.normalizer_response_ms == 2000.0, "parser reads normalizer settings", 0);
+    ok = load_text("preamp_db=0\n", &cfg);
+    check(ok && !cfg.normalizer_enabled && cfg.normalizer_target_db == 0.0 &&
+          cfg.normalizer_max_boost_db == 10.0 && cfg.normalizer_max_cut_db == 25.0 &&
+          cfg.normalizer_response_ms == 1000.0,
+          "normalizer defaults: off, 0 dB, +10/-25 dB, 1 s response", 0);
+    ok = load_text("normalizer_enabled=0\nnormalizer_target_db=-99\n"
+                   "normalizer_max_boost_db=99\nnormalizer_max_cut_db=-5\n"
+                   "normalizer_response_ms=5\n", &cfg);
+    check(ok && cfg.normalizer_target_db == kNormalizerTargetMin &&
+          cfg.normalizer_max_boost_db == kNormalizerBoostMax &&
+          cfg.normalizer_max_cut_db == kNormalizerCutMin &&
+          cfg.normalizer_response_ms == kNormalizerResponseMin,
+          "parser clamps normalizer settings", 0);
+    check(!load_text("normalizer_enabled=maybe\n", &cfg),
+          "parser rejects invalid normalizer flag", 0);
+    {
+        wchar_t dir[MAX_PATH], path[MAX_PATH];
+        bool saved = false, loaded = false;
+        if (GetTempPathW(MAX_PATH, dir) && GetTempFileNameW(dir, L"leq", 0, path)) {
+            LightEqConfig in = default_lighteq_config();
+            in.normalizer_enabled = true;
+            in.normalizer_target_db = -3.0;
+            in.normalizer_max_boost_db = 9.0;
+            in.normalizer_max_cut_db = 15.0;
+            in.normalizer_response_ms = 750.0;
+            saved = save_lighteq_config(path, in);
+            LightEqConfig out = default_lighteq_config();
+            loaded = load_lighteq_config(path, &out);
+            DeleteFileW(path);
+            check(saved && loaded && out.normalizer_enabled &&
+                  out.normalizer_target_db == -3.0 && out.normalizer_max_boost_db == 9.0 &&
+                  out.normalizer_max_cut_db == 15.0 && out.normalizer_response_ms == 750.0,
+                  "normalizer settings survive a save and load round trip", 0);
+        }
+    }
+
     AppVersion current{ 1, 2, 12 };
     check(version_is_newer("1.2.13", current), "update check detects newer patch", 0);
     check(!version_is_newer("1.2.12", current), "update check rejects same version", 0);
@@ -375,6 +417,216 @@ static void run_limiter_checks()
     }
 }
 
+static double max_peak_between(const std::vector<float>& out, unsigned start_frame,
+                               unsigned end_frame)
+{
+    double peak = 0.0;
+    for (unsigned i = start_frame; i < end_frame; i++) {
+        peak = std::fmax(peak, std::fabs((double)out[(size_t)i * 2]));
+        peak = std::fmax(peak, std::fabs((double)out[(size_t)i * 2 + 1]));
+    }
+    return peak;
+}
+
+static double rms_db_between(const std::vector<float>& out, unsigned start_frame, unsigned frames)
+{
+    double sum = 0.0;
+    for (unsigned i = 0; i < frames; i++) {
+        const size_t idx = (size_t)(start_frame + i) * 2;
+        sum += (double)out[idx] * out[idx] + (double)out[idx + 1] * out[idx + 1];
+    }
+    const double ms = sum / (double)(frames * 2);
+    return 10.0 * std::log10(std::max(ms, 1e-20));
+}
+
+static void run_normalizer_checks()
+{
+    const unsigned sr = 48000;
+    const double pi2 = kTwoPi;
+    LightEqConfig cfg = default_lighteq_config();
+    cfg.normalizer_enabled = true;
+
+    {
+        // Pre-drop level mids followed by a louder drop must come out at the same loudness.
+        const unsigned frames = sr * 8;
+        std::vector<float> in(frames * 2);
+        for (unsigned i = 0; i < frames; i++) {
+            const double amp = i < (unsigned)sr * 3 ? 0.2 : 0.5;
+            const float v = (float)(amp * std::sin(pi2 * 440.0 * i / sr));
+            in[2 * i] = v;
+            in[2 * i + 1] = v;
+        }
+        EqEngine eng;
+        std::vector<float> out(in.size());
+        bool ok_init = eng.init(cfg, sr, 2);
+        eng.process(out.data(), in.data(), frames);
+        const double pre = rms_db_between(out, sr * 2, sr);
+        const double drop = rms_db_between(out, sr * 7, sr);
+        check(ok_init && std::fabs(pre - drop) < 0.6,
+              "normalizer levels pre-drop and drop to the same loudness, dB", pre - drop);
+        check(eng.latency_samples() == 127 + 72, "normalizer adds 1.5 ms safety latency",
+              (double)eng.latency_samples());
+    }
+    {
+        // The target offset shifts the leveled output level by the same amount.
+        auto run_level = [&](double target) {
+            LightEqConfig c = default_lighteq_config();
+            c.normalizer_enabled = true;
+            c.normalizer_target_db = target;
+            c.normalizer_response_ms = 250.0;
+            const unsigned frames = sr * 3;
+            std::vector<float> in(frames * 2);
+            for (unsigned i = 0; i < frames; i++) {
+                const float v = (float)(0.2 * std::sin(pi2 * 440.0 * i / sr));
+                in[2 * i] = v;
+                in[2 * i + 1] = v;
+            }
+            EqEngine eng;
+            std::vector<float> out(in.size());
+            bool ok_init = eng.init(c, sr, 2);
+            eng.process(out.data(), in.data(), frames);
+            return ok_init ? rms_db_between(out, sr * 2, sr) : -200.0;
+        };
+        const double low = run_level(-3.0);
+        const double mid = run_level(0.0);
+        const double high = run_level(3.0);
+        check(std::fabs((mid - low) - 3.0) < 0.4 && std::fabs((high - mid) - 3.0) < 0.4,
+              "normalizer target offset shifts output loudness, dB", high - low);
+    }
+    {
+        // Below the max boost limit, the gain stops at the boost ceiling (2 dB/s rise cap).
+        cfg = default_lighteq_config();
+        cfg.normalizer_enabled = true;
+        cfg.normalizer_response_ms = 250.0;
+        const unsigned frames = sr * 8;
+        std::vector<float> in(frames * 2);
+        for (unsigned i = 0; i < frames; i++) {
+            const float v = (float)(0.01 * std::sin(pi2 * 440.0 * i / sr));
+            in[2 * i] = v;
+            in[2 * i + 1] = v;
+        }
+        EqEngine eng;
+        std::vector<float> out(in.size());
+        bool ok_init = eng.init(cfg, sr, 2);
+        eng.process(out.data(), in.data(), frames);
+        const double gain = rms_db_between(out, frames - sr, sr) - rms_db_between(in, frames - sr, sr);
+        check(ok_init && std::fabs(gain - 10.0) < 0.3,
+              "normalizer caps boost at max boost, dB", gain);
+        check(std::fabs(eng.current_normalizer_gain_db() - 10.0) < 0.3,
+              "normalizer reports the max boost gain, dB", eng.current_normalizer_gain_db());
+    }
+    {
+        // Loud input is attenuated, but never past max cut.
+        cfg = default_lighteq_config();
+        cfg.normalizer_enabled = true;
+        cfg.normalizer_target_db = -12.0;
+        cfg.normalizer_max_cut_db = 3.0;
+        cfg.normalizer_response_ms = 250.0;
+        const unsigned frames = sr * 3;
+        std::vector<float> in(frames * 2);
+        for (unsigned i = 0; i < frames; i++) {
+            const float v = (float)(0.5 * std::sin(pi2 * 440.0 * i / sr));
+            in[2 * i] = v;
+            in[2 * i + 1] = v;
+        }
+        EqEngine eng;
+        std::vector<float> out(in.size());
+        bool ok_init = eng.init(cfg, sr, 2);
+        eng.process(out.data(), in.data(), frames);
+        const double gain = rms_db_between(out, frames - sr, sr) - rms_db_between(in, frames - sr, sr);
+        check(ok_init && std::fabs(gain + 3.0) < 0.3,
+              "normalizer caps attenuation at max cut, dB", gain);
+    }
+    {
+        // Silence must not raise the gain.
+        cfg = default_lighteq_config();
+        cfg.normalizer_enabled = true;
+        cfg.normalizer_max_boost_db = 24.0;
+        const unsigned frames = sr;
+        std::vector<float> in(frames * 2, 0.0f);
+        EqEngine eng;
+        std::vector<float> out(in.size(), 1.0f);
+        bool ok_init = eng.init(cfg, sr, 2);
+        eng.process(out.data(), in.data(), frames);
+        double max_out = 0.0;
+        for (float v : out)
+            max_out = std::fmax(max_out, std::fabs(v));
+        check(ok_init && std::fabs(eng.current_normalizer_gain_db()) < 1e-6 && max_out == 0.0,
+              "normalizer gates silence and keeps 0 dB", eng.current_normalizer_gain_db());
+    }
+    {
+        // One shared gain keeps the stereo image untouched.
+        cfg = default_lighteq_config();
+        cfg.normalizer_enabled = true;
+        cfg.normalizer_response_ms = 250.0;
+        const unsigned frames = sr * 3;
+        std::vector<float> in(frames * 2);
+        for (unsigned i = 0; i < frames; i++) {
+            const float l = (float)(0.2 * std::sin(pi2 * 440.0 * i / sr));
+            in[2 * i] = l;
+            in[2 * i + 1] = l * 0.5f;
+        }
+        EqEngine eng;
+        std::vector<float> out(in.size());
+        bool ok_init = eng.init(cfg, sr, 2);
+        eng.process(out.data(), in.data(), frames);
+        double ratio_err = 0.0;
+        for (unsigned i = frames - sr; i < frames; i++) {
+            const double l = out[2 * i], r = out[2 * i + 1];
+            if (std::fabs(l) > 0.01)
+                ratio_err = std::fmax(ratio_err, std::fabs(r - 0.5 * l) / std::fabs(l));
+        }
+        check(ok_init && ratio_err < 1e-4, "normalizer applies a shared gain to both channels",
+              ratio_err);
+    }
+    {
+        // A sudden loud burst must not clip while the gain is falling.
+        cfg = default_lighteq_config();
+        cfg.normalizer_enabled = true;
+        const unsigned frames = sr * 4;
+        std::vector<float> in(frames * 2);
+        for (unsigned i = 0; i < frames; i++) {
+            const double amp = i < (unsigned)sr * 3 ? 0.1 : 1.0;
+            const float v = (float)(amp * std::sin(pi2 * 440.0 * i / sr));
+            in[2 * i] = v;
+            in[2 * i + 1] = v;
+        }
+        EqEngine eng;
+        std::vector<float> out(in.size());
+        bool ok_init = eng.init(cfg, sr, 2);
+        eng.process(out.data(), in.data(), frames);
+        const double max_out = max_peak_between(out, 0, frames);
+        check(ok_init && max_out <= 0.99 && max_out > 0.9,
+              "normalizer clamps a sudden loud peak just below full scale", max_out);
+    }
+    {
+        // Normalizer runs before the limiter, so peaks stay under its ceiling.
+        cfg = default_lighteq_config();
+        cfg.normalizer_enabled = true;
+        cfg.normalizer_target_db = 12.0;
+        cfg.normalizer_max_boost_db = 24.0;
+        cfg.normalizer_response_ms = 250.0;
+        cfg.limiter_enabled = true;
+        cfg.limiter_ceiling_db = -6.0;
+        cfg.limiter_release_ms = 50.0;
+        const unsigned frames = sr * 3;
+        std::vector<float> in(frames * 2);
+        for (unsigned i = 0; i < frames; i++) {
+            const float v = (float)(0.5 * std::sin(pi2 * 440.0 * i / sr));
+            in[2 * i] = v;
+            in[2 * i + 1] = v;
+        }
+        EqEngine eng;
+        std::vector<float> out(in.size());
+        bool ok_init = eng.init(cfg, sr, 2);
+        eng.process(out.data(), in.data(), frames);
+        const double ceiling = std::pow(10.0, -6.0 / 20.0);
+        const double max_out = max_peak_between(out, sr, frames);
+        check(ok_init && max_out <= ceiling * 1.001 && max_out > 0.1,
+              "limiter after the normalizer holds the ceiling", max_out);
+    }
+}
+
 static void run_mixer_checks()
 {
     float l = 0.0f, r = 0.0f;
@@ -390,6 +642,14 @@ static void run_mixer_checks()
     check(same, "pan survives a round trip", 0.0);
     check(std::fabs(volume_to_fader(fader_to_volume(0.37f)) - 0.37f) < 1e-5f,
           "fader survives a round trip", 0.0);
+    const float log_mid_db = 20.0f * std::log10(fader_to_volume(0.5f, true));
+    check(std::fabs(log_mid_db + 30.0f) < 0.05f,
+          "logarithmic fader is -30 dB at half travel", log_mid_db);
+    check(std::fabs(fader_to_volume(1.0f, true) - 1.0f) < 1e-6f &&
+          fader_to_volume(0.0f, true) == 0.0f,
+          "logarithmic fader spans silence to 0 dB", 0.0);
+    check(std::fabs(volume_to_fader(fader_to_volume(0.37f, true), true) - 0.37f) < 1e-5f,
+          "logarithmic fader survives a round trip", 0.0);
 
     const SoloState::Keys all = { L"a", L"b", L"c" };
     SoloState s;
@@ -614,6 +874,11 @@ static void run_diagnostics_checks()
     s.limiter_enabled = true;
     s.limiter_ceiling_db = -1.0;
     s.limiter_release_ms = 0.0;
+    s.normalizer_enabled = true;
+    s.normalizer_target_db = -3.0;
+    s.normalizer_max_boost_db = 8.0;
+    s.normalizer_max_cut_db = 18.0;
+    s.normalizer_response_ms = 1000.0;
     s.profile = "Default";
     s.profile_count = 3;
     s.clip_guard = true;
@@ -681,8 +946,10 @@ static void run_diagnostics_checks()
     check(report.find("EQ: enabled | preamp=-2.50 dB | low shelf=3.00 dB @ 80 Hz | bands=31\n") !=
                   std::string::npos &&
               report.find("Limiter: on | ceiling=-1 dB | release=auto\n") != std::string::npos &&
+              report.find("Normalizer: on | target=-3.0 dB | boost=+8.0 dB | "
+                          "cut=-18.0 dB | response=1000 ms\n") != std::string::npos &&
               report.find("Profile: Default | profiles available: 3\n") != std::string::npos,
-          "diagnostics report renders EQ, limiter and profile settings", 0.0);
+          "diagnostics report renders EQ, limiter, normalizer and profile settings", 0.0);
     check(report.find("Auto clip: on | Startup: off | Close to tray: on | Always on top: off\n") !=
                   std::string::npos &&
               report.find("Start minimized: off | Remember position: on | MPO disabled: no\n") !=
@@ -842,6 +1109,7 @@ static void run_tray_checks()
     check(cmd.action == TRAY_CMD_NONE, "tray command rejects unknown id", 0.0);
     check(strcmp(tray_menu_item_state(TRAY_CMD_SHOW, flags, 0).label, "Open LightAPO") == 0 &&
           strcmp(tray_menu_item_state(TRAY_CMD_MIXER, flags, 0).label, "Mixer...") == 0 &&
+          strcmp(tray_menu_item_state(TRAY_CMD_NORMALIZER, flags, 0).label, "Normalizer...") == 0 &&
           strcmp(tray_menu_item_state(TRAY_CMD_SETTINGS, flags, 0).label, "More...") == 0 &&
           strcmp(tray_menu_item_state(TRAY_CMD_QUIT, flags, 0).label, "Quit") == 0,
           "tray menu static labels", 0.0);
@@ -1018,6 +1286,7 @@ int main(int argc, char** argv)
 {
     run_checks();
     run_limiter_checks();
+    run_normalizer_checks();
     run_mixer_checks();
     run_presets_checks();
     run_diagnostics_checks();
