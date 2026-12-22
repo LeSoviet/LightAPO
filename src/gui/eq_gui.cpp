@@ -32,7 +32,6 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "meter_shared.h"
 #include "rtk_audio.h"
 #include "audio_recorder.h"
-#include "mixer_window.h"
 #include "app_version.h"
 #include "preset_utils.h"
 #include "presets_logic.h"
@@ -126,6 +125,7 @@ static HICON g_icon_small = nullptr;
 static UINT g_msg_taskbar_created = 0;
 static DWORD g_last_tray_dblclick = 0;
 static bool g_really_quit = false;
+bool g_mixer_open = false;
 
 // Mouse and keyboard
 static int g_hot = 0;              // control under the mouse
@@ -141,7 +141,6 @@ static int g_wheel_accum = 0;
 
 static void apply_title_bar(HWND hwnd);
 static bool write_engine_config();
-static void open_mixer(HWND hwnd);
 static void maybe_auto_update_check(HWND hwnd);
 static void log_line(const char* fmt, ...);
 static std::vector<Control> page_items();
@@ -924,6 +923,7 @@ static void load_settings()
     g_rec_source = source > RECORDER_SOURCE_BOTH ? RECORDER_SOURCE_STEREO : (int)source;
     g_rec_auto_level = reg_get_dword(L"RecorderAutoLevel", 1) != 0;
     g_auto_clip = reg_get_dword(L"AutoClip", 0) != 0;
+    g_mixer_open = reg_get_dword(L"MixerOpen", 0) != 0;
     g_rec_mic_db = saved_tenths(L"RecorderMicDb") / 10.0f;
     g_rec_pc_db = saved_tenths(L"RecorderStereoDb") / 10.0f;
     g_update_auto = reg_get_dword(L"UpdateCheckEnabled", 1) != 0;
@@ -1670,53 +1670,12 @@ void set_volume(double volume)
     repaint();
 }
 
-static const LightEqMeterShared* mixer_meter()
-{
-    return g_meter && g_meter->magic == LIGHTEQ_METER_MAGIC ? g_meter : nullptr;
-}
-
-static MixerLimiter mixer_get_limiter()
-{
-    MixerLimiter l;
-    l.enabled = g_cfg.limiter_enabled;
-    l.ceiling_db = g_cfg.limiter_ceiling_db;
-    l.lookahead_ms = g_cfg.limiter_lookahead_ms;
-    l.release_ms = g_cfg.limiter_release_ms;
-    return l;
-}
-
-static bool mixer_set_limiter(const MixerLimiter& l)
-{
-    g_cfg.limiter_enabled = l.enabled;
-    g_cfg.limiter_ceiling_db = l.ceiling_db;
-    g_cfg.limiter_lookahead_ms = l.lookahead_ms;
-    g_cfg.limiter_release_ms = l.release_ms;
-    g_unsaved = true;
-    repaint();
-    return write_engine_config();
-}
-
-static void open_mixer(HWND hwnd)
-{
-    MixerHost host;
-    host.owner = hwnd;
-    host.icon_big = g_icon_big;
-    host.icon_small = g_icon_small;
-    host.meter = mixer_meter;
-    host.get_limiter = mixer_get_limiter;
-    host.set_limiter = mixer_set_limiter;
-    host.profile = []() -> const std::string* { return &g_profile; };
-    host.unsaved = []() -> bool { return g_unsaved; };
-    host.open_presets = open_presets_window;
-    host.save_prompt = [](HWND owner) { action_save_prompt(owner); };
-    host.reload_profile = [](HWND owner) { select_profile(owner, g_profile); };
-    host.style_title_bar = apply_title_bar;
-    mixer_open(host, g_theme);
-}
-
 void toggle_mixer()
 {
-    open_mixer(g_main_hwnd);
+    if (!flip(&g_mixer_open, L"MixerOpen"))
+        mixer_end_solo(); // nothing on screen would tell why the other apps are silent
+    mixer_refresh();
+    repaint();
 }
 
 // ---- Tray ----
@@ -1752,7 +1711,12 @@ static void present_tray_menu(HWND hwnd)
     host.set_limiter_ceiling = [](HWND, double db) { g_cfg.limiter_ceiling_db = db; g_unsaved = true; save_now(); repaint(); };
     host.set_limiter_release = [](HWND, double ms) { g_cfg.limiter_release_ms = ms; g_unsaved = true; save_now(); repaint(); };
     host.open_presets = open_presets_window;
-    host.open_mixer = open_mixer;
+    host.open_mixer = [](HWND h) {
+        show_page(PAGE_MAIN);
+        if (!g_mixer_open)
+            toggle_mixer();
+        show_window(h);
+    };
     host.open_settings = [](HWND h) { show_page(PAGE_GENERAL); show_window(h); };
     host.open_recordings = [](HWND) { open_recordings(); };
     host.toggle_record = [](HWND h) {
@@ -1912,7 +1876,6 @@ static void theme_changed()
     g_theme = make_theme(theme_choice());
     load_fonts();
     apply_title_bar(g_main_hwnd);
-    mixer_set_theme(g_theme);
     repaint();
 }
 
@@ -2409,7 +2372,7 @@ static void update_recorder(HWND hwnd)
         moving = moving || *shown[i] > 0.0f;
     }
     if (g_page == PAGE_MAIN && moving)
-        invalidate_logical(hwnd, 12, recorder_top(), 924, recorder_top() + 84);
+        invalidate_logical(hwnd, 12, recorder_top(), 924, recorder_top() + kRecorderH);
 }
 
 // Hidden or minimized, nothing is drawn: Auto clip and the tray icon only need a slow check.
@@ -2439,6 +2402,8 @@ static void handle_timer(HWND hwnd, WPARAM id)
     case TIMER_METER:
         acc_sync();
         update_meters(hwnd);
+        if (g_mixer_open && g_page == PAGE_MAIN && IsWindowVisible(hwnd) && !IsIconic(hwnd))
+            mixer_update_levels(hwnd, recorder_top() + kRecorderH + 8);
         if (g_status[0] && GetTickCount64() >= g_status_until) {
             g_status[0] = '\0';
             InvalidateRect(hwnd, nullptr, FALSE);
@@ -2457,10 +2422,15 @@ static void handle_timer(HWND hwnd, WPARAM id)
     case TIMER_CONFIG_WATCH: {
         check_external_config_change(hwnd);
         static int ticks = 0;
-        if (++ticks % 4 == 0) {
-            mixer_service();
-            if (IsWindowVisible(hwnd) && !IsIconic(hwnd))
+        ++ticks;
+        const bool visible = IsWindowVisible(hwnd) && !IsIconic(hwnd);
+        if (visible && ticks % (g_mixer_open ? 2 : 8) == 0)
+            mixer_refresh();
+        if (ticks % 4 == 0) {
+            if (visible)
                 follow_default_output();
+            else
+                mixer_service();
         }
         break;
     }
@@ -2681,6 +2651,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (wp) {
             save_pending_change(hwnd);
             recorder_stop();
+            mixer_end_solo();
         }
         return 0;
 
@@ -2804,7 +2775,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     write_engine_config();
     log_line("started LightAPO v" LIGHTAPO_VERSION_ANSI " profile=%s enabled=%d",
              g_profile.c_str(), g_cfg.enabled ? 1 : 0);
-    mixer_init();
+    mixer_service(); // apps left silent by a solo when the program closed unexpectedly
 
     enable_dpi_awareness();
     Gdiplus::GdiplusStartupInput gdiplus_input;

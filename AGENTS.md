@@ -41,7 +41,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 - `src/gui/ui_kit.*` - drawing helpers, fonts and the look of every control. `src/gui/ui_theme.*` - the colors of the themes.
   - Update check: background WinHTTP GET to GitHub Releases `latest` (max once per 24 h, cached in `HKCU\Software\LightAPO`, toggle `UpdateCheckEnabled`), never downloads or executes anything; only opens the release page via `ShellExecuteW`.
   - Help in Settings copies a system report (OS, settings, Realtek detection, APO registration/endpoints, update state, tails of `lightapo.log`/`install.log`) with `%USERPROFILE%` redacted. `log_line()` appends to `%ProgramData%\LightAPO\lightapo.log` (rotated at 512 KB).
-- `src/gui/mixer_window.cpp/.h` - mixer window: one strip per app (volume, pan, mute, solo) and a master strip with the limiter controls.
+- `src/gui/page_mixer.cpp` - the folding mixer of the main page: one strip per app (volume, balance, mute, solo) and the limiter. Closing it ends any solo.
 - `src/gui/mixer_sessions.cpp/.h` - Windows audio session backend on the default output. Solo mutes other apps and Windows remembers that mute, so apps muted by solo are saved in `HKCU\Software\LightAPO\MixerSoloMuted` before muting and restored on exit, or on the next start after a crash. Keep that order.
 - `src/gui/accessibility.*` - UI Automation view of the painted controls; loaded only when a screen reader or a test asks. `accessibility_logic.h` holds the Tab and arrow rules, covered by `test_engine`.
 - `src/common/app_identity.h` - window class, mutex and registry key; `LIGHTAPO_TEST_INSTANCE` gives the UI test copy its own.

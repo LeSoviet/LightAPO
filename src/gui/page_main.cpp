@@ -7,7 +7,7 @@
 // Main page: top bar, equalizer, recorder and mixer at the left, output meter at the right.
 
 static const int kLeft = 12, kLeftW = 912, kTop = 60;
-static const int kEqH = 520;
+static const int kEqH = 520, kEqMixerH = 296; // the second one with the mixer open
 static const int kStripH = 74;   // controls under the curve
 static const int kMasterX = 932, kMasterW = 176;
 
@@ -149,19 +149,19 @@ static void equalizer(Ui& ui, int height)
 
 // ---- Recorder ----
 
-static double level_fraction(double linear) // -60 dB to 0 dB
+double level_fraction(double linear)
 {
     return linear > 0.0 ? std::max(0.0, 1.0 + std::log10(linear) / 3.0) : 0.0;
 }
 
 int recorder_top()
 {
-    return kTop + kEqH + 8;
+    return kTop + (g_mixer_open ? kEqMixerH : kEqH) + 8;
 }
 
 static void recorder(Ui& ui, int y)
 {
-    ui.card(kLeft, y, kLeftW, 84);
+    ui.card(kLeft, y, kLeftW, kRecorderH);
     const bool recording = recorder_is_recording(), paused = recorder_is_paused();
     const int mid = y + 42;
 
@@ -219,16 +219,6 @@ static void recorder(Ui& ui, int y)
     ui.bar(765, y + 10, 12, 64, level_fraction(g_rec_level[0]), g_theme.green);
     ui.bar(781, y + 10, 12, 64, level_fraction(g_rec_level[1]), g_theme.green);
     ui.put(make_button("recordings", "Recordings", 809, mid - 20, 99, 40, open_recordings));
-}
-
-// ---- Mixer ----
-
-static void mixer_header(Ui& ui, int y)
-{
-    ui.card(kLeft, y, kLeftW, 36);
-    Control c = make_button("mixer", "Mixer", kLeft + 1, y + 1, kLeftW - 2, 34, toggle_mixer, Look::Header);
-    c.label2 = g_cfg.limiter_enabled ? "limiter on" : "";
-    ui.put(c);
 }
 
 // ---- Output meter ----
@@ -328,8 +318,8 @@ static void master(Ui& ui)
 void main_page(Ui& ui)
 {
     top_bar(ui);
-    equalizer(ui, kEqH);
+    equalizer(ui, g_mixer_open ? kEqMixerH : kEqH);
     recorder(ui, recorder_top());
-    mixer_header(ui, recorder_top() + 84 + 8);
+    mixer_panel(ui, recorder_top() + kRecorderH + 8, g_mixer_open);
     master(ui);
 }

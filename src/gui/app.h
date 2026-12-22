@@ -62,7 +62,6 @@ void revert_preset();
 void toggle_eq();
 void toggle_auto_clip();
 bool auto_clip();
-void toggle_mixer();
 
 struct OutputMeter {
     bool active = false;           // audio is passing through LightAPO now
@@ -76,12 +75,25 @@ void reset_max();
 void reset_loudness();
 void set_volume(double volume);
 
+// Mixer, in page_mixer.cpp
+static const int kMixerClosedH = 36, kMixerOpenH = 260;
+extern bool g_mixer_open;
+void toggle_mixer();
+void mixer_panel(Ui& ui, int y, bool open);
+void mixer_refresh();              // reads the apps and their volumes
+void mixer_update_levels(HWND hwnd, int y);
+void mixer_service();              // while hidden: gives back the sound of apps muted by a solo
+void mixer_end_solo();
+void mixer_shutdown();
+
 // Recorder
+static const int kRecorderH = 84;
 extern int g_rec_source;           // RecorderSource
 extern bool g_rec_auto_level;
 extern float g_rec_mic_db, g_rec_pc_db;
 extern float g_rec_level[2], g_rec_mic_level;
 int recorder_top();                // y of the recorder on the main page
+double level_fraction(double linear); // place of a level between -60 and 0 dB, 0 to 1
 void toggle_recording();
 void toggle_recording_pause();
 void set_rec_source(int source);

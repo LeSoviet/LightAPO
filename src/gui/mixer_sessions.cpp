@@ -120,12 +120,9 @@ bool MixerSessions::open_device()
     }
     sessions_.clear();
     manager_.Reset();
-    endpoint_.Reset();
     device_id_ = id;
     if (!device)
         return false;
-    device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr,
-                     (void**)endpoint_.GetAddressOf());
     return SUCCEEDED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
                                       (void**)manager_.GetAddressOf()));
 }
@@ -337,15 +334,4 @@ void MixerSessions::clear_solo()
         return;
     state_.clear();
     apply_mutes();
-}
-
-bool MixerSessions::master_volume(float* volume) const
-{
-    return endpoint_ && SUCCEEDED(endpoint_->GetMasterVolumeLevelScalar(volume));
-}
-
-void MixerSessions::set_master_volume(float volume)
-{
-    if (endpoint_)
-        endpoint_->SetMasterVolumeLevelScalar(std::max(0.0f, std::min(1.0f, volume)), nullptr);
 }

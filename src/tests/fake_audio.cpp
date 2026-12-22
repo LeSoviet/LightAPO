@@ -243,11 +243,19 @@ static MixerTrack make_track(const wchar_t* name, float volume, float pan, float
     return t;
 }
 
+// Card 1 has more apps than strips and card 3 has none.
 MixerSessions::MixerSessions()
 {
+    if (card() == 3)
+        return;
     tracks_ = { make_track(L"Music player", 0.8f, 0.0f, 0.4f, 0.35f), make_track(L"Browser", 1.0f, -0.3f, 0.1f, 0.05f),
                 make_track(L"A game with a very long name", 0.5f, 0.0f, 0.25f, 0.3f), make_track(L"Voice chat", 0.9f, 0.2f, 0.0f, 0.0f),
                 make_track(L"System sounds", 0.6f, 0.0f, 0.0f, 0.0f) };
+    if (card() == 1) {
+        tracks_.push_back(make_track(L"Video editor", 1.0f, 0.0f, 0.0f, 0.0f));
+        tracks_.push_back(make_track(L"Notes", 1.0f, 0.0f, 0.0f, 0.0f));
+        tracks_.back().can_pan = false;
+    }
 }
 
 void MixerSessions::rebuild_tracks()
@@ -281,6 +289,3 @@ void MixerSessions::clear_solo()
     state_.clear();
     rebuild_tracks();
 }
-
-bool MixerSessions::master_volume(float* volume) const { return output_volume(volume); }
-void MixerSessions::set_master_volume(float volume) { output_set_volume(volume); }

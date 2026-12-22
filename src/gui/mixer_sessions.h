@@ -46,9 +46,6 @@ public:
     // True while some app may still be muted by a solo that already ended.
     bool has_held() const { return !state_.held().empty(); }
 
-    bool master_volume(float* volume) const;
-    void set_master_volume(float volume);
-
 private:
     struct Session {
         std::wstring key;
@@ -66,7 +63,6 @@ private:
     std::wstring device_id_;
     Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator_;
     Microsoft::WRL::ComPtr<IAudioSessionManager2> manager_;
-    Microsoft::WRL::ComPtr<IAudioEndpointVolume> endpoint_;
     std::vector<Session> sessions_;
     std::vector<MixerTrack> tracks_;
 };

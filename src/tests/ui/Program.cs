@@ -93,6 +93,7 @@ static class Program
             return Pixels(shot);
         }
         Mouse(0x200, 2, 2);
+        Until(() => window.FindFirstChild("status") == null); // a message that leaves is a change too
         Thread.Sleep(100);
         int[] none = Picture();
         foreach (var c in Controls().Where(c => c.IsEnabled && c.ControlType != ControlType.Text))
@@ -103,6 +104,7 @@ static class Program
             r.Inflate(3, 3);
             bool open = Pages.Contains(c.AutomationId) && c.Patterns.Toggle.Pattern.ToggleState.Value == ToggleState.On;
             bool inside = false, outside = false;
+            var changed = Rectangle.Empty;
             // What Windows shows can be one picture behind, so look again before complaining.
             for (int look = 0; look < 8 && (outside || !inside); look++)
             {
@@ -110,18 +112,25 @@ static class Program
                     Thread.Sleep(open ? 0 : 20);
                 int[] over = Picture();
                 inside = outside = false;
+                changed = Rectangle.Empty;
                 for (int i = 0; i < none.Length; i++)
                     if (none[i] != over[i])
                     {
                         bool own = r.Contains(i % width, i / width);
                         inside |= own;
-                        outside |= !own;
+                        if (own)
+                            continue;
+                        outside = true;
+                        var dot = new Rectangle(i % width, i / width, 1, 1);
+                        changed = changed.IsEmpty ? dot : Rectangle.Union(changed, dot);
                     }
                 if (open && !outside)
                     break;
             }
             if (outside || !inside && !open)
-                wrong.Add(c.AutomationId + (outside ? " lights up something else" : " does not light up"));
+                wrong.Add(c.AutomationId + (outside ? $" lights up something else at {changed}" : " does not light up"));
+            if (wrong.Count == 5)
+                break;
         }
         Mouse(0x200, 2, 2);
         return string.Join(", ", wrong);
@@ -170,9 +179,9 @@ static class Program
         Directory.CreateDirectory(shots);
         bool tour = args.Contains("--tour");
         Session(root, 0, 100, (app, config, automation) => Run(app, config, automation, tour));
-        Session(root, 1, 125, (_, _, _) => Look("125"));
-        Session(root, 2, 150, (_, _, _) => Look("150"));
-        Session(root, 3, 200, (_, _, _) => Look("200"));
+        Session(root, 1, 125, (_, _, _) => Look("125", 1));
+        Session(root, 2, 150, (_, _, _) => Look("150", 2));
+        Session(root, 3, 200, (_, _, _) => Look("200", 3));
         Console.WriteLine(failures == 0 ? "UI_TESTS_OK" : $"{failures} UI test(s) failed");
         return failures == 0 ? 0 : 1;
     }
@@ -253,7 +262,7 @@ static class Program
         {
             time += 0.01;
             float level = (float)(0.35 + 0.2 * Math.Sin(time * 7) + 0.1 * Math.Sin(time * 31));
-            foreach (var (field, value) in new[] { (2, level), (3, level * 0.8f), (4, 0.71f), (5, 0.6f), (9, 0f), (10, level * 0.4f),
+            foreach (var (field, value) in new[] { (2, level), (3, level * 0.8f), (4, 0.71f), (5, 0.6f), (9, -1.8f), (10, level * 0.4f),
                                                    (11, level * 0.3f), (12, (float)(-14 + Math.Sin(time))), (13, -16.2f) })
                 view.Write(field * 4, value);
             view.Write(0, 0x4C455132); // LIGHTEQ_METER_MAGIC
@@ -288,17 +297,37 @@ static class Program
         }
         Measure("visible, silent");
         using (new Sound(config))
+        {
             Measure("visible, sound");
+            Mouse(0x201, 400, 698, 1); // the line of the mixer
+            Mouse(0x202, 400, 698);
+            Measure("mixer open, sound");
+        }
         Native.SendMessage(hwnd, 0x10, 0, 0);
         Measure("in the tray");
     });
 
     // Every page, with another sound card and another scale.
-    static void Look(string name)
+    static void Look(string name, int card)
     {
         string problems = Problems();
         Check(problems == "", $"the main page fits at {name}% " + problems);
         Shot(Path.Combine(shots, $"scale{name}-main.png")).Dispose();
+        Find("mixer").Patterns.Toggle.Pattern.Toggle();
+        Check(Until(() => window.FindFirstChild("limiter") != null), "the mixer opens");
+        int apps = Controls().Count(c => c.AutomationId.EndsWith("-volume") && c.AutomationId.StartsWith("app-"));
+        Check(apps == (card == 3 ? 0 : 5), $"the mixer shows {apps} apps");
+        if (card == 1)
+        {
+            Check(!Find("mixer-back").IsEnabled, "the first apps are on screen");
+            Find("mixer-next").Patterns.Invoke.Pattern.Invoke();
+            Find("mixer-next").Patterns.Invoke.Pattern.Invoke();
+            Check(Until(() => window.FindFirstChild("app-Notes-volume") != null) && !Find("mixer-next").IsEnabled, "the arrows reach the last app");
+            Check(!Find("app-Notes-pan").IsEnabled, "an app with one channel has no balance");
+        }
+        problems = Problems();
+        Check(problems == "", $"the mixer fits at {name}% " + problems);
+        Shot(Path.Combine(shots, $"scale{name}-mixer.png")).Dispose();
         foreach (string page in Pages)
         {
             OpenPage(page);
@@ -398,6 +427,45 @@ static class Program
         Click("bass-100");
         Check(Until(() => Value("bass-freq") == 100) && State("bass-100") == ToggleState.On, "a bass button chooses its frequency");
 
+        // Mixer.
+        Click("mixer");
+        Check(Until(() => State("mixer") == ToggleState.On && window.FindFirstChild("limiter") != null), "the mixer opens inside the window");
+        problems = Problems();
+        Check(problems == "", "controls of the mixer have a name, their own id and fit in the window " + problems);
+        Shot(Path.Combine(shots, "mixer.png")).Dispose();
+        problems = WrongHover();
+        Check(problems == "", "the mouse lights up only the control under it with the mixer open " + problems);
+        const string music = "app-Music player-";
+        Find(music + "volume").Patterns.RangeValue.Pattern.SetValue(50);
+        Find(music + "pan").Patterns.RangeValue.Pattern.SetValue(-0.5);
+        Check(Until(() => Value(music + "volume") == 50 && Value(music + "pan") == -0.5),
+              $"volume and balance of an app change: {Value(music + "volume")} and {Value(music + "pan")}");
+        Click(music + "mute");
+        Click("app-Browser-solo");
+        Check(Until(() => State(music + "mute") == ToggleState.On && State("app-Browser-solo") == ToggleState.On), "an app is muted and another one is alone");
+        Click("limiter");
+        Check(Until(() => State("limiter") == ToggleState.On) && Saved("limiter_enabled=1"), "the limiter turns on");
+        Check(!Find("auto-clip").IsEnabled, "Auto clip has nothing to do with the limiter on");
+        Find("limiter-ceiling").Patterns.RangeValue.Pattern.SetValue(-2);
+        Click("limiter-look-2");
+        Check(Saved("limiter_ceiling_db=-2") && Saved("limiter_lookahead_ms=6"), "ceiling and lookahead reach the config file");
+        var release = State("limiter-auto");
+        Click("limiter-auto");
+        Check(Until(() => State("limiter-auto") != release), "the automatic release changes");
+        using (new Sound(config))
+        {
+            Check(Until(() => Find("limiter-reduction").Name == "Reduction 1.8 dB"), "the limiter shows its reduction");
+            Shot(Path.Combine(shots, "mixer-sound.png")).Dispose();
+        }
+        Click("limiter");
+        Click("mixer");
+        Check(Until(() => window.FindFirstChild("limiter") == null), "the mixer closes");
+        Click("mixer");
+        Check(Until(() => State("app-Browser-solo") == ToggleState.Off) && State(music + "mute") == ToggleState.On,
+              "closing it gives back the sound of the other apps and keeps the muted one");
+        Click("mixer");
+        Until(() => window.FindFirstChild("limiter") == null);
+
         // Meter. The sound is made up.
         using (new Sound(config))
         {
@@ -496,6 +564,10 @@ static class Program
             Click("back");
             Until(() => window.FindFirstChild("preamp") != null);
             Shot(Path.Combine(shots, $"theme{theme}-main.png")).Dispose();
+            Click("mixer");
+            Until(() => window.FindFirstChild("limiter") != null);
+            Shot(Path.Combine(shots, $"theme{theme}-mixer.png")).Dispose();
+            Click("mixer");
             OpenPage("appearance");
         }
         Press(0x1B);

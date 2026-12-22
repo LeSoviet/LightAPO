@@ -154,10 +154,11 @@ public:
         return S_OK;
     }
 
-    HRESULT STDMETHODCALLTYPE DrawInlineObject(void*, FLOAT, FLOAT, IDWriteInlineObject*, BOOL,
-                                               BOOL, IUnknown*) override
+    // The "..." of a text that does not fit.
+    HRESULT STDMETHODCALLTYPE DrawInlineObject(void* context, FLOAT x, FLOAT y, IDWriteInlineObject* object,
+                                               BOOL sideways, BOOL right_to_left, IUnknown* effect) override
     {
-        return S_OK;
+        return object ? object->Draw(context, this, x, y, sideways, right_to_left, effect) : S_OK;
     }
 
 private:

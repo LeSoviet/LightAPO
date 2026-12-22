@@ -2,6 +2,13 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - redesign stage 5: mixer inside the window
+
+- Branch `redesign/05-mixer`. `page_mixer.cpp` replaces `mixer_window.*`: the line under the recorder opens and closes it, the equalizer gets shorter and nothing else changes size. Open or closed is remembered.
+- Five apps fit; arrows appear with more. Closing the mixer, quitting or a shutdown of Windows gives back the sound of the apps muted by a solo; hiding in the tray does not.
+- Long names now end in "..." everywhere (`ui_text.cpp` skipped those three dots before).
+- Weight with sound: 0.294 % CPU closed, 0.300 % open. Not verified: volume and solo of real apps through the new panel.
+
 ## 2026-12-22 - redesign stage 4: new window and Settings
 
 - Branch `redesign/04-window`, on top of `03-meter`. The window is 1120x728: equalizer in the middle, recorder and mixer below it, Master with vertical meter, LUFS and Windows volume at the right. Settings has a list of pages and replaces More, Microphone and Connectors.
