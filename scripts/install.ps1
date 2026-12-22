@@ -12,6 +12,8 @@ $FxBase = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}"
 $SfxName = "$FxBase,5"
 $EfxName = "$FxBase,7"
 $DisableSysFxName = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5"
+$EfxModesName = "{d3993a3f-99c2-4402-b5ec-a92a0367664b},7"
+$DefaultMode = "{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}"
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
@@ -175,14 +177,31 @@ foreach ($ep in $endpoints) {
     }
     if (-not $isEqualizer -and -not $isOurs -and -not $isActive) { continue }
 
+    $modesHad = $names -contains $EfxModesName
+    $modes = @()
+    $modesKind = $null
+    if ($modesHad) {
+        $modes = @($key.GetValue($EfxModesName))
+        $modesKind = [string]$key.GetValueKind($EfxModesName)
+    }
+
     if (-not $backup.ContainsKey($guid)) {
+        # Never record our own values as the original ones (backup.json lost + reinstall).
         $entry = [ordered]@{
             value5 = $v5
-            value7 = $v7
+            value7 = if ($isOurs) { $null } else { $v7 }
             disableSysFxHad = ($names -contains $DisableSysFxName)
             disableSysFx = if ($names -contains $DisableSysFxName) { $key.GetValue($DisableSysFxName) } else { $null }
+            efxModesHad = ($modesHad -and -not $isOurs)
+            efxModes = $modes
+            efxModesKind = $modesKind
         }
         $backup[$guid] = $entry
+    } elseif ($backup[$guid].PSObject.Properties.Name -notcontains "efxModesHad") {
+        # Backup written by a version that did not set the EFX processing mode.
+        $backup[$guid] | Add-Member -NotePropertyName efxModesHad -NotePropertyValue $modesHad
+        $backup[$guid] | Add-Member -NotePropertyName efxModes -NotePropertyValue $modes
+        $backup[$guid] | Add-Member -NotePropertyName efxModesKind -NotePropertyValue $modesKind
     }
 
     $child5 = $null
@@ -206,6 +225,10 @@ foreach ($ep in $endpoints) {
         Remove-RegistryValue $fxSubKey $SfxName
     }
     Set-RegistryValue $fxSubKey $EfxName $ApoClsid ([Microsoft.Win32.RegistryValueKind]::String)
+    # Windows only loads the EFX APO when it declares a streaming processing mode.
+    if ($modes -notcontains $DefaultMode) {
+        Set-RegistryValue $fxSubKey $EfxModesName ([string[]]@($DefaultMode)) ([Microsoft.Win32.RegistryValueKind]::MultiString)
+    }
     if ($names -contains $DisableSysFxName) {
         Set-RegistryValue $fxSubKey $DisableSysFxName 0 ([Microsoft.Win32.RegistryValueKind]::DWord)
     }

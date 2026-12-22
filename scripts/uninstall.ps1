@@ -11,6 +11,7 @@ $FxBase = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}"
 $SfxName = "$FxBase,5"
 $EfxName = "$FxBase,7"
 $DisableSysFxName = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5"
+$EfxModesName = "{d3993a3f-99c2-4402-b5ec-a92a0367664b},7"
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
@@ -69,7 +70,7 @@ if (Test-Path $backupPath) {
         $entry = $p.Value
         $fxSubKey = "SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$guid\FxProperties"
         $restore5 = if ($entry.value5 -ieq $EqPreClsid) { $FallbackChild } else { $entry.value5 }
-        $restore7 = if ($entry.value7 -ieq $EqPostClsid) { $null } else { $entry.value7 }
+        $restore7 = if (($entry.value7 -ieq $EqPostClsid) -or ($entry.value7 -ieq $ApoClsid)) { $null } else { $entry.value7 }
         if ($restore5) {
             Set-RegistryValue $fxSubKey $SfxName ([string]$restore5) ([Microsoft.Win32.RegistryValueKind]::String)
         }
@@ -77,6 +78,17 @@ if (Test-Path $backupPath) {
             Set-RegistryValue $fxSubKey $EfxName ([string]$restore7) ([Microsoft.Win32.RegistryValueKind]::String)
         } else {
             Remove-RegistryValue $fxSubKey $EfxName
+        }
+        # Backups from older versions have no efxModesHad; leave the value untouched.
+        if ($entry.PSObject.Properties.Name -contains "efxModesHad") {
+            if ($entry.efxModesHad) {
+                $modesKind = [Microsoft.Win32.RegistryValueKind]$entry.efxModesKind
+                $modesValue = [string]@($entry.efxModes)[0]
+                if ($modesKind -eq "MultiString") { $modesValue = [string[]]@($entry.efxModes) }
+                Set-RegistryValue $fxSubKey $EfxModesName $modesValue $modesKind
+            } else {
+                Remove-RegistryValue $fxSubKey $EfxModesName
+            }
         }
         if ($entry.disableSysFxHad) {
             Set-RegistryValue $fxSubKey $DisableSysFxName ([int]$entry.disableSysFx) ([Microsoft.Win32.RegistryValueKind]::DWord)
