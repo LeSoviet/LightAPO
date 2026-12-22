@@ -8,6 +8,7 @@
 #include <mmdeviceapi.h>
 #include <wrl/client.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,10 @@ public:
     // Reads the current apps and applies mute/solo to new ones.
     void refresh();
     void update_levels();
+    // Applies the latest volume targets to Windows.
+    void step_volumes();
+    // Applies every pending volume target immediately (window closing).
+    void finish_volumes();
     const std::vector<MixerTrack>& tracks() const { return tracks_; }
 
     void set_volume(size_t index, float volume);
@@ -59,6 +64,7 @@ private:
 
     bool open_device();
     void apply_mutes();
+    void apply_volumes();
     void rebuild_tracks();
     SoloState::Keys present() const;
 
@@ -69,4 +75,9 @@ private:
     Microsoft::WRL::ComPtr<IAudioEndpointVolume> endpoint_;
     std::vector<Session> sessions_;
     std::vector<MixerTrack> tracks_;
+    std::map<std::wstring, float> desired_volume_;
+    bool master_desired_valid_ = false;
+    float desired_master_ = 1.0f;
+    ULONGLONG last_volume_touch_ = 0;
+    bool volume_dirty_ = false;
 };

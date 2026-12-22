@@ -21,6 +21,7 @@ enum {
     TRAY_ID_SETTINGS = 2014,
     TRAY_ID_UPDATE = 2015,
     TRAY_ID_MIXER = 2016,
+    TRAY_ID_NORMALIZER = 2017,
     LIMITER_ID_TOGGLE = 2100,
     LIMITER_ID_CEILING_BASE = 2110,
     LIMITER_ID_RELEASE_BASE = 2120,
@@ -121,6 +122,7 @@ enum TrayCommandAction {
     TRAY_CMD_LIMITER_RELEASE,
     TRAY_CMD_PRESETS,
     TRAY_CMD_MIXER,
+    TRAY_CMD_NORMALIZER,
     TRAY_CMD_SETTINGS,
     TRAY_CMD_RECORDINGS,
     TRAY_CMD_RECORD,
@@ -146,6 +148,7 @@ inline TrayCommand tray_decode_command(int cmd, int profile_count)
     case LIMITER_ID_TOGGLE: return { TRAY_CMD_LIMITER_TOGGLE, 0 };
     case TRAY_ID_PRESETS: return { TRAY_CMD_PRESETS, 0 };
     case TRAY_ID_MIXER: return { TRAY_CMD_MIXER, 0 };
+    case TRAY_ID_NORMALIZER: return { TRAY_CMD_NORMALIZER, 0 };
     case TRAY_ID_SETTINGS: return { TRAY_CMD_SETTINGS, 0 };
     case TRAY_ID_RECORDINGS: return { TRAY_CMD_RECORDINGS, 0 };
     case TRAY_ID_RECORD: return { TRAY_CMD_RECORD, 0 };
@@ -218,6 +221,9 @@ inline TrayMenuItemState tray_menu_item_state(TrayCommandAction action, const Tr
         break;
     case TRAY_CMD_MIXER:
         item.label = "Mixer...";
+        break;
+    case TRAY_CMD_NORMALIZER:
+        item.label = "Normalizer...";
         break;
     case TRAY_CMD_SETTINGS:
         item.label = "More...";

@@ -101,6 +101,10 @@ static void dispatch_tray_command(const TrayMenuHost& host, int cmd)
         if (host.open_mixer)
             host.open_mixer(host.hwnd);
         break;
+    case TRAY_CMD_NORMALIZER:
+        if (host.open_normalizer)
+            host.open_normalizer(host.hwnd);
+        break;
     case TRAY_CMD_SETTINGS:
         if (host.open_settings)
             host.open_settings(host.hwnd);
@@ -208,6 +212,8 @@ void show_tray_menu(const TrayMenuHost& host)
 
     item = tray_menu_item_state(TRAY_CMD_MIXER, flags, 0);
     AppendMenuA(menu, tray_item_flags(item), TRAY_ID_MIXER, item.label);
+    item = tray_menu_item_state(TRAY_CMD_NORMALIZER, flags, 0);
+    AppendMenuA(menu, tray_item_flags(item), TRAY_ID_NORMALIZER, item.label);
     AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
     item = tray_menu_item_state(TRAY_CMD_QUIT, flags, 0);
     AppendMenuA(menu, tray_item_flags(item), TRAY_ID_QUIT, item.label);

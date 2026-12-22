@@ -8,16 +8,27 @@
 
 // Mixer rules without Windows calls, so they can be tested.
 
-// Fader travel (0..1) to linear volume: half way is -12 dB.
-inline float fader_to_volume(float pos)
+// Fader travel (0..1) to linear volume: half way is -12 dB. With the
+// logarithmic curve the travel is linear in dB from -60 dB to 0 dB.
+inline float fader_to_volume(float pos, bool logarithmic = false)
 {
     pos = std::max(0.0f, std::min(1.0f, pos));
-    return pos * pos;
+    if (!logarithmic)
+        return pos * pos;
+    if (pos <= 0.0f)
+        return 0.0f;
+    return std::pow(10.0f, (pos - 1.0f) * 3.0f);
 }
 
-inline float volume_to_fader(float volume)
+inline float volume_to_fader(float volume, bool logarithmic = false)
 {
-    return std::sqrt(std::max(0.0f, std::min(1.0f, volume)));
+    volume = std::max(0.0f, std::min(1.0f, volume));
+    if (!logarithmic)
+        return std::sqrt(volume);
+    if (volume <= 0.0f)
+        return 0.0f;
+    const float pos = 1.0f + 20.0f * std::log10(volume) / 60.0f;
+    return std::max(0.0f, std::min(1.0f, pos));
 }
 
 // Stereo balance: -1 = left, 0 = center, 1 = right. The favored side stays at full level.

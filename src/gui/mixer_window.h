@@ -23,6 +23,8 @@ struct MixerHost {
     const LightEqMeterShared* (*meter)() = nullptr;
     MixerLimiter (*get_limiter)() = nullptr;
     bool (*set_limiter)(const MixerLimiter&) = nullptr;
+    bool (*get_log_volume)() = nullptr;
+    bool (*set_log_volume)(bool enabled) = nullptr;
     const std::string* (*profile)() = nullptr;
     bool (*unsaved)() = nullptr;
     void (*open_presets)(HWND owner) = nullptr;

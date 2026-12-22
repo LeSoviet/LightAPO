@@ -29,6 +29,7 @@ struct TrayMenuHost {
     void (*set_limiter_release)(HWND hwnd, double release_ms) = nullptr;
     void (*open_presets)(HWND hwnd) = nullptr;
     void (*open_mixer)(HWND hwnd) = nullptr;
+    void (*open_normalizer)(HWND hwnd) = nullptr;
     void (*open_settings)(HWND hwnd) = nullptr;
     void (*open_recordings)(HWND hwnd) = nullptr;
     void (*toggle_record)(HWND hwnd) = nullptr;

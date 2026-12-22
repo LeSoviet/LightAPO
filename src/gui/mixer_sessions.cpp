@@ -207,6 +207,13 @@ void MixerSessions::refresh()
     }
     tracks_.swap(ordered);
 
+    for (std::map<std::wstring, float>::iterator it = desired_volume_.begin();
+         it != desired_volume_.end();) {
+        if (!keys.count(it->first))
+            it = desired_volume_.erase(it);
+        else
+            ++it;
+    }
     state_.keep_only(keys);
     for (const std::wstring& key : keys)
         state_.observe(key, muted.count(key) != 0);
@@ -243,10 +250,14 @@ void MixerSessions::rebuild_tracks()
         t.muted = state_.user_muted(t.key);
         t.soloed = state_.soloed(t.key);
         t.audible = !state_.should_mute(t.key);
+        std::map<std::wstring, float>::const_iterator desired = desired_volume_.find(t.key);
         for (const Session& s : sessions_) {
             if (s.key != t.key)
                 continue;
-            s.volume->GetMasterVolume(&t.volume);
+            if (desired != desired_volume_.end())
+                t.volume = desired->second;
+            else
+                s.volume->GetMasterVolume(&t.volume);
             UINT32 n = 0;
             t.can_pan = s.channels && SUCCEEDED(s.channels->GetChannelCount(&n)) && n >= 2;
             if (t.can_pan) {
@@ -285,15 +296,48 @@ void MixerSessions::update_levels()
     }
 }
 
+void MixerSessions::apply_volumes()
+{
+    for (std::map<std::wstring, float>::const_iterator it = desired_volume_.begin();
+         it != desired_volume_.end(); ++it) {
+        for (const Session& s : sessions_)
+            if (s.key == it->first)
+                s.volume->SetMasterVolume(it->second, nullptr);
+    }
+    if (master_desired_valid_ && endpoint_)
+        endpoint_->SetMasterVolumeLevelScalar(desired_master_, nullptr);
+    volume_dirty_ = false;
+}
+
+// Called every 20 ms: applies the latest target while the bar is still moving.
+void MixerSessions::step_volumes()
+{
+    if (desired_volume_.empty() && !master_desired_valid_)
+        return;
+    if (volume_dirty_)
+        apply_volumes();
+    // Keep the targets a moment after the last move, then read Windows again.
+    if (GetTickCount64() - last_volume_touch_ >= 120)
+        finish_volumes();
+}
+
+void MixerSessions::finish_volumes()
+{
+    if (volume_dirty_)
+        apply_volumes();
+    desired_volume_.clear();
+    master_desired_valid_ = false;
+}
+
 void MixerSessions::set_volume(size_t index, float volume)
 {
     if (index >= tracks_.size())
         return;
     volume = std::max(0.0f, std::min(1.0f, volume));
-    for (const Session& s : sessions_)
-        if (s.key == tracks_[index].key)
-            s.volume->SetMasterVolume(volume, nullptr);
     tracks_[index].volume = volume;
+    desired_volume_[tracks_[index].key] = volume;
+    last_volume_touch_ = GetTickCount64();
+    volume_dirty_ = true;
 }
 
 void MixerSessions::set_pan(size_t index, float pan)
@@ -340,11 +384,21 @@ void MixerSessions::clear_solo()
 
 bool MixerSessions::master_volume(float* volume) const
 {
+    if (!volume)
+        return false;
+    if (master_desired_valid_) {
+        *volume = desired_master_;
+        return true;
+    }
     return endpoint_ && SUCCEEDED(endpoint_->GetMasterVolumeLevelScalar(volume));
 }
 
 void MixerSessions::set_master_volume(float volume)
 {
-    if (endpoint_)
-        endpoint_->SetMasterVolumeLevelScalar(std::max(0.0f, std::min(1.0f, volume)), nullptr);
+    if (!endpoint_)
+        return;
+    desired_master_ = std::max(0.0f, std::min(1.0f, volume));
+    master_desired_valid_ = true;
+    last_volume_touch_ = GetTickCount64();
+    volume_dirty_ = true;
 }

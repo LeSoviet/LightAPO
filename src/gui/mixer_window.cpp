@@ -83,12 +83,13 @@ static const float kMeterFloor = -60.0f;
 
 static const UINT_PTR kTimerLevels = 1;
 static const UINT_PTR kTimerRefresh = 2;
+static const UINT_PTR kTimerVolumes = 3;
 static const double kReleaseKnobMin = 10.0;
 static const double kLookaheads[3] = { 1.5, 3.0, 6.0 };
 
 enum Control {
     kNone, kFader, kPan, kMute, kSolo, kMaster, kScroll, kProfile, kSave, kIgnore, kClose,
-    kLimSwitch, kCeiling, kLook, kAuto, kRelease
+    kLimSwitch, kCeiling, kLook, kAuto, kRelease, kLogVolume
 };
 
 struct Hit {
@@ -135,6 +136,7 @@ static void redraw()
 }
 static MixerSessions* g_sessions = nullptr;
 static MixerLimiter g_limiter;
+static bool g_log_volume = false;
 static double g_manual_release = 0.0; // restored when Auto is turned off
 
 static MixerSessions& sessions()
@@ -506,7 +508,7 @@ static void draw_app_row(HDC dc, int slot, int index)
 
     const COLORREF activity = track.audible ? track_color(track.key) : t.track;
     text(dc, L"Volume", kSliderLabelX, y + 5, 60, 24, DT_LEFT, g_win.font, t.text);
-    hslider(dc, kSliderL, y + 17, kSliderW, volume_to_fader(track.volume),
+    hslider(dc, kSliderL, y + 17, kSliderW, volume_to_fader(track.volume, g_log_volume),
             is_over(kFader, index), true, track.audible);
     text(dc, db_text(track.volume) + L" dB", kValueX, y + 5, kValueW, 24, DT_RIGHT,
          g_win.font, t.text);
@@ -688,6 +690,10 @@ static void paint_background(HDC dc, const RECT& client)
          t.text2);
     text(dc, L"R", kMasterCardX + 24, kBottomY + 198, 20, 18, DT_LEFT, g_win.small_font,
          t.text2);
+    text(dc, L"Logarithmic app volume", kMasterCardX + 24, kBottomY + 219, 184, 28, DT_LEFT,
+         g_win.font, t.text);
+    button(dc, 232, kBottomY + 219, 56, 28, g_log_volume ? L"On" : L"Off", g_log_volume,
+           t.green, is_over(kLogVolume, 0));
 
     // Limiter card.
     box(dc, (float)kLimiterCardX, (float)kBottomY,
@@ -746,7 +752,7 @@ static void paint_levels(HDC dc)
     if (sessions().master_volume(&volume)) {
         text(dc, std::to_wstring((int)std::lround(volume * 100.0f)) + L"%",
              kMasterCardX + 160, kBottomY + 86, 80, 22, DT_RIGHT, g_win.font, t.text);
-        hslider(dc, kMasterSliderL, kMasterSliderY, kMasterSliderW, volume_to_fader(volume),
+        hslider(dc, kMasterSliderL, kMasterSliderY, kMasterSliderW, volume,
                 is_over(kMaster, 0), true, true);
     }
     meter_bar_h(dc, kMasterMeterX, kBottomY + 178, kMasterMeterW, g_win.out_l);
@@ -869,6 +875,11 @@ static Hit hit_test(int x, int y)
         h.index = 0;
         return h;
     }
+    if (inside(x, y, 232, kBottomY + 219, 56, 28)) {
+        h.control = kLogVolume;
+        h.index = 0;
+        return h;
+    }
     const bool on = g_limiter.enabled;
     if (inside(x, y, 864, kBottomY + 8, 56, 28)) {
         h.control = kLimSwitch;
@@ -928,7 +939,9 @@ static void drag_move(int x, int y, bool fine)
     case kFader: {
         const int i = dragged_index();
         if (i >= 0)
-            sessions().set_volume((size_t)i, fader_to_volume(slider_pos(x, kSliderL, kSliderW)));
+            sessions().set_volume((size_t)i,
+                                  fader_to_volume(slider_pos(x, kSliderL, kSliderW),
+                                                  g_log_volume));
         break;
     }
     case kPan: {
@@ -942,8 +955,7 @@ static void drag_move(int x, int y, bool fine)
         break;
     }
     case kMaster:
-        sessions().set_master_volume(fader_to_volume(slider_pos(x, kMasterSliderL,
-                                                                 kMasterSliderW)));
+        sessions().set_master_volume(slider_pos(x, kMasterSliderL, kMasterSliderW));
         break;
     case kScroll:
         scroll_to(x);
@@ -1011,6 +1023,11 @@ static void press(int x, int y, bool ctrl)
     case kAuto:
         toggle_auto_release();
         save_limiter();
+        break;
+    case kLogVolume:
+        if (g_win.host.set_log_volume)
+            g_win.host.set_log_volume(!g_log_volume);
+        g_log_volume = g_win.host.get_log_volume ? g_win.host.get_log_volume() : !g_log_volume;
         break;
     default:
         if (h.control == kPan && !tracks[h.index].can_pan)
@@ -1148,7 +1165,9 @@ static LRESULT CALLBACK mixer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_TIMER:
-        if (wp == kTimerLevels && !IsIconic(hwnd)) {
+        if (wp == kTimerVolumes) {
+            sessions().step_volumes();
+        } else if (wp == kTimerLevels && !IsIconic(hwnd)) {
             sessions().update_levels();
             read_output_levels();
             if (g_win.limiter_dirty && g_win.drag.control == kNone)
@@ -1190,6 +1209,7 @@ static LRESULT CALLBACK mixer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONUP:
         if (GetCapture() == hwnd)
             ReleaseCapture();
+        sessions().finish_volumes();
         return 0;
     case WM_CAPTURECHANGED:
         g_win.drag = Hit();
@@ -1226,6 +1246,8 @@ static LRESULT CALLBACK mixer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DESTROY:
         KillTimer(hwnd, kTimerLevels);
         KillTimer(hwnd, kTimerRefresh);
+        KillTimer(hwnd, kTimerVolumes);
+        sessions().finish_volumes();
         sessions().clear_solo();
         if (g_win.limiter_dirty)
             save_limiter();
@@ -1280,6 +1302,8 @@ void mixer_open(const MixerHost& host, const Theme& theme)
         return;
     }
     g_win.host = host;
+    if (host.get_log_volume)
+        g_log_volume = host.get_log_volume();
     load_limiter();
 
     HINSTANCE inst = GetModuleHandleW(nullptr);
@@ -1318,6 +1342,7 @@ void mixer_open(const MixerHost& host, const Theme& theme)
     sessions().refresh();
     SetTimer(g_win.hwnd, kTimerLevels, 33, nullptr);
     SetTimer(g_win.hwnd, kTimerRefresh, 1000, nullptr);
+    SetTimer(g_win.hwnd, kTimerVolumes, 20, nullptr);
     ShowWindow(g_win.hwnd, SW_SHOW);
     SetForegroundWindow(g_win.hwnd);
 }

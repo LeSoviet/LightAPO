@@ -36,6 +36,11 @@ struct DiagnosticsSnapshot {
     bool limiter_enabled = false;
     double limiter_ceiling_db = -1.0;
     double limiter_release_ms = 0.0;
+    bool normalizer_enabled = false;
+    double normalizer_target_db = 0.0;
+    double normalizer_max_boost_db = 10.0;
+    double normalizer_max_cut_db = 25.0;
+    double normalizer_response_ms = 1000.0;
     std::string profile;
     int profile_count = 0;
     bool clip_guard = false;

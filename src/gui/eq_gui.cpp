@@ -27,6 +27,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "rtk_audio.h"
 #include "audio_recorder.h"
 #include "mixer_window.h"
+#include "normalizer_window.h"
 #include "app_version.h"
 #include "preset_utils.h"
 #include "presets_logic.h"
@@ -112,9 +113,13 @@ static const int kSaveT = 19;
 static const int kSaveR = 784;
 static const int kSaveB = 51;
 static const int kMixerL = 36;
-static const int kMixerT = 536;
-static const int kMixerR = 120;
-static const int kMixerB = 564;
+static const int kMixerT = 522;
+static const int kMixerR = 136;
+static const int kMixerB = 546;
+static const int kNormalizerL = 36;
+static const int kNormalizerT = 554;
+static const int kNormalizerR = 136;
+static const int kNormalizerB = 578;
 static const int kSettingsL = 792;
 static const int kSettingsT = 19;
 static const int kSettingsR = 880;
@@ -295,6 +300,8 @@ static bool g_profile_hover = false;
 static bool g_profile_pressed = false;
 static bool g_mixer_hover = false;
 static bool g_mixer_pressed = false;
+static bool g_normalizer_hover = false;
+static bool g_normalizer_pressed = false;
 static bool g_save_hover = false;
 static bool g_save_pressed = false;
 static bool g_ignore_hover = false;
@@ -335,6 +342,7 @@ static bool g_minimize_on_close = true;
 static bool g_always_on_top = false;
 static bool g_start_minimized = false;
 static bool g_remember_pos = false;
+static bool g_log_volume = false;
 static bool g_realtek_detected = false;
 static bool g_realtek_popup_disabled = false;
 static std::string g_driver_name;
@@ -515,6 +523,11 @@ static bool point_in_profile(int x, int y)
 static bool point_in_mixer(int x, int y)
 {
     return point_in(x, y, kMixerL, kMixerT, kMixerR, kMixerB);
+}
+
+static bool point_in_normalizer(int x, int y)
+{
+    return point_in(x, y, kNormalizerL, kNormalizerT, kNormalizerR, kNormalizerB);
 }
 
 static bool point_in_save(int x, int y)
@@ -706,6 +719,7 @@ static void apply_title_bar(HWND hwnd);
 static COLORREF shade_color(COLORREF c, float f);
 static bool write_engine_config();
 static void open_mixer(HWND hwnd);
+static void open_normalizer(HWND hwnd);
 static RecordingsHost recordings_host();
 static void maybe_auto_update_check(HWND hwnd);
 static void log_line(const char* fmt, ...);
@@ -1506,6 +1520,7 @@ static void load_settings()
     g_always_on_top = reg_get_dword(L"AlwaysOnTop", 0) != 0;
     g_start_minimized = reg_get_dword(L"StartMinimized", 0) != 0;
     g_remember_pos = reg_get_dword(L"RememberWindowPosition", 0) != 0;
+    g_log_volume = reg_get_dword(L"LogarithmicVolume", 0) != 0;
     DWORD rec_src = reg_get_dword(L"RecorderSource", RECORDER_SOURCE_STEREO);
     if (rec_src > RECORDER_SOURCE_BOTH)
         rec_src = RECORDER_SOURCE_STEREO;
@@ -2111,6 +2126,11 @@ static DiagnosticsSnapshot collect_diagnostics_snapshot()
     s.limiter_enabled = g_cfg.limiter_enabled;
     s.limiter_ceiling_db = g_cfg.limiter_ceiling_db;
     s.limiter_release_ms = g_cfg.limiter_release_ms;
+    s.normalizer_enabled = g_cfg.normalizer_enabled;
+    s.normalizer_target_db = g_cfg.normalizer_target_db;
+    s.normalizer_max_boost_db = g_cfg.normalizer_max_boost_db;
+    s.normalizer_max_cut_db = g_cfg.normalizer_max_cut_db;
+    s.normalizer_response_ms = g_cfg.normalizer_response_ms;
     s.profile = g_profile;
     s.profile_count = (int)g_profiles.size();
     s.clip_guard = g_clip_guard;
@@ -2585,6 +2605,7 @@ static void present_tray_menu(HWND hwnd)
     host.set_limiter_release = tray_set_limiter_release;
     host.open_presets = open_presets_window;
     host.open_mixer = open_mixer;
+    host.open_normalizer = open_normalizer;
     host.open_settings = tray_open_settings;
     host.open_recordings = tray_open_recordings;
     host.toggle_record = tray_toggle_record;
@@ -2630,12 +2651,22 @@ static bool write_engine_config()
         double ceiling = out.limiter_ceiling_db;
         double release = out.limiter_release_ms;
         double lookahead = out.limiter_lookahead_ms;
+        bool normalizer = out.normalizer_enabled;
+        double target = out.normalizer_target_db;
+        double boost = out.normalizer_max_boost_db;
+        double cut = out.normalizer_max_cut_db;
+        double response = out.normalizer_response_ms;
         out = default_lighteq_config();
         out.enabled = false;
         out.limiter_enabled = limiter;
         out.limiter_ceiling_db = ceiling;
         out.limiter_release_ms = release;
         out.limiter_lookahead_ms = lookahead;
+        out.normalizer_enabled = normalizer;
+        out.normalizer_target_db = target;
+        out.normalizer_max_boost_db = boost;
+        out.normalizer_max_cut_db = cut;
+        out.normalizer_response_ms = response;
     }
     bool ok = save_atomic(out);
     if (ok)
@@ -2877,6 +2908,12 @@ static void open_mixer(HWND hwnd)
     host.meter = mixer_meter;
     host.get_limiter = mixer_get_limiter;
     host.set_limiter = mixer_set_limiter;
+    host.get_log_volume = []() -> bool { return g_log_volume; };
+    host.set_log_volume = [](bool enabled) -> bool {
+        g_log_volume = enabled;
+        reg_set_dword(L"LogarithmicVolume", enabled ? 1 : 0);
+        return true;
+    };
     host.profile = []() -> const std::string* { return &g_profile; };
     host.unsaved = []() -> bool { return g_unsaved; };
     host.open_presets = open_presets_window;
@@ -2884,6 +2921,58 @@ static void open_mixer(HWND hwnd)
     host.reload_profile = [](HWND owner) { select_profile(owner, g_profile); };
     host.style_title_bar = apply_title_bar;
     mixer_open(host, g_theme);
+}
+
+static void draw_normalizer_button(HDC dc)
+{
+    COLORREF fill = g_normalizer_pressed && g_normalizer_hover ? g_theme.control_pressed
+                    : g_normalizer_hover ? g_theme.control_hover : g_theme.control;
+    fill_round(dc, (float)kNormalizerL, (float)kNormalizerT, (float)kNormalizerR,
+               (float)kNormalizerB, 4, fill, &g_theme.control_border);
+    draw_text(dc, "Normalizer", kNormalizerL, kNormalizerT, kNormalizerR - kNormalizerL,
+              kNormalizerB - kNormalizerT, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+              g_font, g_theme.text);
+}
+
+static NormalizerSettings normalizer_get_settings()
+{
+    NormalizerSettings s;
+    s.enabled = g_cfg.normalizer_enabled;
+    s.target_db = g_cfg.normalizer_target_db;
+    s.max_boost_db = g_cfg.normalizer_max_boost_db;
+    s.max_cut_db = g_cfg.normalizer_max_cut_db;
+    s.response_ms = g_cfg.normalizer_response_ms;
+    return s;
+}
+
+static bool normalizer_set_settings(const NormalizerSettings& s)
+{
+    g_cfg.normalizer_enabled = s.enabled;
+    g_cfg.normalizer_target_db = s.target_db;
+    g_cfg.normalizer_max_boost_db = s.max_boost_db;
+    g_cfg.normalizer_max_cut_db = s.max_cut_db;
+    g_cfg.normalizer_response_ms = s.response_ms;
+    g_unsaved = true;
+    InvalidateRect(g_main_hwnd, nullptr, FALSE);
+    return write_engine_config();
+}
+
+static void open_normalizer(HWND hwnd)
+{
+    NormalizerHost host;
+    host.owner = hwnd;
+    host.icon_big = g_icon_big;
+    host.icon_small = g_icon_small;
+    host.meter = mixer_meter;
+    host.get_settings = normalizer_get_settings;
+    host.set_settings = normalizer_set_settings;
+    host.profile = []() -> const std::string* { return &g_profile; };
+    host.unsaved = []() -> bool { return g_unsaved; };
+    host.open_presets = open_presets_window;
+    host.save_prompt = [](HWND owner) { action_save_prompt(owner); };
+    host.reload_profile = [](HWND owner) { select_profile(owner, g_profile); };
+    host.style_title_bar = apply_title_bar;
+    normalizer_open(host, g_theme);
 }
 
 static void draw_bypass_button(HDC dc)
@@ -3134,11 +3223,12 @@ static float meter_bar_fraction(float peak)
 static void draw_meter(HDC dc)
 {
     draw_mixer_button(dc);
+    draw_normalizer_button(dc);
     if (g_cfg.limiter_enabled) {
         char gr_buf[40];
         snprintf(gr_buf, sizeof(gr_buf), "GR %.1f dB", g_limiter_gr_db);
-        draw_text(dc, gr_buf, kMixerL, kMeterCardY + 60, kMixerR - kMixerL, 18,
-                  DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+        draw_text(dc, gr_buf, 828, kMeterCardY + 60, 100, 18,
+                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
     }
 
     float peaks[2] = { g_disp_l, g_disp_r };
@@ -4081,6 +4171,7 @@ static void update_hover(HWND hwnd, int x, int y)
     }
     bool profile = point_in_profile(x, y);
     bool mixer = point_in_mixer(x, y);
+    bool normalizer = point_in_normalizer(x, y);
     bool save = point_in_save(x, y);
     bool ignore = point_in_ignore(x, y);
     bool settings = point_in_settings(x, y);
@@ -4088,13 +4179,15 @@ static void update_hover(HWND hwnd, int x, int y)
     bool clip = point_in_clip(x, y);
     int rec = recorder_control_at(x, y);
     if (kind != g_hover_kind || band != g_hover_band ||
-        profile != g_profile_hover || mixer != g_mixer_hover || save != g_save_hover ||
+        profile != g_profile_hover || mixer != g_mixer_hover ||
+        normalizer != g_normalizer_hover || save != g_save_hover ||
         ignore != g_ignore_hover || settings != g_settings_hover || bypass != g_bypass_hover ||
         clip != g_clip_hover || rec != g_rec_hover) {
         g_hover_kind = kind;
         g_hover_band = band;
         g_profile_hover = profile;
         g_mixer_hover = mixer;
+        g_normalizer_hover = normalizer;
         g_save_hover = save;
         g_ignore_hover = ignore;
         g_settings_hover = settings;
@@ -4148,6 +4241,13 @@ static void hit_test_and_begin_drag(HWND hwnd, int x, int y)
     if (point_in_mixer(x, y)) {
         g_mixer_pressed = true;
         g_mixer_hover = true;
+        SetCapture(hwnd);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    if (point_in_normalizer(x, y)) {
+        g_normalizer_pressed = true;
+        g_normalizer_hover = true;
         SetCapture(hwnd);
         InvalidateRect(hwnd, nullptr, FALSE);
         return;
@@ -4474,6 +4574,13 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_mixer_hover = over;
                 invalidate_logical(hwnd, kMixerL - 2, kMixerT - 2, kMixerR + 2, kMixerB + 2);
             }
+        } else if (g_normalizer_pressed) {
+            bool over = point_in_normalizer(x, y);
+            if (over != g_normalizer_hover) {
+                g_normalizer_hover = over;
+                invalidate_logical(hwnd, kNormalizerL - 2, kNormalizerT - 2,
+                                   kNormalizerR + 2, kNormalizerB + 2);
+            }
         } else if (g_save_pressed) {
             bool over = point_in_save(x, y);
             if (over != g_save_hover) {
@@ -4529,6 +4636,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_hover_band = -1;
         g_profile_hover = false;
         g_mixer_hover = false;
+        g_normalizer_hover = false;
         g_save_hover = false;
         g_ignore_hover = false;
         g_settings_hover = false;
@@ -4779,8 +4887,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_back_pressed = false;
                 g_hover_kind = DRAG_NONE;
                 g_hover_band = -1;
-                g_profile_hover = g_mixer_hover = g_save_hover = g_ignore_hover =
-                    g_settings_hover = false;
+                g_profile_hover = g_mixer_hover = g_normalizer_hover = g_save_hover =
+                    g_ignore_hover = g_settings_hover = false;
                 g_update_btn_hover = false;
                 g_update_btn_pressed = false;
                 g_diag_btn_hover = false;
@@ -4801,6 +4909,18 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (click) {
                 g_mixer_hover = false;
                 open_mixer(hwnd);
+            }
+            return 0;
+        }
+        if (g_normalizer_pressed) {
+            g_normalizer_pressed = false;
+            bool click = point_in_normalizer(x, y);
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            if (click) {
+                g_normalizer_hover = false;
+                open_normalizer(hwnd);
             }
             return 0;
         }
@@ -4854,6 +4974,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_profile_hover = false;
         g_mixer_pressed = false;
         g_mixer_hover = false;
+        g_normalizer_pressed = false;
+        g_normalizer_hover = false;
         g_save_pressed = false;
         g_save_hover = false;
         g_ignore_pressed = false;
@@ -4888,6 +5010,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         load_theme();
         apply_title_bar(hwnd);
         mixer_set_theme(g_theme);
+        normalizer_set_theme(g_theme);
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
 
@@ -4994,8 +5117,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     gr_db = leqm_bits_to_float(InterlockedCompareExchange(&g_meter->limiter_gr_bits, 0, 0));
                     active = true;
                 }
-                // The limiter already controls peaks, so Auto clip does not lower the preamp.
-                if (g_clip_guard && !g_cfg.limiter_enabled) {
+                // The limiter and normalizer already control peaks, so Auto clip does not lower the preamp.
+                if (g_clip_guard && !g_cfg.limiter_enabled && !g_cfg.normalizer_enabled) {
                     LONG ct = InterlockedCompareExchange(&g_meter->clip_tick, 0, 0);
                     LONG clip_age = (LONG)((DWORD)GetTickCount() - (DWORD)ct);
                     ULONGLONG now64 = GetTickCount64();
@@ -5111,6 +5234,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         recorder_stop();
         mixer_shutdown();
+        normalizer_shutdown();
         KillTimer(hwnd, TIMER_METER);
         KillTimer(hwnd, TIMER_RECORDER);
         KillTimer(hwnd, TIMER_UPDATE_START);
