@@ -6,6 +6,8 @@
 #include <cwchar>
 #include <string>
 
+#include "app_version.h"
+
 #define IDR_PAYLOAD_EXE 101
 #define IDR_PAYLOAD_DLL 102
 #define IDR_PAYLOAD_INSTALL 103
@@ -22,7 +24,6 @@
 #define IDR_PAYLOAD_PROFILE_WARM_BASS 114
 
 static const wchar_t* kUninstallKey = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\LightAPO";
-static const wchar_t* kAppVersion = L"1.2.2";
 static const wchar_t* kWaitClass = L"LightAPOInstallWait";
 static const wchar_t* g_waitText = L"";
 
@@ -308,7 +309,7 @@ static void register_uninstall()
     std::wstring uninstall = L"\"" + uninstall_exe() + L"\" --uninstall";
     std::wstring icon = install_exe() + L",0";
     set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"DisplayName", L"LightAPO");
-    set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"DisplayVersion", kAppVersion);
+    set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"DisplayVersion", LIGHTAPO_VERSION_WIDE);
     set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"Publisher", L"LightAPO contributors");
     set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"InstallLocation", install_dir());
     set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"DisplayIcon", icon);

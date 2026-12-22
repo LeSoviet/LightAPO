@@ -42,7 +42,10 @@ Windows 10/11 x64. Admin/UAC required for install/uninstall. Compatible Realtek 
 
 ## Build
 
-Visual Studio with **Desktop development with C++** (x64). Run `.\scripts\build.bat`; outputs: `build\LightAPO.dll`, `LightAPO.exe`, `LightAPO-Setup.exe`, `test_engine.exe`, `test_com.exe`.
+Visual Studio with **Desktop development with C++** (x64). Version is defined in `src\common\app_version.h`.
+
+- `.\scripts\build.bat` builds `build\LightAPO.dll`, `LightAPO.exe`, `LightAPO-Setup.exe`, test binaries.
+- `.\scripts\release-local.ps1 -BackupDir <dir>` builds, runs tests, packages the release zip, updates the backup and installs the same build locally (accept UAC). Add `-NoInstall` to skip local install.
 
 ## License
 

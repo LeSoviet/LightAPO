@@ -19,6 +19,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "meter_shared.h"
 #include "rtk_audio.h"
 #include "audio_recorder.h"
+#include "app_version.h"
 
 #ifdef _MSC_VER
 #pragma comment(lib, "gdiplus.lib")
@@ -5747,7 +5748,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
         work.bottom = GetSystemMetrics(SM_CYSCREEN);
     }
 
-    HWND hwnd = CreateWindowExA(0, wc.lpszClassName, "LightAPO", style,
+    HWND hwnd = CreateWindowExA(0, wc.lpszClassName, "LightAPO v" LIGHTAPO_VERSION_ANSI, style,
                                 work.left, work.top, 100, 100, nullptr, nullptr, inst, nullptr);
     if (!hwnd)
         return 1;

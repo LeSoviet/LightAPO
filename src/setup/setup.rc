@@ -1,4 +1,5 @@
 #include <winresrc.h>
+#include "src\\common\\app_version.h"
 
 1 ICON "resources\\lightapo.ico"
 
@@ -18,8 +19,8 @@
 114 RCDATA "resources\\profiles\\Warm Bass.txt"
 
 1 VERSIONINFO
-FILEVERSION 1,2,2,0
-PRODUCTVERSION 1,2,2,0
+FILEVERSION LIGHTAPO_VERSION_MAJOR,LIGHTAPO_VERSION_MINOR,LIGHTAPO_VERSION_PATCH,0
+PRODUCTVERSION LIGHTAPO_VERSION_MAJOR,LIGHTAPO_VERSION_MINOR,LIGHTAPO_VERSION_PATCH,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0
 FILEOS VOS_NT_WINDOWS32
@@ -31,11 +32,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "LightAPO contributors"
       VALUE "FileDescription", "LightAPO Setup"
-      VALUE "FileVersion", "1.2.2"
+      VALUE "FileVersion", LIGHTAPO_VERSION_ANSI
       VALUE "InternalName", "LightAPO-Setup"
       VALUE "OriginalFilename", "LightAPO-Setup.exe"
       VALUE "ProductName", "LightAPO"
-      VALUE "ProductVersion", "1.2.2"
+      VALUE "ProductVersion", LIGHTAPO_VERSION_ANSI
     END
   END
   BLOCK "VarFileInfo"
