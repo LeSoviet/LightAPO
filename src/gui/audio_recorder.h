@@ -28,4 +28,4 @@ void recorder_get_visualizer(RecorderVisualizer* out);
 std::string recorder_last_file();
 std::string recorder_save_folder();
 std::wstring recorder_save_folder_wide();
-const char* recorder_last_error();
+std::string recorder_last_error();

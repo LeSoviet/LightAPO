@@ -2812,10 +2812,10 @@ static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify)
     SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_WAIT));
     recorder_stop();
     SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW));
-    const char* err = recorder_last_error();
-    if (err && err[0]) {
-        log_line("recording save failed: %s", err);
-        prompt_alert(hwnd, "Recorder", err);
+    const std::string err = recorder_last_error();
+    if (!err.empty()) {
+        log_line("recording save failed: %s", err.c_str());
+        prompt_alert(hwnd, "Recorder", err.c_str());
         set_status("Could not save the recording");
         return;
     }
@@ -2854,11 +2854,11 @@ static void toggle_recording(HWND hwnd)
         g_rec_meter_r = 0.0f;
         recorder_set_manual_gains(g_rec_mic_db, g_rec_stereo_db);
         if (!recorder_start(g_rec_source, g_rec_auto_level)) {
-            const char* err = recorder_last_error();
+            const std::string err = recorder_last_error();
             log_line("recorder start failed: %s",
-                     (err && err[0]) ? err : "unknown error");
+                     err.empty() ? "unknown error" : err.c_str());
             prompt_alert(hwnd, "Recorder",
-                         (err && err[0]) ? err : "Could not start recording.");
+                         err.empty() ? "Could not start recording." : err.c_str());
             set_status("Could not start recording");
         } else {
             set_status("Recording...");

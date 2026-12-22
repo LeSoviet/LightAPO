@@ -58,6 +58,13 @@ static void set_error(const std::string& text)
     g_error = text;
 }
 
+static void set_error_if_empty(const char* text)
+{
+    std::lock_guard<std::mutex> lock(g_state_mutex);
+    if (g_error.empty())
+        g_error = text;
+}
+
 static std::wstring save_folder_wide()
 {
     wchar_t music[MAX_PATH] = L"";
@@ -693,12 +700,10 @@ static void record_thread(int source)
             frames_written += frames;
         }
         if (FAILED(writer->Finalize())) {
-            if (g_error.empty())
-                set_error("Could not finalize MP3 file");
+            set_error_if_empty("Could not finalize MP3 file");
         } else {
             std::lock_guard<std::mutex> lock(g_state_mutex);
-            g_last_file = out_path;
-            g_error.clear();
+            g_last_file = out_path; // keep any earlier write error; recorder_start clears it
         }
         g_peak_l.store(0.0f);
         g_peak_r.store(0.0f);
@@ -749,8 +754,7 @@ bool recorder_start(int source, bool auto_level)
         g_stop.store(true);
         if (g_thread.joinable())
             g_thread.join();
-        if (g_error.empty())
-            set_error("Recorder did not start");
+        set_error_if_empty("Recorder did not start");
         return false;
     }
     g_start_ms = GetTickCount64();
@@ -853,8 +857,8 @@ std::wstring recorder_save_folder_wide()
     return save_folder_wide();
 }
 
-const char* recorder_last_error()
+std::string recorder_last_error()
 {
     std::lock_guard<std::mutex> lock(g_state_mutex);
-    return g_error.c_str();
+    return g_error;
 }
