@@ -34,7 +34,7 @@ cl /nologo /O2 /Zi /EHsc /W3 /MT /D_CRT_SECURE_NO_WARNINGS /I..\src\common /I..\
 if errorlevel 1 (popd & exit /b 1)
 cl /nologo /O2 /Zi /EHsc /W3 /MT /D_CRT_SECURE_NO_WARNINGS /I..\src\common /I..\src\apo /Fe:test_engine.exe ..\src\tests\test_engine.cpp ..\src\apo\apo_engine.cpp ..\src\common\config_format.cpp /link /SUBSYSTEM:CONSOLE /MACHINE:X64
 if errorlevel 1 (popd & exit /b 1)
-cl /nologo /O2 /Zi /EHsc /W3 /MT /D_CRT_SECURE_NO_WARNINGS /Fe:test_com.exe ..\src\tests\test_com.cpp /link /DEBUG /SUBSYSTEM:CONSOLE /MACHINE:X64 audiomediatypecrt.lib ole32.lib user32.lib
+cl /nologo /O2 /Zi /EHsc /W3 /MT /D_CRT_SECURE_NO_WARNINGS /I..\src\common /Fe:test_com.exe ..\src\tests\test_com.cpp /link /DEBUG /SUBSYSTEM:CONSOLE /MACHINE:X64 audiomediatypecrt.lib ole32.lib user32.lib
 if errorlevel 1 (popd & exit /b 1)
 popd
 pushd "%ROOT%"

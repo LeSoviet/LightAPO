@@ -52,7 +52,7 @@ description: Work safely on LightAPO's APO DSP, Win32 GUI, recorder pipeline, Re
 
 - `scripts\build.bat` → ends with `BUILD_OK`.
 - `build\test_engine.exe` → exit 0.
-- For COM/APO work: `build\test_com.exe` (offline processing check; note it touches the shared flat file).
+- For COM/APO work: `build\test_com.exe` (offline processing and flat capture check; uses a temporary data folder).
 - GUI smoke test: launch `build\LightAPO.exe`, verify title, buttons, presets list, bypass/clip states, recorder sources and pause/resume.
 - Installer smoke test: run `scripts\release-local.ps1 -BackupDir <dir>`; verify installed executable hash matches build and window title shows the expected version.
 - Do not leave test recordings, test presets or test registry values behind.

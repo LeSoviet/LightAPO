@@ -324,12 +324,19 @@ struct FlatTap {
     LightEqFlatShared* shared = nullptr;
     LONG last_seq = 0;
     int current_rate = 0;
+    bool armed = false;
     StereoResampler resampler;
 
     ~FlatTap() { close(); }
 
     void close()
     {
+        if (shared && armed) {
+            // Stop the capture and do not leave the recorded audio in the file.
+            InterlockedExchange(&shared->recorder_tick, 0);
+            std::memset(shared->samples, 0, sizeof(shared->samples));
+        }
+        armed = false;
         if (shared) { UnmapViewOfFile(shared); shared = nullptr; }
         if (map) { CloseHandle(map); map = nullptr; }
         if (file != INVALID_HANDLE_VALUE) {
@@ -341,7 +348,7 @@ struct FlatTap {
     bool open()
     {
         close();
-        file = CreateFileW(lighteq_flat_path(), GENERIC_READ,
+        file = CreateFileW(lighteq_flat_path(), GENERIC_READ | GENERIC_WRITE,
                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE)
@@ -351,14 +358,14 @@ struct FlatTap {
             close();
             return false;
         }
-        map = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0,
+        map = CreateFileMappingW(file, nullptr, PAGE_READWRITE, 0,
                                  sizeof(LightEqFlatShared), nullptr);
         if (!map) {
             close();
             return false;
         }
         shared = reinterpret_cast<LightEqFlatShared*>(
-            MapViewOfFile(map, FILE_MAP_READ, 0, 0, sizeof(LightEqFlatShared)));
+            MapViewOfFile(map, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(LightEqFlatShared)));
         if (!shared) {
             close();
             return false;
@@ -371,6 +378,8 @@ struct FlatTap {
             return false;
         }
         current_rate = (int)rate;
+        armed = true;
+        leqf_heartbeat(shared);
         last_seq = shared->sequence;
         resampler.init(current_rate);
         return true;
@@ -380,6 +389,7 @@ struct FlatTap {
     {
         if (!shared)
             return false;
+        leqf_heartbeat(shared);
         LONG rate = shared->sample_rate;
         if (rate >= 8000 && rate <= 192000 && rate != current_rate) {
             current_rate = (int)rate;
