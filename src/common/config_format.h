@@ -8,6 +8,8 @@ static const double kPreampMin = -30.0, kPreampMax = 30.0;
 static const double kBassGainMin = -20.0, kBassGainMax = 20.0;
 static const double kBassFreqMin = 20.0, kBassFreqMax = 200.0;
 static const double kBandMin = -30.0, kBandMax = 30.0;
+static const double kLimiterCeilingMin = -12.0, kLimiterCeilingMax = 0.0;
+static const double kLimiterReleaseMin = 0.0, kLimiterReleaseMax = 1000.0;
 
 struct EqBand {
     double freq;
@@ -20,6 +22,9 @@ struct LightEqConfig {
     double lowshelf_fc;
     double lowshelf_gain_db;
     std::vector<EqBand> bands;
+    bool limiter_enabled = false;
+    double limiter_ceiling_db = -1.0;
+    double limiter_release_ms = 0.0; // 0 = automatic
 };
 
 const wchar_t* lighteq_data_dir();

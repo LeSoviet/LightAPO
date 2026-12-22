@@ -140,6 +140,10 @@ void clamp_lighteq_config(LightEqConfig* cfg)
     cfg->lowshelf_fc = limit(cfg->lowshelf_fc, kBassFreqMin, kBassFreqMax, 70.0);
     for (EqBand& b : cfg->bands)
         b.gain = limit(b.gain, kBandMin, kBandMax, 0.0);
+    cfg->limiter_ceiling_db = limit(cfg->limiter_ceiling_db, kLimiterCeilingMin,
+                                    kLimiterCeilingMax, -1.0);
+    cfg->limiter_release_ms = limit(cfg->limiter_release_ms, kLimiterReleaseMin,
+                                    kLimiterReleaseMax, 0.0);
 }
 
 bool load_lighteq_config(const wchar_t* path, LightEqConfig* out)
@@ -190,6 +194,19 @@ bool load_lighteq_config(const wchar_t* path, LightEqConfig* out)
                 return false;
         } else if (key == "lowshelf_gain_db") {
             if (!parse_double(val, &cfg.lowshelf_gain_db))
+                return false;
+        } else if (key == "limiter_enabled") {
+            if (val == "0" || _stricmp(val.c_str(), "false") == 0)
+                cfg.limiter_enabled = false;
+            else if (val == "1" || _stricmp(val.c_str(), "true") == 0)
+                cfg.limiter_enabled = true;
+            else
+                return false;
+        } else if (key == "limiter_ceiling_db") {
+            if (!parse_double(val, &cfg.limiter_ceiling_db))
+                return false;
+        } else if (key == "limiter_release_ms") {
+            if (!parse_double(val, &cfg.limiter_release_ms))
                 return false;
         } else if (key == "graphic_eq") {
             saw_graphic = true;
@@ -245,6 +262,12 @@ bool save_lighteq_config(const wchar_t* path, const LightEqConfig& cfg)
     snprintf(buf, sizeof(buf), "lowshelf_fc=%.6g\n", cfg.lowshelf_fc);
     out += buf;
     snprintf(buf, sizeof(buf), "lowshelf_gain_db=%.6g\n", cfg.lowshelf_gain_db);
+    out += buf;
+    snprintf(buf, sizeof(buf), "limiter_enabled=%d\n", cfg.limiter_enabled ? 1 : 0);
+    out += buf;
+    snprintf(buf, sizeof(buf), "limiter_ceiling_db=%.6g\n", cfg.limiter_ceiling_db);
+    out += buf;
+    snprintf(buf, sizeof(buf), "limiter_release_ms=%.6g\n", cfg.limiter_release_ms);
     out += buf;
     out += "graphic_eq=";
     for (size_t i = 0; i < cfg.bands.size(); i++) {

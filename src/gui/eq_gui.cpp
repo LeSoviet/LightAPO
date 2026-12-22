@@ -60,6 +60,9 @@ enum {
     TRAY_ID_SOURCE_BASE = 2010,
     TRAY_ID_SETTINGS = 2014,
     TRAY_ID_UPDATE = 2015,
+    LIMITER_ID_TOGGLE = 2100,
+    LIMITER_ID_CEILING_BASE = 2110,
+    LIMITER_ID_RELEASE_BASE = 2120,
     TRAY_ID_PROFILE_BASE = 3000,
     PROFILE_ID_BASE = 1000,
     PROFILE_ID_SAVE = 9001,
@@ -288,6 +291,7 @@ static float g_disp_l = 0.0f;
 static float g_disp_r = 0.0f;
 static float g_num_l = 0.0f;
 static float g_num_r = 0.0f;
+static float g_limiter_gr_db = 0.0f;
 static int g_meter_text_div = 0;
 
 enum DragKind {
@@ -2648,6 +2652,13 @@ static std::string build_diagnostics_report()
     append_line(out, "EQ: %s | preamp=%.2f dB | low shelf=%.2f dB @ %.0f Hz | bands=%d",
                 g_cfg.enabled ? "enabled" : "bypassed", g_cfg.preamp_db,
                 g_cfg.lowshelf_gain_db, g_cfg.lowshelf_fc, (int)g_cfg.bands.size());
+    char rel_buf[32];
+    if (g_cfg.limiter_release_ms <= 0.0)
+        snprintf(rel_buf, sizeof(rel_buf), "auto");
+    else
+        snprintf(rel_buf, sizeof(rel_buf), "%.0f ms", g_cfg.limiter_release_ms);
+    append_line(out, "Limiter: %s | ceiling=%.0f dB | release=%s",
+                g_cfg.limiter_enabled ? "on" : "off", g_cfg.limiter_ceiling_db, rel_buf);
     append_line(out, "Profile: %s | profiles available: %d", g_profile.c_str(), (int)g_profiles.size());
     append_line(out, "Auto clip: %s | Startup: %s | Close to tray: %s | Always on top: %s",
                 g_clip_guard ? "on" : "off", is_startup_enabled() ? "on" : "off",
@@ -3056,6 +3067,36 @@ static void show_tray_menu(HWND hwnd)
     AppendMenuA(menu, MF_STRING | (g_cfg.enabled ? MF_CHECKED : 0), TRAY_ID_ENABLED, "EQ Enabled");
     AppendMenuA(menu, MF_STRING | (g_clip_guard ? MF_CHECKED : 0), TRAY_ID_AUTOCLIP, "Auto clip");
 
+    HMENU lim_menu = CreatePopupMenu();
+    if (lim_menu) {
+        AppendMenuA(lim_menu, MF_STRING | (g_cfg.limiter_enabled ? MF_CHECKED : 0),
+                    LIMITER_ID_TOGGLE, "Enabled");
+        AppendMenuA(lim_menu, MF_SEPARATOR, 0, nullptr);
+        HMENU ceil_menu = CreatePopupMenu();
+        if (ceil_menu) {
+            int cur = (int)std::lround(g_cfg.limiter_ceiling_db);
+            for (int db = 0; db >= -12; db--) {
+                char label[24];
+                snprintf(label, sizeof(label), "%d dB", db);
+                UINT flags = MF_STRING | (cur == db ? MF_CHECKED : 0);
+                AppendMenuA(ceil_menu, flags, LIMITER_ID_CEILING_BASE + (db + 12), label);
+            }
+            AppendMenuA(lim_menu, MF_POPUP, (UINT_PTR)ceil_menu, "Ceiling");
+        }
+        HMENU rel_menu = CreatePopupMenu();
+        if (rel_menu) {
+            const double rels[] = { 0.0, 50.0, 100.0, 200.0, 400.0 };
+            const char* rel_labels[] = { "Auto", "50 ms", "100 ms", "200 ms", "400 ms" };
+            for (int i = 0; i < 5; i++) {
+                UINT flags = MF_STRING |
+                    (std::fabs(g_cfg.limiter_release_ms - rels[i]) < 0.5 ? MF_CHECKED : 0);
+                AppendMenuA(rel_menu, flags, LIMITER_ID_RELEASE_BASE + i, rel_labels[i]);
+            }
+            AppendMenuA(lim_menu, MF_POPUP, (UINT_PTR)rel_menu, "Release");
+        }
+        AppendMenuA(menu, MF_POPUP, (UINT_PTR)lim_menu, "Output limiter");
+    }
+
     HMENU preset_menu = CreatePopupMenu();
     if (preset_menu) {
         for (size_t i = 0; i < g_profiles.size(); i++) {
@@ -3123,6 +3164,33 @@ static void show_tray_menu(HWND hwnd)
         toggle_eq(hwnd);
     } else if (cmd == TRAY_ID_AUTOCLIP) {
         toggle_clip_guard(hwnd);
+    } else if (cmd == LIMITER_ID_TOGGLE) {
+        g_cfg.limiter_enabled = !g_cfg.limiter_enabled;
+        g_unsaved = true;
+        bool ok = write_engine_config();
+        set_status(ok ? (g_cfg.limiter_enabled ? "Output limiter enabled" : "Output limiter disabled")
+                      : "Could not write config.txt");
+        InvalidateRect(hwnd, nullptr, FALSE);
+    } else if (cmd >= LIMITER_ID_CEILING_BASE && cmd < LIMITER_ID_CEILING_BASE + 13) {
+        g_cfg.limiter_ceiling_db = (double)((cmd - LIMITER_ID_CEILING_BASE) - 12);
+        g_unsaved = true;
+        bool ok = write_engine_config();
+        char msg[64];
+        snprintf(msg, sizeof(msg), "Limiter ceiling %.0f dB", g_cfg.limiter_ceiling_db);
+        set_status(ok ? msg : "Could not write config.txt");
+        InvalidateRect(hwnd, nullptr, FALSE);
+    } else if (cmd >= LIMITER_ID_RELEASE_BASE && cmd < LIMITER_ID_RELEASE_BASE + 5) {
+        static const double rels[] = { 0.0, 50.0, 100.0, 200.0, 400.0 };
+        g_cfg.limiter_release_ms = rels[cmd - LIMITER_ID_RELEASE_BASE];
+        g_unsaved = true;
+        bool ok = write_engine_config();
+        char msg[64];
+        if (g_cfg.limiter_release_ms <= 0.0)
+            snprintf(msg, sizeof(msg), "Limiter release auto");
+        else
+            snprintf(msg, sizeof(msg), "Limiter release %.0f ms", g_cfg.limiter_release_ms);
+        set_status(ok ? msg : "Could not write config.txt");
+        InvalidateRect(hwnd, nullptr, FALSE);
     } else if (cmd == TRAY_ID_PRESETS) {
         open_presets_window(hwnd);
     } else if (cmd == TRAY_ID_SETTINGS) {
@@ -3222,8 +3290,14 @@ static bool write_engine_config()
 {
     LightEqConfig out = g_cfg;
     if (!out.enabled) {
+        bool limiter = out.limiter_enabled;
+        double ceiling = out.limiter_ceiling_db;
+        double release = out.limiter_release_ms;
         out = default_lighteq_config();
         out.enabled = false;
+        out.limiter_enabled = limiter;
+        out.limiter_ceiling_db = ceiling;
+        out.limiter_release_ms = release;
     }
     bool ok = save_atomic(out);
     if (ok)
@@ -3666,6 +3740,12 @@ static void draw_meter(HDC dc)
 {
     draw_text(dc, "Peak meter", kTopLabelX, kMeterCardY + 20, 100, 20,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_title_font, g_theme.text);
+    if (g_cfg.limiter_enabled) {
+        char gr_buf[40];
+        snprintf(gr_buf, sizeof(gr_buf), "GR %.1f dB", g_limiter_gr_db);
+        draw_text(dc, gr_buf, kTopLabelX, kMeterCardY + 42, 112, 16,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    }
 
     float peaks[2] = { g_disp_l, g_disp_r };
     float num_peaks[2] = { g_num_l, g_num_r };
@@ -6509,6 +6589,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (wp == TIMER_METER) {
             float pl = 0.0f, pr = 0.0f;
+            float gr_db = 0.0f;
             bool active = false;
             bool auto_clipped = false;
             if (g_meter && g_meter->magic == LIGHTEQ_METER_MAGIC) {
@@ -6517,6 +6598,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 if (g_meter->active && age >= 0 && age < 250) {
                     pl = leqm_bits_to_float(InterlockedCompareExchange(&g_meter->peak_l_bits, 0, 0));
                     pr = leqm_bits_to_float(InterlockedCompareExchange(&g_meter->peak_r_bits, 0, 0));
+                    gr_db = leqm_bits_to_float(InterlockedCompareExchange(&g_meter->limiter_gr_bits, 0, 0));
                     active = true;
                 }
                 if (g_clip_guard) {
@@ -6546,6 +6628,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
             }
             (void)auto_clipped;
+            g_limiter_gr_db = active ? gr_db : 0.0f;
             if (active) {
                 g_disp_l += (pl - g_disp_l) * 0.5f;
                 g_disp_r += (pr - g_disp_r) * 0.5f;
