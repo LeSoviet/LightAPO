@@ -1,0 +1,42 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+// Pure presets/history rules shared by the presets window and tests (no Win32/UI calls).
+
+struct PresetHistoryEntry {
+    std::string path;
+    std::string label;
+};
+
+// Preset window layout in logical pixels (96 DPI).
+static const int kPresetWinW = 680;
+static const int kPresetWinH = 568;
+static const int kPresetListY = 86;
+static const int kPresetLeftX = 20;
+static const int kPresetLeftW = 306;
+static const int kPresetRightX = 354;
+static const int kPresetRightW = 306;
+static const int kPresetRowH = 42;
+static const int kPresetRowPitch = 48;
+static const int kPresetVisibleRows = 8;
+static const int PA_SAVE = 1;
+static const int PA_SAVE_AS = 2;
+static const int PA_RENAME = 3;
+static const int PA_DELETE = 4;
+
+bool preset_close_hit(int x, int y);
+int preset_btn_at(int x, int y);
+bool preset_btn_disabled(const std::string& profile, int btn);
+int preset_slot_at(int x, int y, int list_x, int list_w);
+int preset_clamp_scroll(int count, int scroll);
+std::vector<PresetHistoryEntry> build_preset_history(const std::string& profile,
+                                                     const std::vector<std::string>& paths,
+                                                     int max_entries = 20);
+void sort_profile_names(std::vector<std::string>& names);
+void sort_history_file_names(std::vector<std::wstring>& names);
+bool profile_file_path(const std::wstring& profiles_dir, const std::wstring& name,
+                       std::wstring* out);
+std::wstring history_snapshot_file_name(const std::wstring& dir, int year, int month, int day,
+                                        int hour, int minute, int second, int collision);

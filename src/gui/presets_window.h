@@ -1,0 +1,63 @@
+#pragma once
+
+#include <windows.h>
+#include <string>
+#include <vector>
+
+#include "config_format.h"
+#include "ui_theme.h"
+
+// Presets and history module (moved out of eq_gui.cpp). eq_gui.cpp supplies the
+// UI helpers and shared state through PresetsHost before calling any function.
+
+struct PresetsHost {
+    const Theme* theme = nullptr;
+    HFONT* font = nullptr;
+    HFONT* small_font = nullptr;
+    HFONT* header_font = nullptr;
+    HICON* icon_big = nullptr;
+    HICON* icon_small = nullptr;
+    std::vector<std::string>* profiles = nullptr;
+    std::string* profile = nullptr;
+    LightEqConfig* cfg = nullptr;
+    bool* unsaved = nullptr;
+    bool* save_pending = nullptr;
+    std::vector<std::string>* history_files = nullptr;
+    HWND* main_hwnd = nullptr;
+    UINT_PTR save_timer = 0;
+
+    int (*px)(float) = nullptr;
+    int (*logical_x)(int) = nullptr;
+    void (*text)(HDC, const std::string&, int, int, int, int, UINT, HFONT, COLORREF) = nullptr;
+    void (*fill_round)(HDC, float, float, float, float, float, COLORREF, const COLORREF*) = nullptr;
+    void (*plain_button)(HDC, int, int, int, int, const char*, bool, bool, bool) = nullptr;
+    void (*title_bar)(HWND) = nullptr;
+    void (*invalidate)(HWND) = nullptr;
+    void (*set_status)(const char*) = nullptr;
+    void (*log)(const char*, ...) = nullptr;
+    bool (*write_engine_config)() = nullptr;
+    void (*save_prompt)(HWND) = nullptr;
+    void (*save_as)(HWND) = nullptr;
+    void (*rename_preset)(HWND) = nullptr;
+    void (*delete_preset)(HWND) = nullptr;
+    std::string (*wide_to_utf8)(const std::wstring&) = nullptr;
+    std::wstring (*utf8_to_wide)(const std::string&) = nullptr;
+};
+
+void presets_set_host(const PresetsHost& host);
+
+// Profile and history helpers.
+bool profile_path_for(const std::string& name, wchar_t* out);
+bool profile_exists(const std::string& name);
+bool load_profile_file(const std::string& name, LightEqConfig* out);
+bool save_profile_file(const std::string& name, const LightEqConfig& cfg);
+void save_active_profile_name();
+void scan_profile_dir();
+void init_profiles();
+void select_profile(HWND hwnd, const std::string& name);
+void snapshot_profile(const std::string& profile);
+void list_history_files(const std::string& profile);
+void apply_history_file(HWND hwnd, const std::string& path);
+
+// Presets window.
+void open_presets_window(HWND owner);
