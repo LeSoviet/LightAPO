@@ -35,12 +35,13 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 - `src/common/config_format.*` - config/profile text format and portable path resolution.
   - `lighteq_data_dir()` resolves `%ProgramData%\LightAPO`; if that does not exist but legacy `%ProgramData%\LightEQ` exists, it falls back to the legacy directory.
   - Paths: `config.txt`, `meter.bin`, `flat.bin`, `profiles\`, `history\`, `active_profile.txt`.
-  - Config format: `enabled`, `preamp_db`, `lowshelf_fc`, `lowshelf_gain_db`, `graphic_eq=freq:gain,...` (31 bands from 20 Hz to 20 kHz).
+  - Config format: `enabled`, `preamp_db`, `lowshelf_fc`, `lowshelf_gain_db`, `graphic_eq=freq:gain,...` (31 bands from 20 Hz to 20 kHz in `Original`, 512 calculated points in the other modes) and `eq_mode`, `original_eq`, `simple_eq`, `advanced_eq` with the bands of each mode.
 - `src/gui/eq_gui.cpp` - the main window: state, actions, mouse, keyboard, timers, tray and start of the program. `src/gui/app.h` is what it offers to the pages.
 - `src/gui/page_main.cpp`, `src/gui/page_settings.cpp` - what is on screen. A page is a function that receives a `Ui` and puts texts and controls on it; the same function runs to paint, to find what is under the mouse, for the keyboard, screen readers and tests. Add a control in one place and all of that works.
 - `src/gui/ui_kit.*` - drawing helpers, fonts and the look of every control. `src/gui/ui_theme.*` - the colors of the themes.
   - Update check: background WinHTTP GET to GitHub Releases `latest` (max once per 24 h, cached in `HKCU\Software\LightAPO`, toggle `UpdateCheckEnabled`), never downloads or executes anything; only opens the release page via `ShellExecuteW`.
   - Help in Settings copies a system report (OS, settings, Realtek detection, APO registration/endpoints, update state, tails of `lightapo.log`/`install.log`) with `%USERPROFILE%` redacted. `log_line()` appends to `%ProgramData%\LightAPO\lightapo.log` (rotated at 512 KB).
+- `src/gui/page_eq.cpp` - the equalizer card in its three modes: `Original` (31 faders), `Simple` and `Advanced` (points on a curve). The math is in `src/common/eq_modes.*`, without Windows calls and covered by `test_engine`.
 - `src/gui/page_mixer.cpp` - the folding mixer of the main page: one strip per app (volume, balance, mute, solo) and the limiter. Closing it ends any solo.
 - `src/gui/mixer_sessions.cpp/.h` - Windows audio session backend on the default output. Solo mutes other apps and Windows remembers that mute, so apps muted by solo are saved in `HKCU\Software\LightAPO\MixerSoloMuted` before muting and restored on exit, or on the next start after a crash. Keep that order.
 - `src/gui/accessibility.*` - UI Automation view of the painted controls; loaded only when a screen reader or a test asks. `accessibility_logic.h` holds the Tab and arrow rules, covered by `test_engine`.
@@ -68,7 +69,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 
 - All layout is logical at 96 DPI and scaled by `g_scale`; use the helpers and controls of `ui_kit.h`.
 - Preserve theme colors, hover/pressed states and live-state reads (never cache toggle state without reading system state).
-- Top bar order: preset, Save, Revert, Settings, On. On is green when the processing is on and neutral when it is off. Red is only for clipping and recording.
+- Top bar order: preset, Save, Revert, mode selector, Settings, On. On is green when the processing is on and neutral when it is off. Red is only for clipping and recording.
 - Tray icon states: green = EQ on, grayscale = EQ off, red dot overlay = recording (combined states supported).
 - Tray menu: Open LightAPO, EQ Enabled, Auto clip, Presets submenu, Recorder submenu (Record/Stop, Pause/Resume, Auto-level, Source, Recent recordings), Settings, Quit. Tray left click shows a Windows notification with EQ On/Off and the active preset; right click opens the menu.
 - Do not add literal tutorial text where concise labels suffice; keep status feedback contextual.

@@ -2,6 +2,7 @@
 #include "app.h"
 #include "app_version.h"
 #include "audio_recorder.h"
+#include "eq_modes.h"
 
 #include <algorithm>
 
@@ -14,6 +15,7 @@ struct NavItem { int page; const char* key; const char* name; };
 static const NavItem kNav[] = {
     { PAGE_MICROPHONE, "microphone", "Microphone" },
     { PAGE_CONNECTORS, "connectors", "Connectors" },
+    { PAGE_EQUALIZER, "equalizer", "Equalizer" },
     { PAGE_RECORDING, "recording", "Recording" },
     { PAGE_APPEARANCE, "appearance", "Appearance" },
     { PAGE_GENERAL, "general", "General" },
@@ -302,6 +304,47 @@ static void connectors(Ui& ui)
     ui.put(split);
 }
 
+// ---- Equalizer ----
+
+static void bands_preview(Ui& ui, int l, int t, int w, int h)
+{
+    ui.display(l, t, w, h);
+    if (!ui.shows(l, t, l + w, t + h))
+        return;
+    const float mid = t + h / 2.0f - 10;
+    fill_round(ui.dc, l + 1.0f, mid - 1.25f, l + w - 1.0f, mid + 1.25f, 0, g_theme.curve);
+    const std::vector<EqPoint> points = g_cfg.simple.empty() ? eq_simple_defaults(simple_bands()) : g_cfg.simple;
+    const float r = g_theme.radius <= 2 ? 0.0f : 12.0f;
+    const auto node = [&](double freq, const std::string& name, int size) {
+        const int x = l + (int)std::lround(std::log10(freq / 20.0) / 3.0 * w);
+        fill_round(ui.dc, x - size / 2.0f, mid - 12, x + size / 2.0f, mid + 12, r, g_theme.disp, &g_theme.curve);
+        ui.text(name, x - size / 2, (int)mid - 12, size, 24, 11, true, g_theme.disp_text, DT_CENTER);
+        ui.text(hz_text(freq), x - 20, (int)mid + 20, 40, 16, 11, false, g_theme.disp_text2, DT_CENTER);
+    };
+    node(g_cfg.lowshelf_fc, "Bass", 44);
+    for (size_t i = 0; i < points.size(); i++)
+        node(points[i].freq, std::to_string(i + 1), 24);
+}
+
+static void equalizer_settings(Ui& ui)
+{
+    const int right = kX + kW - 16;
+    int y = section(ui, kX, 60, kW, "Simple", kRowH + 128);
+    row_label(ui, kX + 16, y, 500, "Bands", "Bass has its own point");
+    const int count = simple_bands();
+    options(ui, right, y + 4, 56, { "4", "6", "8" }, "simple-bands", "Bands", count == 4 ? 0 : count == 6 ? 1 : count == 8 ? 2 : -1,
+            [](int i) { set_simple_bands(4 + i * 2); });
+    bands_preview(ui, kX + 16, y + kRowH + 8, kW - 32, 116);
+
+    y = section(ui, kX, section_end(y, kRowH + 128), kW, "Advanced", kRowH);
+    row_label(ui, kX + 16, y, 500, "Bands", "Double-click the curve to add one");
+    ui.text(format_text("Up to %d", kEqAdvancedMax), right - 200, y, 200, kRowH, 13, false, g_theme.text, DT_RIGHT);
+
+    y = section(ui, kX, section_end(y, kRowH), kW, "Original", kRowH);
+    row_label(ui, kX + 16, y, 500, "Bands", "Keeps its own values");
+    ui.text("31, fixed", right - 200, y, 200, kRowH, 13, false, g_theme.text, DT_RIGHT);
+}
+
 // ---- Recording ----
 
 static void recording(Ui& ui)
@@ -477,6 +520,7 @@ void settings_page(Ui& ui)
     switch (g_page) {
     case PAGE_MICROPHONE: microphone(ui); break;
     case PAGE_CONNECTORS: connectors(ui); break;
+    case PAGE_EQUALIZER: equalizer_settings(ui); break;
     case PAGE_RECORDING: recording(ui); break;
     case PAGE_APPEARANCE: appearance(ui); break;
     case PAGE_HELP: help(ui); break;

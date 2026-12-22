@@ -47,6 +47,7 @@ void repaint();
 void show_page(int page);
 void set_status(const char* text);
 void eq_changed();                 // after changing g_cfg: marks the preset and writes the file soon
+bool ask(const std::string& title, const std::string& message, const char* yes, const char* no);
 int popup_menu(int l, int b, const std::vector<std::string>& items, int checked); // index or -1
 
 bool read_setting(int setting);
@@ -54,6 +55,16 @@ void toggle_setting(int setting);
 void set_theme(int theme);         // -1 keeps the current value
 void set_theme_colors(int tone, int accent);
 ThemeChoice theme_choice();
+
+std::string signed_db(double db, int decimals = 1); // "+3.0", "0.0", "-1.25"
+std::string hz_unit(double freq);                    // "70 Hz", "2.6 kHz"
+std::string hz_text(double freq);                    // "70", "2.6k"
+
+// Equalizer, in page_eq.cpp
+void equalizer(Ui& ui, int y, int height);
+void mode_selector(Ui& ui, int l, int t);
+int simple_bands();
+void set_simple_bands(int count);  // asks first when bands with changes would go
 
 // Main page
 void open_presets();

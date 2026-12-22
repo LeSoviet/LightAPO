@@ -2,6 +2,13 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - redesign stage 6: Simple and Advanced on screen
+
+- Branch `redesign/06-simple-advanced`. `page_eq.cpp` draws the three modes; the selector is in the top bar and Settings has an Equalizer page with 4, 6 or 8 bands for Simple.
+- Gestures: drag moves frequency and gain (Shift is finer), wheel changes the width, double-click on a point goes back to 0 dB, double-click on the curve of Advanced adds a band, right click opens its menu, arrows and Delete work from the keyboard.
+- Only the chosen point is listed for screen readers; the others are reached with the numbered buttons (Simple) or the arrows (Advanced).
+- `Control` gained `fine`, `side` and `twice`; the wheel now obeys `wheel` on every control.
+
 ## 2026-12-22 - redesign stage 5: mixer inside the window
 
 - Branch `redesign/05-mixer`. `page_mixer.cpp` replaces `mixer_window.*`: the line under the recorder opens and closes it, the equalizer gets shorter and nothing else changes size. Open or closed is remembered.

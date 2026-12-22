@@ -397,20 +397,24 @@ double control_fraction(const Control& c, double value)
     return std::max(0.0, std::min(1.0, f));
 }
 
+double control_round(const Control& c, double v)
+{
+    const double unit = c.fine > 0.0 ? c.fine : c.step;
+    return std::max(c.min, std::min(c.max, unit > 0.0 ? std::round(v / unit) * unit : v));
+}
+
 double control_value_at(const Control& c, double f)
 {
     f = std::max(0.0, std::min(1.0, f));
-    if (c.log)
-        return std::round(c.min * std::pow(c.max / c.min, f));
-    const double v = c.min + f * (c.max - c.min);
-    return std::max(c.min, std::min(c.max, c.step > 0.0 ? std::round(v / c.step) * c.step : v));
+    return control_round(c, c.log ? c.min * std::pow(c.max / c.min, f) : c.min + f * (c.max - c.min));
 }
 
 double control_step(const Control& c, double value, int steps)
 {
     if (c.log) {
-        const double v = std::round(value * std::pow(1.03, steps));
-        value = v == std::round(value) ? value + steps : v; // low values must move too
+        const double unit = c.fine > 0.0 ? c.fine : c.step;
+        const double v = std::round(value * std::pow(1.03, steps) / unit) * unit;
+        value = std::fabs(v - value) < unit / 2 ? value + steps * unit : v; // low values must move too
     } else {
         value += steps * c.step;
     }
@@ -586,7 +590,7 @@ static void draw_control(HDC dc, const Control& c, bool hot, bool down)
         const float node_radius = g_theme.radius <= 2 ? 0.0f : 12.0f;
         const COLORREF line = c.dim ? g_theme.disp_text2 : g_theme.curve;
         if (hot || down)
-            draw_ring(dc, l - 3, t - 3, r + 3, b + 3, node_radius > 0 ? 15.0f : 0.0f, 1.5f, line);
+            draw_ring(dc, l - 2, t - 2, r + 2, b + 2, node_radius > 0 ? 14.0f : 0.0f, 1.5f, line);
         fill_round(dc, l, t, r, b, node_radius, c.on ? line : g_theme.disp);
         draw_ring(dc, l + 1, t + 1, r - 1, b - 1, node_radius > 0 ? 11.0f : 0.0f, 2.0f, line);
         draw_text(dc, c.label, c.l, c.t, w, h, center, ui_font(11, true),

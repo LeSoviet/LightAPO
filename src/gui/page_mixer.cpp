@@ -101,15 +101,12 @@ static void strip(Ui& ui, const MixerTrack& track, int x, int y)
     ui.bar(x + 46, y + kFaderTop + 6, 8, kFaderH - 12, level_fraction(track.level_r), g_theme.green);
 
     const int turn = (int)std::lround(std::fabs(track.pan) * 50.0f);
-    Control pan = make_value(Look::Knob, key + "-pan", name + " balance", x + 62, y + 30, 54, 54, track.pan, -1.0, 1.0, 0.02,
+    Control pan = make_value(Look::Knob, key + "-pan", name + " balance", x + 62, y + 30, 54, 54, track.pan, -1.0, 1.0, 0.1,
                              [id](double v) { with_app(id, [v](size_t i) { sessions().set_pan(i, std::fabs(v) < 0.03 ? 0.0f : (float)v); }); });
     pan.label2 = turn == 0 ? "C" : (track.pan < 0.0f ? "L" : "R") + std::to_string(turn);
     pan.bipolar = true;
     pan.def = 0.0;
-    const double now = track.pan;
-    pan.wheel = [id, now](int steps) {
-        with_app(id, [&](size_t i) { sessions().set_pan(i, (float)std::max(-1.0, std::min(1.0, std::round((now + steps * 0.1) * 50.0) / 50.0))); });
-    };
+    pan.fine = 0.02;
     pan.enabled = track.can_pan;
     pan.dim = !track.can_pan;
     pan.tip = track.can_pan ? "Balance between left and right" : "This app has only one channel";
@@ -174,15 +171,12 @@ static void limiter(Ui& ui, int x, int y, int w)
     ui.put(on);
 
     Control ceiling = make_value(Look::Knob, "limiter-ceiling", "Ceiling (dB)", x + 8, y + 50, 64, 66, g_cfg.limiter_ceiling_db,
-                                 kLimiterCeilingMin, kLimiterCeilingMax, 0.1, [](double v) { g_cfg.limiter_ceiling_db = v; eq_changed(); });
+                                 kLimiterCeilingMin, kLimiterCeilingMax, 0.5, [](double v) { g_cfg.limiter_ceiling_db = v; eq_changed(); });
     ceiling.label = "Ceiling";
     ceiling.label2 = format_text("%.1f dB", g_cfg.limiter_ceiling_db);
     ceiling.def = -1.0;
+    ceiling.fine = 0.1;
     ceiling.dim = !g_cfg.limiter_enabled;
-    ceiling.wheel = [](int steps) {
-        g_cfg.limiter_ceiling_db = std::max(kLimiterCeilingMin, std::min(kLimiterCeilingMax, g_cfg.limiter_ceiling_db + steps * 0.5));
-        eq_changed();
-    };
     ceiling.tip = "The loudest peak allowed";
     ui.put(ceiling);
 

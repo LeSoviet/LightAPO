@@ -133,6 +133,7 @@ static int g_down = 0;             // control being pressed or dragged
 static Control g_drag;             // copy of that control when the button went down
 static POINT g_drag_from = {};     // logical position of the mouse then
 static double g_drag_fraction = 0.0;
+static double g_drag_x = 0.0, g_drag_y = 0.0; // where a point was then
 static bool g_drag_fine = false;
 static int g_focus_id = 0;
 static bool g_focus_visible = false; // the ring appears once the keyboard is used
@@ -447,7 +448,7 @@ static LRESULT CALLBACK prompt_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 }
 
 static bool run_prompt(HWND owner, const char* title, const char* label, const char* initial,
-                       bool input, const char* ok_text, bool alert, std::string* out)
+                       bool input, const char* ok_text, bool alert, std::string* out, const char* cancel_text = "Cancel")
 {
     static bool registered = false;
     HINSTANCE inst = (HINSTANCE)GetWindowLongPtrA(owner, GWLP_HINSTANCE);
@@ -469,7 +470,7 @@ static bool run_prompt(HWND owner, const char* title, const char* label, const c
     st.label = label;
     st.initial = initial ? initial : "";
     st.ok_text = ok_text ? ok_text : "OK";
-    st.cancel_text = alert ? "" : "Cancel";
+    st.cancel_text = alert ? "" : cancel_text;
     st.input = input;
     st.alert = alert;
     st.ok = false;
@@ -556,6 +557,11 @@ static bool prompt_text(HWND owner, const char* title, const char* label, const 
 static bool prompt_confirm(HWND owner, const char* title, const char* message, const char* ok_text)
 {
     return run_prompt(owner, title, message, "", false, ok_text, false, nullptr);
+}
+
+bool ask(const std::string& title, const std::string& message, const char* yes, const char* no)
+{
+    return run_prompt(g_main_hwnd, title.c_str(), message.c_str(), "", false, yes, false, nullptr, no);
 }
 
 static bool prompt_alert(HWND owner, const char* title, const char* message)
@@ -2070,7 +2076,7 @@ static void set_control_value(HWND, int id, double value)
     if (!c || !c->enabled || !c->set)
         return;
     value = clamp_d(value, c->min, c->max);
-    c->set(c->step > 0.0 && !c->log ? clamp_d(std::round(value / c->step) * c->step, c->min, c->max) : value);
+    c->set(control_round(*c, value));
 }
 
 static bool handle_control_key(HWND hwnd, WPARAM key, bool repeated)
@@ -2099,8 +2105,8 @@ static bool handle_control_key(HWND hwnd, WPARAM key, bool repeated)
         return true;
     }
     const int side = key == VK_RIGHT ? 1 : key == VK_LEFT ? -1 : 0;
-    if (side && c->wheel) {
-        c->wheel(side);
+    if (side && c->side) {
+        c->side(side);
         return true;
     }
     if (side && c->group) {
@@ -2154,7 +2160,16 @@ static bool follows_mouse(const Control& c)
 static void drag_to(int x, int y)
 {
     if (g_drag.drag) {
-        g_drag.drag(x, y);
+        const bool fine = GetKeyState(VK_SHIFT) < 0;
+        const double speed = g_drag_fine ? 0.2 : 1.0;
+        const double to_x = g_drag_x + (x - g_drag_from.x) * speed, to_y = g_drag_y + (y - g_drag_from.y) * speed;
+        if (fine != g_drag_fine) {
+            g_drag_fine = fine;
+            g_drag_from = { x, y };
+            g_drag_x = to_x;
+            g_drag_y = to_y;
+        }
+        g_drag.drag(to_x, to_y);
     } else if (g_drag.look == Look::Knob) {
         const bool fine = GetKeyState(VK_SHIFT) < 0;
         const double moved = (g_drag_from.y - y) + (x - g_drag_from.x);
@@ -2185,6 +2200,12 @@ static void mouse_down(HWND hwnd, POINT p, bool twice)
         copy.set(copy.def);
         return;
     }
+    if (twice && c->twice) { // what appears there can be dragged without letting go
+        const Control copy = *c;
+        copy.twice(p.x, p.y);
+        mouse_down(hwnd, p, false);
+        return;
+    }
     g_down = g_hot = c->id;
     g_drag = *c;
     g_drag_from = p;
@@ -2200,6 +2221,9 @@ static void mouse_down(HWND hwnd, POINT p, bool twice)
         if (g_drag_fraction == 0.0)
             drag_to(p.x, p.y);
     } else if (c->press && c->drag) {
+        g_drag_fine = GetKeyState(VK_SHIFT) < 0;
+        g_drag_x = (c->l + c->r) / 2.0;
+        g_drag_y = (c->t + c->b) / 2.0;
         const std::function<void()> press = c->press; // a point is chosen as soon as it is taken
         press();
     }
@@ -2243,9 +2267,20 @@ static void mouse_up(HWND hwnd, POINT p)
     g_down = 0;
     if (GetCapture() == hwnd)
         ReleaseCapture();
-    if (over && c.press && c.role != AccRole::Slider)
+    if (over && c.press && c.role != AccRole::Slider && c.look != Look::Area)
         c.press();
     repaint();
+}
+
+static void right_click(POINT p)
+{
+    const std::vector<Control> all = page_items();
+    const Control* c = control_at(all, p.x, p.y);
+    if (!c || !c->enabled || !c->menu || g_down)
+        return;
+    set_tip(0, 0);
+    const std::function<void()> menu = c->menu;
+    menu();
 }
 
 static void mouse_wheel(HWND hwnd, WPARAM wp, LPARAM lp)
@@ -2263,7 +2298,7 @@ static void mouse_wheel(HWND hwnd, WPARAM wp, LPARAM lp)
     if (!c || !c->enabled)
         return;
     const Control copy = *c;
-    if (copy.wheel && copy.role != AccRole::Slider)
+    if (copy.wheel)
         copy.wheel(steps);
     else if (copy.set)
         copy.set(control_step(copy, copy.value, steps));
@@ -2592,6 +2627,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_LBUTTONUP:
         mouse_up(hwnd, mouse_position(lp));
+        return 0;
+
+    case WM_RBUTTONUP:
+        right_click(mouse_position(lp));
         return 0;
 
     case WM_MOUSEWHEEL:

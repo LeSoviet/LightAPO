@@ -63,7 +63,7 @@ static class Program
     static ToggleState State(string id) => Find(id).Patterns.Toggle.Pattern.ToggleState.Value;
     static void Press(int key) => Native.PostMessage(hwnd, 0x100, key, 1);
     static bool OnPage(string title) => Until(() => Find("title").Name == title);
-    static readonly string[] Pages = { "microphone", "connectors", "recording", "appearance", "general", "help" };
+    static readonly string[] Pages = { "microphone", "connectors", "equalizer", "recording", "appearance", "general", "help" };
 
     static bool OpenPage(string page)
     {
@@ -96,7 +96,7 @@ static class Program
         Until(() => window.FindFirstChild("status") == null); // a message that leaves is a change too
         Thread.Sleep(100);
         int[] none = Picture();
-        foreach (var c in Controls().Where(c => c.IsEnabled && c.ControlType != ControlType.Text))
+        foreach (var c in Controls().Where(c => c.IsEnabled && c.AutomationId != "curve" && c.ControlType != ControlType.Text))
         {
             var r = c.BoundingRectangle;
             r.Offset(-area.X, -area.Y);
@@ -313,6 +313,16 @@ static class Program
         string problems = Problems();
         Check(problems == "", $"the main page fits at {name}% " + problems);
         Shot(Path.Combine(shots, $"scale{name}-main.png")).Dispose();
+        foreach (string mode in new[] { "simple", "advanced" })
+        {
+            Find("mode-" + mode).Patterns.Toggle.Pattern.Toggle();
+            Until(() => State("mode-" + mode) == ToggleState.On);
+            for (int i = 0; mode == "advanced" && i < 24; i++)
+                Find("curve").Patterns.Invoke.Pattern.Invoke();
+            problems = Problems();
+            Check(problems == "", $"{mode} fits at {name}% " + problems);
+            Shot(Path.Combine(shots, $"scale{name}-{mode}.png")).Dispose();
+        }
         Find("mixer").Patterns.Toggle.Pattern.Toggle();
         Check(Until(() => window.FindFirstChild("limiter") != null), "the mixer opens");
         int apps = Controls().Count(c => c.AutomationId.EndsWith("-volume") && c.AutomationId.StartsWith("app-"));
@@ -426,6 +436,123 @@ static class Program
         Check(Until(() => Value("band-200") == 0), "Flat sets every band to 0 dB");
         Click("bass-100");
         Check(Until(() => Value("bass-freq") == 100) && State("bass-100") == ToggleState.On, "a bass button chooses its frequency");
+
+        // Simple: points on a curve.
+        Click("mode-simple");
+        Check(Until(() => State("mode-simple") == ToggleState.On && window.FindFirstChild("chip-6") != null) && Saved("eq_mode=simple"), "Simple opens with six bands");
+        problems = Problems();
+        Check(problems == "", "controls of Simple have a name, their own id and fit in the window " + problems);
+        problems = WrongHover();
+        Check(problems == "", "the mouse lights up only the control under it in Simple " + problems);
+        Point OnCurve(double freq, double db) => new((int)(13 + Math.Log10(freq / 20) / 3 * 910), (int)Math.Round(61 + 212 - db / 15 * 198));
+        void Drag(Point from, Point to)
+        {
+            Mouse(0x201, from.X, from.Y, 1);
+            Mouse(0x200, (from.X + to.X) / 2, (from.Y + to.Y) / 2, 1);
+            Mouse(0x200, to.X, to.Y, 1);
+            Mouse(0x202, to.X, to.Y);
+        }
+        var fourth = OnCurve(2600, 0);
+        Mouse(0x201, fourth.X + 4, fourth.Y + 4, 1);
+        Mouse(0x202, fourth.X + 4, fourth.Y + 4);
+        Check(Until(() => State("chip-4") == ToggleState.On) && Value("node-4") == 0 && Value("point-freq") == 2600, "a click chooses a point and does not move it");
+        Drag(fourth, OnCurve(4000, 6));
+        Check(Until(() => Math.Abs(Value("point-gain") - 6) < 0.2) && Math.Abs(Value("point-freq") - 4000) < 60, "dragging a point changes its frequency and its gain");
+        Shot(Path.Combine(shots, "simple.png")).Dispose();
+        double wide = Value("point-width");
+        var node = Center("node-4");
+        Native.SendMessage(hwnd, 0x20A, 120 << 16, Native.Pack(origin.X + node.X, origin.Y + node.Y));
+        Check(Until(() => Value("point-width") > wide), "the wheel up makes the band narrower");
+        Find("node-4").Focus();
+        double gain = Value("point-gain"), freq = Value("point-freq");
+        Press(0x26);
+        Press(0x27);
+        Check(Until(() => Math.Abs(Value("point-gain") - gain - 0.5) < 0.01 && Value("point-freq") > freq), "the arrow keys move the point");
+        Click("chip-bass");
+        Drag(OnCurve(Value("point-freq"), 0), OnCurve(90, 4));
+        Check(Until(() => Math.Abs(Value("point-gain") - 4) < 0.2) && window.FindFirstChild("point-width") == null, "Bass has its own point, without width");
+        Mouse(0x203, OnCurve(90, 4).X, OnCurve(90, 4).Y, 1);
+        Mouse(0x202, OnCurve(90, 4).X, OnCurve(90, 4).Y);
+        Check(Until(() => Value("point-gain") == 0), "a double-click takes a point back to 0 dB");
+
+        // Fewer bands than the ones in use: asks first.
+        for (int i = 1; i <= 6; i++)
+        {
+            Click("chip-" + i);
+            Until(() => State("chip-" + i) == ToggleState.On);
+            Find("point-gain").Patterns.RangeValue.Pattern.SetValue(i);
+        }
+        OpenPage("equalizer");
+        void Answer(int key)
+        {
+            var at = Center("simple-bands-0");
+            Native.PostMessage(hwnd, 0x201, 1, Native.Pack(at.X, at.Y));
+            Native.PostMessage(hwnd, 0x202, 0, Native.Pack(at.X, at.Y));
+            IntPtr dialog = IntPtr.Zero;
+            Check(Until(() => (dialog = Native.FindWindow("LightAPOPrompt", null)) != IntPtr.Zero), "removing bands with changes asks first");
+            Native.PostMessage(dialog, 0x100, key, 1);
+            Until(() => !Native.IsWindow(dialog));
+        }
+        Answer(0x1B);
+        Check(State("simple-bands-1") == ToggleState.On, "Keep them keeps the six bands");
+        Answer(0x0D);
+        Check(Until(() => State("simple-bands-0") == ToggleState.On), "Remove leaves four bands");
+        Click("back");
+        Check(Until(() => window.FindFirstChild("chip-4") != null && window.FindFirstChild("chip-5") == null), "Simple shows four bands");
+
+        // Advanced: bands are added, shaped, turned off and deleted.
+        Click("mode-advanced");
+        Check(Until(() => window.FindFirstChild("shape") != null && window.FindFirstChild("curve") != null) && Saved("eq_mode=advanced"), "Advanced opens without bands");
+        void Twice(Point at)
+        {
+            Mouse(0x203, at.X, at.Y, 1);
+            Mouse(0x202, at.X, at.Y);
+        }
+        Twice(OnCurve(300, -5));
+        Check(Until(() => window.FindFirstChild("node-1") != null) && Math.Abs(Value("point-gain") + 5) < 0.2 && Math.Abs(Value("point-freq") - 300) < 6, "a double-click adds a band under the mouse");
+        Twice(OnCurve(1300, 0));
+        Twice(OnCurve(5000, 7));
+        Check(Until(() => window.FindFirstChild("node-3") != null), "three bands");
+        Click("band-back");
+        void Menu(string id, int down)
+        {
+            Find(id).Patterns.Invoke.Pattern.Invoke();
+            Until(() => Native.FindWindow("#32768", null) != IntPtr.Zero);
+            for (int i = 0; i < down; i++)
+                Press(0x28);
+            Press(0x0D);
+        }
+        Menu("shape", 6);
+        Check(Until(() => Find("shape").Name == "Shape: Notch") && !Find("point-gain").IsEnabled, "a band changes its shape and a notch has no gain");
+        problems = Problems();
+        Check(problems == "", "controls of Advanced have a name, their own id and fit in the window " + problems);
+        Shot(Path.Combine(shots, "advanced.png")).Dispose();
+        problems = WrongHover();
+        Check(problems == "", "the mouse lights up only the control under it in Advanced " + problems);
+        Click("band-on");
+        Check(Until(() => State("band-on") == ToggleState.Off), "a band turns off");
+        Click("band-on");
+        var right = Center("node-2");
+        Native.PostMessage(hwnd, 0x205, 0, Native.Pack(right.X, right.Y));
+        Check(Until(() => Native.FindWindow("#32768", null) != IntPtr.Zero), "the right button opens the menu of a band");
+        Press(0x28);
+        Press(0x0D);
+        Check(Until(() => State("band-on") == ToggleState.Off), "and turns it off");
+        Find("node-2").Focus();
+        Press(0x2E);
+        Check(Until(() => window.FindFirstChild("node-3") == null && Find("shape").Name == "Shape: Bell"), "Delete removes the chosen band");
+        Click("range");
+        Check(Until(() => Find("range").Name == "Range 30 dB"), "the height of the curve changes");
+        Click("range");
+        Check(Until(() => Find("range").Name == "Range 15 dB"), "and never hides a band");
+
+        Click("mode-original");
+        Check(Until(() => window.FindFirstChild("band-1000") != null) && Value("band-200") == 0 && Value("bass-freq") == 90, "Original keeps its bands and shares the bass");
+        Click("mode-simple");
+        Check(Until(() => window.FindFirstChild("chip-4") != null), "Simple keeps its bands");
+        Click("mode-original");
+        Until(() => window.FindFirstChild("band-1000") != null);
+        band = Find("band-1000");
 
         // Mixer.
         Click("mixer");
@@ -564,9 +691,15 @@ static class Program
             Click("back");
             Until(() => window.FindFirstChild("preamp") != null);
             Shot(Path.Combine(shots, $"theme{theme}-main.png")).Dispose();
-            Click("mixer");
-            Until(() => window.FindFirstChild("limiter") != null);
-            Shot(Path.Combine(shots, $"theme{theme}-mixer.png")).Dispose();
+            foreach (string mode in new[] { "simple", "advanced", "original" })
+            {
+                Click("mode-" + mode);
+                Until(() => State("mode-" + mode) == ToggleState.On);
+                if (mode == "original")
+                    Click("mixer");
+                Thread.Sleep(50);
+                Shot(Path.Combine(shots, $"theme{theme}-{mode}.png")).Dispose();
+            }
             Click("mixer");
             OpenPage("appearance");
         }

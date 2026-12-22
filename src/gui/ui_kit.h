@@ -65,6 +65,7 @@ enum class Look {
     Slider,  // horizontal
     Band,    // one of the 31 faders
     Node,    // point on the curve
+    Area,    // the empty part of the curve: nothing is painted, only a double-click works
     Field,   // opens a menu
     Choice,  // big card, painted by the page
     Header,  // the line that opens and closes the mixer
@@ -83,10 +84,13 @@ struct Control : AccControl {
     bool dim = false;        // works, but has no effect now
     double def = NAN;        // double-click goes back here
     int thumb = 12;          // height of a fader's thumb
+    double fine = 0.0;       // a drag moves in steps of this size, when it is not "step"
     std::function<void()> press;
     std::function<void(double)> set;
     std::function<void(double, double)> drag;    // nodes: position in the page
+    std::function<void(double, double)> twice;   // double-click, with its position in the page
     std::function<void(int)> wheel;              // when the wheel does something else than set
+    std::function<void(int)> side;               // Left and Right keys
     std::function<void()> menu;                  // right click
     std::function<void()> remove;                // Delete key
 };
@@ -102,6 +106,7 @@ Control make_value(Look look, const std::string& key, const std::string& name, i
 // 0 to 1 along the travel of a control, and back.
 double control_fraction(const Control& c, double value);
 double control_value_at(const Control& c, double fraction);
+double control_round(const Control& c, double value); // to the nearest value it can have
 double control_step(const Control& c, double value, int steps);
 
 struct Ui {

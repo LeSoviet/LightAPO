@@ -8,26 +8,7 @@
 
 static const int kLeft = 12, kLeftW = 912, kTop = 60;
 static const int kEqH = 520, kEqMixerH = 296; // the second one with the mixer open
-static const int kStripH = 74;   // controls under the curve
 static const int kMasterX = 932, kMasterW = 176;
-
-static std::string signed_db(double db, int decimals = 1)
-{
-    if (decimals == 1 && std::fabs(db * 10.0 - std::round(db * 10.0)) > 0.01)
-        decimals = 2; // quarters of a dB
-    const std::string s = format_text("%+.*f", decimals, db);
-    return s.find_first_of("123456789") == std::string::npos ? format_text("%.*f", decimals, 0.0) : s;
-}
-
-static std::string hz_text(double f)
-{
-    return f >= 1000.0 ? format_text("%.3gk", f / 1000.0) : format_text("%.3g", f);
-}
-
-static std::string hz_unit(double f)
-{
-    return f >= 1000.0 ? format_text("%.3g kHz", f / 1000.0) : format_text("%.0f Hz", f);
-}
 
 static void top_bar(Ui& ui)
 {
@@ -47,6 +28,8 @@ static void top_bar(Ui& ui)
     revert.tip = "Go back to the saved preset";
     ui.put(revert);
 
+    mode_selector(ui, 397, 12);
+
     Control settings = make_button("settings", "Settings", 908, 12, 104, 36, [] { show_page(PAGE_GENERAL); });
     settings.icon = Icon::Sliders;
     ui.put(settings);
@@ -56,95 +39,6 @@ static void top_bar(Ui& ui)
     on.icon = Icon::Power;
     on.tip = "Turn all processing on or off";
     ui.put(on);
-}
-
-// ---- Equalizer ----
-
-static Control bass_gain_knob(int x, int y)
-{
-    Control c = make_value(Look::Knob, "bass-gain", "Bass gain (dB)", x, y, 64, 66, g_cfg.lowshelf_gain_db,
-                           kBassGainMin, kBassGainMax, 0.25, [](double v) { g_cfg.lowshelf_gain_db = v; eq_changed(); });
-    c.label = "Bass";
-    c.label2 = signed_db(c.value) + " dB";
-    c.bipolar = true;
-    c.def = 0.0;
-    c.tip = "Raises or lowers the bass";
-    return c;
-}
-
-static Control bass_freq_knob(int x, int y)
-{
-    Control c = make_value(Look::Knob, "bass-freq", "Bass frequency (Hz)", x, y, 64, 66, g_cfg.lowshelf_fc,
-                           kBassFreqMin, kBassFreqMax, 1.0, [](double v) { g_cfg.lowshelf_fc = v; eq_changed(); });
-    c.label = "Below";
-    c.label2 = format_text("%.0f Hz", c.value);
-    c.log = true;
-    c.def = 70.0;
-    c.tip = "The bass control works below this frequency";
-    return c;
-}
-
-static void original_page(Ui& ui, int l, int t, int w, int h)
-{
-    const int count = (int)g_cfg.bands.size();
-    const int top = t + 34, bottom = t + h - 34;
-    if (ui.shows(l, t, l + w, t + h)) {
-        for (int db : { 30, 15, 0, -15, -30 }) {
-            const int y = top + (int)std::lround((30 - db) / 60.0 * (bottom - top));
-            ui.text(format_text(db > 0 ? "+%d" : "%d", db), l + 4, y - 8, 30, 16, 11, false, g_theme.disp_text2, DT_RIGHT);
-            fill_round(ui.dc, l + 42.0f, (float)y, l + w - 4.0f, y + 1.0f, 0, db ? g_theme.grid : g_theme.disp_text2);
-        }
-    }
-    const double column = count ? 868.0 / count : 0.0;
-    for (int i = 0; i < count; i++) {
-        const EqBand& band = g_cfg.bands[i];
-        const int x0 = l + 42 + (int)std::lround(i * column), x1 = l + 42 + (int)std::lround((i + 1) * column);
-        Control c = make_value(Look::Band, format_text("band-%.0f", band.freq), hz_unit(band.freq) + " (dB)", x0, top - 24, x1 - x0,
-                               bottom - top + 46, band.gain, kBandMin, kBandMax, 0.5,
-                               [i](double v) { if (i < (int)g_cfg.bands.size()) { g_cfg.bands[i].gain = v; eq_changed(); } });
-        c.label = hz_text(band.freq);
-        c.label2 = signed_db(band.gain, std::fabs(band.gain - std::round(band.gain)) < 0.05 ? 0 : 1);
-        c.group = 1;
-        c.def = 0.0;
-        ui.put(c);
-    }
-
-    const int y = t + h + 4;
-    ui.put(bass_gain_knob(l + 16, y));
-    ui.put(bass_freq_knob(l + 96, y));
-    int x = l + 176;
-    for (int hz : { 45, 70, 100, 150 }) {
-        Control c = make_button(format_text("bass-%d", hz), format_text("Bass below %d Hz", hz), x, y + 13, 72, 40,
-                                [hz] { g_cfg.lowshelf_fc = hz; eq_changed(); }, Look::Toggle);
-        c.label = format_text("%d Hz", hz);
-        c.on = std::fabs(g_cfg.lowshelf_fc - hz) < 0.5;
-        ui.put(c);
-        x += 80;
-    }
-    Control flat = make_button("flat", "Flat", l + w - 71, y + 13, 55, 40, [] {
-        for (EqBand& b : g_cfg.bands)
-            b.gain = 0.0;
-        g_cfg.lowshelf_gain_db = 0.0;
-        eq_changed();
-    });
-    flat.tip = "Sets every band and the bass to 0 dB";
-    ui.put(flat);
-}
-
-static void equalizer(Ui& ui, int height)
-{
-    const int curve_h = height - kStripH;
-    ui.card(kLeft, kTop, kLeftW, height);
-    if (ui.shows(kLeft, kTop, kLeft + kLeftW, kTop + curve_h)) {
-        // The display follows the round corners of the card at the top only.
-        const int saved = SaveDC(ui.dc);
-        IntersectClipRect(ui.dc, 0, 0, px((float)kClientW), px((float)(kTop + 1 + curve_h)));
-        fill_panel(ui.dc, kLeft + 1.0f, kTop + 1.0f, kLeft + kLeftW - 1.0f, kTop + curve_h + 12.0f,
-                   std::max(0.0f, g_theme.radius - 1.0f), g_theme.disp, g_theme.disp2, nullptr, Relief::None);
-        RestoreDC(ui.dc, saved);
-    }
-    ui.separator(kLeft + 1, kTop + 1 + curve_h, kLeftW - 2);
-    original_page(ui, kLeft + 1, kTop + 1, kLeftW - 2, curve_h);
 }
 
 // ---- Recorder ----
@@ -318,7 +212,7 @@ static void master(Ui& ui)
 void main_page(Ui& ui)
 {
     top_bar(ui);
-    equalizer(ui, g_mixer_open ? kEqMixerH : kEqH);
+    equalizer(ui, kTop, g_mixer_open ? kEqMixerH : kEqH);
     recorder(ui, recorder_top());
     mixer_panel(ui, recorder_top() + kRecorderH + 8, g_mixer_open);
     master(ui);
