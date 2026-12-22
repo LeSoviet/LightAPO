@@ -50,7 +50,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 
 ## Recorder Invariants
 
-- Stereo recording must remain **flat**: use the APO pre-EQ ring buffer (`flat.bin`) when active; fall back to WASAPI loopback only if the tap is unavailable. Never record post-EQ output for stereo mix.
+- Stereo recording must remain **flat**: use the APO pre-EQ ring buffer (`flat.bin`) when active; fall back to WASAPI loopback only if the tap is unavailable. A tap that does not advance may just mean silence: switch only while the loopback is audible and the tap is still, and return when the tap advances (`src/gui/flat_fallback.h`). Never record post-EQ output for stereo mix.
 - MP3 output: 44.1 kHz stereo, 128 kbps via Media Foundation SinkWriter, saved to `Music\LightAPO Recordings`.
 - Pause must freeze the timer and discard captured audio while paused; Resume continues in the same file.
 - Auto-level only applies when source is Microphone + Stereo mix. Moving a manual Mic/Stereo slider turns auto-level off and applies manual gains immediately, including while recording.

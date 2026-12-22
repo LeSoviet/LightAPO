@@ -13,6 +13,7 @@
 #include "update_check.h"
 #include "mixer_logic.h"
 #include "diagnostics_logic.h"
+#include "flat_fallback.h"
 #include "tray_logic.h"
 #include "app_version.h"
 #include "recordings_window_logic.h"
@@ -957,6 +958,42 @@ static void run_recordings_checks()
           "recordings list skips directories", 0.0);
 }
 
+static void run_flat_fallback_checks()
+{
+    FlatFallback f;
+    f.start(1000);
+    check(!f.should_open(2500) && f.should_open(2501),
+          "flat fallback listens to the loopback after a stall", 0.0);
+
+    // Nothing playing: the loopback has no audio, for any length of time.
+    for (unsigned long long t = 2501; t < 60000; t += 10)
+        f.loopback_heard(t, 0.0f);
+    check(!f.use_loopback, "flat fallback keeps the tap during silence", 0.0);
+
+    // Playback resumes: the loopback may be heard just before the tap advances.
+    f.loopback_heard(60000, 0.5f);
+    f.loopback_heard(60010, 0.5f);
+    f.flat_advanced(60020);
+    check(!f.use_loopback && !f.should_open(61520),
+          "flat fallback keeps the tap when playback resumes", 0.0);
+    f.loopback_heard(62000, 0.5f);
+    check(!f.use_loopback, "flat fallback forgets audio heard before the tap advanced", 0.0);
+
+    // Broken tap: the output is audible and the tap does not move.
+    f.loopback_heard(62499, 0.5f);
+    check(!f.use_loopback, "flat fallback waits before leaving the tap", 0.0);
+    f.loopback_heard(62500, 0.5f);
+    check(f.use_loopback, "flat fallback uses the loopback when the tap is broken", 0.0);
+    f.loopback_heard(62510, 0.0f);
+    check(f.use_loopback, "flat fallback stays on the loopback in quiet parts", 0.0);
+    f.flat_advanced(70000);
+    check(!f.use_loopback, "flat fallback returns to the tap when it recovers", 0.0);
+
+    f.open_failed(80000);
+    check(!f.should_open(81500) && f.should_open(81501),
+          "flat fallback retries after the loopback fails", 0.0);
+}
+
 int main(int argc, char** argv)
 {
     run_checks();
@@ -966,6 +1003,7 @@ int main(int argc, char** argv)
     run_diagnostics_checks();
     run_tray_checks();
     run_recordings_checks();
+    run_flat_fallback_checks();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;
