@@ -2,6 +2,16 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - v1.2.26 release
+
+- Fixes presets window sections: bundled profile names always appear under "Default presets" and only non-bundled profiles under "Your presets" (`src/gui/presets_window.cpp`).
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine` exit 0, `test_com` exit 0; packaged `dist\LightAPO-v1.2.26-win64.zip` and `LightAPO-Setup.exe`; installed locally with matching hash.
+
+## 2026-12-22 - presets sections by bundled name
+
+- Presets window classified bundled profiles by content comparison against embedded RCDATA; older installed profile copies without the new limiter fields were flagged as user presets (13 items in "Your presets"). Changed `src/gui/presets_window.cpp` so bundled names are always in "Default presets" and only non-bundled profiles are in "Your presets".
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine` exit 0, `test_com` exit 0; local install hash matches build; presets window screenshot shows YOUR PRESETS (4) and DEFAULT PRESETS (9).
+
 ## 2026-12-22 - v1.2.25 mixer button placement
 
 - Main header restored to preset selector + Cancel/Save + More + Bypass; Mixer button moved into the Peak meter card at the left of the L/R bars, vertically centered. Removed the "Peak meter" label; GR readout moved under the Mixer button when the limiter is on; meter bars restored to their original x/width.
