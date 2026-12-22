@@ -1,7 +1,7 @@
 // A made-up sound card for LightAPOTest.exe. The UI tests can press every control without
 // touching the volume, the microphone, the connectors or the apps of the real PC.
-// TestCard in the registry key of the tests: 0 Realtek, 1 Realtek that does not say where its
-// connectors are, 2 another driver, 3 no microphone.
+// TestCard in the registry key of the tests: 0 Realtek and a USB headset, 1 Realtek that does not
+// say where its connectors are, 2 a card of another brand and a screen, 3 no microphone.
 
 #define NOMINMAX
 #include <windows.h>
@@ -13,6 +13,7 @@
 #include "audio_devices.h"
 #include "audio_recorder.h"
 #include "mixer_sessions.h"
+#include "microphone.h"
 #include "rtk_audio.h"
 
 static DWORD card()
@@ -55,17 +56,113 @@ void output_changed()
 {
 }
 
+std::vector<MicDevice> microphones()
+{
+    switch (card()) {
+    case 0: return { { L"realtek", "Microphone (Realtek(R) Audio)", true }, { L"usb", "Headset Microphone (USB headset with a long name)", false } };
+    case 1: return { { L"realtek", "Microphone (Realtek(R) Audio)", false } };
+    case 2: return { { L"other", "Microphone (Sound card of another brand)", true } };
+    default: return {};
+    }
+}
+
+static Jack connector(unsigned widget, bool front, unsigned role, unsigned color, bool plugged)
+{
+    Jack c;
+    c.widget = widget;
+    c.front = front;
+    c.role = role;
+    c.color = color;
+    c.plugged = plugged;
+    c.supported_mask = 0xF7;
+    return c;
+}
+
+std::vector<SoundCard> sound_cards()
+{
+    SoundCard main;
+    main.is_default = true;
+    if (realtek()) {
+        main.name = "Realtek(R) Audio";
+        SoundCard usb;
+        usb.name = "USB headset with a long name";
+        usb.link = CardLink::Usb;
+        return { usb, main };
+    }
+    main.name = "Sound card of another brand";
+    main.connectors = { connector(0, true, ROLE_HEADPHONES, 4, true), connector(0, false, ROLE_SPEAKERS, 4, false),
+                        connector(0, false, ROLE_MICROPHONE, 9, false) };
+    main.connectors[2].detects = false;
+    SoundCard screen;
+    screen.name = "Screen";
+    screen.link = CardLink::Screen;
+    return { main, screen };
+}
+
+void watch_devices(HWND, UINT)
+{
+}
+
+// ---- microphone ----
+
+struct FakeMic {
+    float volume = 0.8f, boost = 10.0f;
+    bool muted = false, agc = false, ns = true, aec = false;
+    MicFormat format;
+};
+static FakeMic g_mics[2]; // the USB one is the second
+static std::wstring g_mic_id;
+static bool g_listening = false;
+
+static FakeMic& mic() { return g_mics[g_mic_id == L"usb"]; }
+static bool mic_is_realtek(const std::wstring& id) { return id == L"realtek"; }
+
+void mic_select(const std::wstring& id) { g_mic_id = id; }
+const std::wstring& mic_selected() { return g_mic_id; }
+
+bool mic_read_volume(float* scalar, bool* muted)
+{
+    *scalar = mic().volume;
+    *muted = mic().muted;
+    return true;
+}
+
+bool mic_set_volume(float scalar) { mic().volume = scalar; return true; }
+bool mic_set_muted(bool muted) { mic().muted = muted; return true; }
+
+bool mic_read_boost(float* db, float* min_db, float* max_db, float* step_db)
+{
+    *db = mic().boost;
+    *min_db = 0.0f;
+    *max_db = 30.0f;
+    *step_db = 10.0f;
+    return mic_is_realtek(g_mic_id);
+}
+
+bool mic_set_boost(float db) { mic().boost = db; return true; }
+bool mic_read_agc(bool* on) { *on = mic().agc; return g_mic_id == L"usb"; }
+bool mic_set_agc(bool on) { mic().agc = on; return true; }
+bool mic_get_format(MicFormat* format) { *format = mic().format; return true; }
+bool mic_set_format(const MicFormat& format) { mic().format = format; return true; }
+bool mic_reset_format() { mic().format = MicFormat(); return true; }
+
+std::vector<MicFormat> mic_formats()
+{
+    return { { 44100, 16, 2, 16 }, { 48000, 16, 2, 16 }, { 48000, 24, 2, 32 }, { 96000, 24, 2, 32 } };
+}
+
+void mic_level_start() { g_listening = true; }
+void mic_level_stop() { g_listening = false; }
+float mic_level() { return g_listening ? 0.1f : 0.0f; }
+
 // ---- rtk_audio ----
 
-static struct {
-    float volume = 0.8f, boost = 10.0f;
-    bool muted = false, ns = true, aec = false, popup_off = false, separate = false;
-    RtkCaptureFormat format;
-} g_fake_mic;
+static bool g_popup_off = false, g_separate = false;
+static std::vector<Jack> g_pins;
 
-static std::vector<RtkJackPin> g_pins;
-
-bool rtk_audio_init() { return true; }
+void rtk_audio_init()
+{
+}
 
 RtkDriver rtk_driver()
 {
@@ -77,66 +174,27 @@ RtkDriver rtk_driver()
     return driver;
 }
 
-const std::string& rtk_mic_endpoint_id()
-{
-    static const std::string id = card() == 3 ? "" : "test";
-    return id;
-}
+bool rtk_mic_read_ns(const std::wstring& id, bool* on) { *on = mic().ns; return mic_is_realtek(id); }
+bool rtk_mic_set_ns(const std::wstring&, bool on) { mic().ns = on; return true; }
+bool rtk_mic_read_aec(const std::wstring& id, bool* on) { *on = mic().aec; return mic_is_realtek(id); }
+bool rtk_mic_set_aec(const std::wstring&, bool on) { mic().aec = on; return true; }
 
-bool rtk_mic_read_volume(float* scalar, bool* muted)
-{
-    *scalar = g_fake_mic.volume;
-    *muted = g_fake_mic.muted;
-    return true;
-}
+bool rtk_popup_disabled() { return g_popup_off; }
+bool rtk_set_popup_disabled(bool disabled) { g_popup_off = disabled; return true; }
+bool rtk_get_recording_separate(bool* separate) { *separate = g_separate; return realtek(); }
+bool rtk_set_recording_separate(bool separate) { g_separate = separate; return true; }
 
-bool rtk_mic_set_volume(float scalar) { g_fake_mic.volume = scalar; return true; }
-bool rtk_mic_set_muted(bool muted) { g_fake_mic.muted = muted; return true; }
-
-bool rtk_mic_read_boost(float* db, float* min_db, float* max_db, float* step_db)
-{
-    *db = g_fake_mic.boost;
-    *min_db = 0.0f;
-    *max_db = 30.0f;
-    *step_db = 10.0f;
-    return realtek();
-}
-
-bool rtk_mic_set_boost(float db) { g_fake_mic.boost = db; return true; }
-bool rtk_mic_read_ns(bool* on) { *on = g_fake_mic.ns; return realtek(); }
-bool rtk_mic_set_ns(bool on) { g_fake_mic.ns = on; return true; }
-bool rtk_mic_read_aec(bool* on) { *on = g_fake_mic.aec; return realtek(); }
-bool rtk_mic_set_aec(bool on) { g_fake_mic.aec = on; return true; }
-bool rtk_mic_get_format(RtkCaptureFormat* format) { *format = g_fake_mic.format; return true; }
-bool rtk_mic_set_format(const RtkCaptureFormat& format) { g_fake_mic.format = format; return true; }
-bool rtk_mic_reset_format() { g_fake_mic.format = RtkCaptureFormat(); return true; }
-
-void rtk_mic_list_formats(std::vector<RtkCaptureFormat>* formats)
-{
-    *formats = { { 44100, 16, 2 }, { 48000, 16, 2 }, { 48000, 24, 2 }, { 96000, 24, 2 } };
-}
-
-bool rtk_popup_disabled() { return g_fake_mic.popup_off; }
-bool rtk_set_popup_disabled(bool disabled) { g_fake_mic.popup_off = disabled; return true; }
-bool rtk_get_recording_separate(bool* separate) { *separate = g_fake_mic.separate; return realtek(); }
-bool rtk_set_recording_separate(bool separate) { g_fake_mic.separate = separate; return true; }
-
-bool rtk_get_jack_pins(std::vector<RtkJackPin>* pins)
+bool rtk_get_jack_pins(std::vector<Jack>* pins)
 {
     if (g_pins.empty() && realtek()) {
-        struct Pin { unsigned widget; bool front; unsigned role, color; bool plugged; };
-        for (const Pin& p : { Pin{ 0x1B, true, 2, 4, true }, Pin{ 0x19, true, 1, 9, false }, Pin{ 0x14, false, 4, 4, true },
-                              Pin{ 0x18, false, 1, 9, false }, Pin{ 0x1A, false, 0, 3, false } }) {
-            RtkJackPin pin;
-            pin.widget = p.widget;
-            pin.located = card() == 0;
-            pin.front = pin.located && p.front;
-            pin.role = p.role;
-            pin.color = pin.located ? p.color : 0;
-            pin.plugged = p.plugged;
-            pin.supported_mask = 0xF7;
-            g_pins.push_back(pin);
-        }
+        g_pins = { connector(0x1B, true, ROLE_HEADPHONES, 4, true), connector(0x19, true, ROLE_MICROPHONE, 9, false),
+                   connector(0x14, false, ROLE_SPEAKERS, 4, true), connector(0x18, false, ROLE_MICROPHONE, 9, false),
+                   connector(0x1A, false, ROLE_LINE_IN, 3, false) };
+        for (Jack& pin : g_pins)
+            if (card() == 1) {
+                pin.located = pin.front = false;
+                pin.color = 0;
+            }
     }
     *pins = g_pins;
     return !pins->empty();
@@ -146,7 +204,7 @@ bool rtk_pin_config_present() { return card() == 0; }
 
 bool rtk_retask_jack(unsigned widget, unsigned role)
 {
-    for (RtkJackPin& pin : g_pins)
+    for (Jack& pin : g_pins)
         if (pin.widget == widget)
             pin.role = role;
     return true;
@@ -159,7 +217,7 @@ static double g_seconds = 0.0;
 static ULONGLONG g_since = 0;
 static std::string g_file;
 
-bool recorder_start(int, bool)
+bool recorder_start(int, bool, const std::wstring&)
 {
     g_recording = true;
     g_pause = false;

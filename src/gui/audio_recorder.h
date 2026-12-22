@@ -14,7 +14,8 @@ struct RecorderLevels {
     float mic = 0.0f;   // of the microphone after its gain
 };
 
-bool recorder_start(int source, bool auto_level);
+// mic_id: Windows id of the microphone, empty for the default one.
+bool recorder_start(int source, bool auto_level, const std::wstring& mic_id);
 void recorder_stop();
 void recorder_set_auto_level(bool enabled);
 void recorder_set_manual_gains(float mic_db, float stereo_db);

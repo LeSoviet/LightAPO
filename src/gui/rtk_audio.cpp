@@ -1,48 +1,17 @@
+#include "rtk_audio.h"
+#include "policy_config.h"
+
 #include <windows.h>
 #include <objbase.h>
-#include <mmdeviceapi.h>
-#include <endpointvolume.h>
-#include <devicetopology.h>
-#include <audioclient.h>
 #include <propsys.h>
-#include <propkey.h>
-#include <mmreg.h>
-#include <ks.h>
 
 #include <algorithm>
-#include <cmath>
-#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
 
-#include "rtk_audio.h"
-
-#ifndef WAVE_FORMAT_EXTENSIBLE
-#define WAVE_FORMAT_EXTENSIBLE 0xFFFE
-#endif
-
-static const GUID kClsidMMDeviceEnumerator = {
-    0xBCDE0395, 0xE52F, 0x467C, { 0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E }
-};
 static const GUID kClsidPropSet = {
     0xC6606CA5, 0x2108, 0x4CAF, { 0x8E, 0x52, 0x19, 0x53, 0xF2, 0xDB, 0xF7, 0x16 }
-};
-static const GUID kClsidPolicyConfig = {
-    0xAF099A7C, 0x45D2, 0x4CE6, { 0x93, 0x27, 0xEE, 0xAA, 0xB0, 0x39, 0x54, 0x44 }
-};
-static const GUID kSubtypePcm = {
-    0x00000001, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71 }
-};
-
-static const PROPERTYKEY kPkeyDeviceDesc = {
-    { 0xA45C254E, 0xDF1C, 0x4EFD, { 0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0 } }, 2
-};
-static const PROPERTYKEY kPkeyDeviceFriendlyName = {
-    { 0xA45C254E, 0xDF1C, 0x4EFD, { 0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0 } }, 14
-};
-static const PROPERTYKEY kPkeyDeviceInterfaceFriendlyName = {
-    { 0xB3F8FA53, 0x0004, 0x438E, { 0x90, 0x03, 0x51, 0xA4, 0x6E, 0x13, 0x9B, 0xFC } }, 6
 };
 static const PROPERTYKEY kPkeyMicNs = {
     { 0x911DFF54, 0x0B79, 0x4E96, { 0xB3, 0xDE, 0x57, 0x7F, 0x23, 0x5B, 0x61, 0x9B } }, 0
@@ -88,23 +57,6 @@ struct __declspec(uuid("88d64301-7aca-4950-a7f2-876cbaa5db87")) IRtkPropSet20179
     virtual HRESULT STDMETHODCALLTYPE SetRECMultistream(ULONG enable) = 0;
 };
 
-struct __declspec(uuid("d39dffb3-3f1b-4341-97c3-e8415128a834")) IPolicyConfigClient : public IUnknown {
-    virtual HRESULT STDMETHODCALLTYPE GetMixFormat(LPCWSTR id, WAVEFORMATEX** format) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetDeviceFormat(LPCWSTR id, int kind, WAVEFORMATEX** format) = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetDeviceFormat(LPCWSTR id, WAVEFORMATEX* format, UINT type) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetProcessingPeriod(LPCWSTR id) = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetProcessingPeriod(LPCWSTR id) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetShareMode(LPCWSTR id) = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetShareMode(LPCWSTR id) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetPropertyValue(LPCWSTR id, int store, const PROPERTYKEY* key, PROPVARIANT* pv) = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetPropertyValue(LPCWSTR id, int store, const PROPERTYKEY* key, const PROPVARIANT* pv) = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetDefaultEndpoint(LPCWSTR id, int role) = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetEndpointVisibility(LPCWSTR id, BOOL visible) = 0;
-};
-
-static std::wstring g_mic_id;
-static std::string g_mic_id_utf8;
-static bool g_realtek_available = false;
 static bool g_com_ready = false;
 
 static std::string wide_to_utf8(const std::wstring& s)
@@ -131,121 +83,6 @@ static bool contains_ci(const std::wstring& haystack, const wchar_t* needle)
             return true;
     }
     return false;
-}
-
-static bool prop_store_string(IPropertyStore* store, const PROPERTYKEY& key, std::wstring* out)
-{
-    if (!store || !out)
-        return false;
-    PROPVARIANT pv;
-    PropVariantInit(&pv);
-    bool ok = false;
-    if (SUCCEEDED(store->GetValue(key, &pv)) && pv.vt == VT_LPWSTR && pv.pwszVal) {
-        *out = pv.pwszVal;
-        ok = true;
-    }
-    PropVariantClear(&pv);
-    return ok;
-}
-
-static bool device_is_realtek(IMMDevice* device, bool* is_stereo_mix)
-{
-    if (!device)
-        return false;
-    IPropertyStore* store = nullptr;
-    if (FAILED(device->OpenPropertyStore(STGM_READ, &store)) || !store)
-        return false;
-    std::wstring desc, iface, friendly;
-    prop_store_string(store, kPkeyDeviceDesc, &desc);
-    prop_store_string(store, kPkeyDeviceInterfaceFriendlyName, &iface);
-    prop_store_string(store, kPkeyDeviceFriendlyName, &friendly);
-    store->Release();
-    if (is_stereo_mix)
-        *is_stereo_mix = contains_ci(desc, L"Stereo Mix") || contains_ci(friendly, L"Stereo Mix");
-    return contains_ci(desc, L"Realtek") || contains_ci(iface, L"Realtek") || contains_ci(friendly, L"Realtek");
-}
-
-static bool find_realtek_mic_endpoint()
-{
-    g_mic_id.clear();
-    g_mic_id_utf8.clear();
-    IMMDeviceEnumerator* en = nullptr;
-    if (FAILED(CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_INPROC_SERVER,
-                                __uuidof(IMMDeviceEnumerator), (void**)&en)) || !en)
-        return false;
-
-    IMMDevice* picked = nullptr;
-    IMMDevice* def = nullptr;
-    if (SUCCEEDED(en->GetDefaultAudioEndpoint(eCapture, eConsole, &def)) && def) {
-        bool mix = false;
-        if (device_is_realtek(def, &mix) && !mix)
-            picked = def;
-        else
-            def->Release();
-    }
-    if (!picked) {
-        IMMDeviceCollection* coll = nullptr;
-        if (SUCCEEDED(en->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &coll)) && coll) {
-            UINT count = 0;
-            coll->GetCount(&count);
-            IMMDevice* fallback = nullptr;
-            for (UINT i = 0; i < count; i++) {
-                IMMDevice* d = nullptr;
-                if (FAILED(coll->Item(i, &d)) || !d)
-                    continue;
-                bool mix = false;
-                if (device_is_realtek(d, &mix) && !mix) {
-                    IPropertyStore* store = nullptr;
-                    bool has_mic = false;
-                    if (SUCCEEDED(d->OpenPropertyStore(STGM_READ, &store)) && store) {
-                        std::wstring desc, friendly;
-                        prop_store_string(store, kPkeyDeviceDesc, &desc);
-                        prop_store_string(store, kPkeyDeviceFriendlyName, &friendly);
-                        has_mic = contains_ci(desc, L"Mic") || contains_ci(friendly, L"Mic");
-                        store->Release();
-                    }
-                    if (has_mic) {
-                        picked = d;
-                        break;
-                    }
-                    if (!fallback)
-                        fallback = d;
-                    else
-                        d->Release();
-                } else {
-                    d->Release();
-                }
-            }
-            if (!picked && fallback)
-                picked = fallback;
-            coll->Release();
-        }
-    }
-    en->Release();
-    if (!picked)
-        return false;
-    LPWSTR id = nullptr;
-    if (SUCCEEDED(picked->GetId(&id)) && id) {
-        g_mic_id = id;
-        g_mic_id_utf8 = wide_to_utf8(g_mic_id);
-        CoTaskMemFree(id);
-    }
-    picked->Release();
-    return !g_mic_id.empty();
-}
-
-static IMMDevice* open_mic_device()
-{
-    if (g_mic_id.empty())
-        return nullptr;
-    IMMDeviceEnumerator* en = nullptr;
-    if (FAILED(CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_INPROC_SERVER,
-                                __uuidof(IMMDeviceEnumerator), (void**)&en)) || !en)
-        return nullptr;
-    IMMDevice* dev = nullptr;
-    en->GetDevice(g_mic_id.c_str(), &dev);
-    en->Release();
-    return dev;
 }
 
 struct PropSetHandle {
@@ -281,470 +118,73 @@ struct PropSetHandle {
     }
 };
 
-struct PolicyHandle {
-    IPolicyConfigClient* obj = nullptr;
-
-    ~PolicyHandle()
-    {
-        if (obj)
-            obj->Release();
-    }
-    bool open()
-    {
-        if (obj)
-            return true;
-        IPolicyConfigClient* p = nullptr;
-        if (FAILED(CoCreateInstance(kClsidPolicyConfig, nullptr, CLSCTX_INPROC_SERVER,
-                                    __uuidof(IPolicyConfigClient), (void**)&p)) || !p)
-            return false;
-        obj = p;
-        return true;
-    }
-};
-
-static bool read_bool_prop(const PROPERTYKEY& primary, const PROPERTYKEY& legacy, bool* value)
+// Realtek keeps these two in the properties of the microphone.
+static bool read_bool_prop(const std::wstring& mic, const PROPERTYKEY& primary, const PROPERTYKEY& legacy, bool* value)
 {
-    if (!value || g_mic_id.empty())
+    const auto policy = policy_config();
+    if (mic.empty() || !policy)
         return false;
-    PolicyHandle policy;
-    if (!policy.open())
-        return false;
-    const PROPERTYKEY* keys[2] = { &primary, &legacy };
-    for (int k = 0; k < 2; k++) {
+    for (const PROPERTYKEY* key : { &primary, &legacy }) {
         PROPVARIANT pv;
         PropVariantInit(&pv);
-        HRESULT hr = policy.obj->GetPropertyValue(g_mic_id.c_str(), 1, keys[k], &pv);
-        if (SUCCEEDED(hr)) {
-            bool ok = false;
-            bool v = false;
-            if (pv.vt == VT_UI4) { v = pv.ulVal != 0; ok = true; }
-            else if (pv.vt == VT_I4) { v = pv.lVal != 0; ok = true; }
-            else if (pv.vt == VT_BOOL) { v = pv.boolVal != VARIANT_FALSE; ok = true; }
-            PropVariantClear(&pv);
-            if (ok) {
-                *value = v;
-                return true;
-            }
-        } else {
-            PropVariantClear(&pv);
-        }
+        const bool ok = SUCCEEDED(policy->GetPropertyValue(mic.c_str(), 1, key, &pv)) && (pv.vt == VT_UI4 || pv.vt == VT_I4 || pv.vt == VT_BOOL);
+        if (ok)
+            *value = pv.vt == VT_BOOL ? pv.boolVal != VARIANT_FALSE : pv.ulVal != 0;
+        PropVariantClear(&pv);
+        if (ok)
+            return true;
     }
     return false;
 }
 
-static void touch_sysfx_notification()
+static bool write_bool_prop(const std::wstring& mic, const PROPERTYKEY& primary, const PROPERTYKEY& legacy, bool value)
 {
-    if (g_mic_id.empty())
-        return;
-    PolicyHandle policy;
-    if (!policy.open())
-        return;
-    PROPVARIANT pv;
-    PropVariantInit(&pv);
-    if (SUCCEEDED(policy.obj->GetPropertyValue(g_mic_id.c_str(), 1, &kPkeyDisableSysFx, &pv)) &&
-        (pv.vt == VT_UI4 || pv.vt == VT_I4)) {
-        ULONG val = (pv.vt == VT_UI4) ? pv.ulVal : (ULONG)pv.lVal;
-        PropVariantClear(&pv);
-        PROPVARIANT set;
-        PropVariantInit(&set);
-        set.vt = VT_UI4;
-        set.ulVal = val;
-        policy.obj->SetPropertyValue(g_mic_id.c_str(), 1, &kPkeyDisableSysFx, &set);
-    } else {
-        PropVariantClear(&pv);
-    }
-}
-
-static bool write_bool_prop(const PROPERTYKEY& primary, const PROPERTYKEY& legacy, bool value)
-{
-    if (g_mic_id.empty())
-        return false;
-    PolicyHandle policy;
-    if (!policy.open())
+    const auto policy = policy_config();
+    if (mic.empty() || !policy)
         return false;
     PROPVARIANT pv;
     PropVariantInit(&pv);
     pv.vt = VT_UI4;
     pv.ulVal = value ? 1u : 0u;
-    HRESULT hr = policy.obj->SetPropertyValue(g_mic_id.c_str(), 1, &primary, &pv);
-    if (FAILED(hr))
-        hr = policy.obj->SetPropertyValue(g_mic_id.c_str(), 1, &legacy, &pv);
-    if (SUCCEEDED(hr))
-        touch_sysfx_notification();
-    return SUCCEEDED(hr);
-}
-
-struct BoostNode {
-    IPart* part = nullptr;
-    float min_db = 0.0f;
-    float max_db = 0.0f;
-    float step_db = 1.0f;
-    float left_db = 0.0f;
-    float right_db = 0.0f;
-    int channels = 1;
-
-    ~BoostNode()
-    {
-        if (part)
-            part->Release();
+    if (FAILED(policy->SetPropertyValue(mic.c_str(), 1, &primary, &pv)) && FAILED(policy->SetPropertyValue(mic.c_str(), 1, &legacy, &pv)))
+        return false;
+    // Writing this one again, with the same value, makes the driver read the others.
+    PROPVARIANT now;
+    PropVariantInit(&now);
+    if (SUCCEEDED(policy->GetPropertyValue(mic.c_str(), 1, &kPkeyDisableSysFx, &now)) && (now.vt == VT_UI4 || now.vt == VT_I4)) {
+        now.vt = VT_UI4;
+        policy->SetPropertyValue(mic.c_str(), 1, &kPkeyDisableSysFx, &now);
     }
-};
-
-static bool open_boost_node(IMMDevice* device, BoostNode* node)
-{
-    if (!device || !node)
-        return false;
-    IDeviceTopology* ep_topo = nullptr;
-    if (FAILED(device->Activate(__uuidof(IDeviceTopology), CLSCTX_INPROC_SERVER, nullptr,
-                                (void**)&ep_topo)) || !ep_topo)
-        return false;
-    IConnector* ep_conn = nullptr;
-    if (FAILED(ep_topo->GetConnector(0, &ep_conn)) || !ep_conn) {
-        ep_topo->Release();
-        return false;
-    }
-    IConnector* hw_conn = nullptr;
-    HRESULT hr = ep_conn->GetConnectedTo(&hw_conn);
-    ep_conn->Release();
-    ep_topo->Release();
-    if (FAILED(hr) || !hw_conn)
-        return false;
-    IPart* hw_part = nullptr;
-    hr = hw_conn->QueryInterface(__uuidof(IPart), (void**)&hw_part);
-    hw_conn->Release();
-    if (FAILED(hr) || !hw_part)
-        return false;
-    IDeviceTopology* filter_topo = nullptr;
-    hr = hw_part->GetTopologyObject(&filter_topo);
-    hw_part->Release();
-    if (FAILED(hr) || !filter_topo)
-        return false;
-
-    UINT count = 0;
-    filter_topo->GetSubunitCount(&count);
-    for (UINT i = 0; i < count; i++) {
-        ISubunit* subunit = nullptr;
-        if (FAILED(filter_topo->GetSubunit(i, &subunit)) || !subunit)
-            continue;
-        IPart* sub = nullptr;
-        if (FAILED(subunit->QueryInterface(__uuidof(IPart), (void**)&sub)) || !sub) {
-            subunit->Release();
-            continue;
-        }
-        subunit->Release();
-        LPWSTR name = nullptr;
-        sub->GetName(&name);
-        std::wstring sname = name ? name : L"";
-        if (name)
-            CoTaskMemFree(name);
-        IAudioVolumeLevel* vol = nullptr;
-        if (FAILED(sub->Activate(CLSCTX_INPROC_SERVER, __uuidof(IAudioVolumeLevel), (void**)&vol)) || !vol) {
-            sub->Release();
-            continue;
-        }
-        UINT ch = 0;
-        vol->GetChannelCount(&ch);
-        float mn = 0.0f, mx = 0.0f, step = 0.0f;
-        if (ch > 0)
-            vol->GetLevelRange(0, &mn, &mx, &step);
-        bool boost_name = contains_ci(sname, L"Boost");
-        bool boost_range = (ch > 0 && mn >= -0.01f && mx >= 20.0f && step >= 5.0f);
-        if (boost_name || boost_range) {
-            node->part = sub;
-            node->min_db = mn;
-            node->max_db = mx;
-            node->step_db = step > 0.0f ? step : 1.0f;
-            node->channels = (int)ch;
-            if (ch > 0)
-                vol->GetLevel(0, &node->left_db);
-            node->right_db = node->left_db;
-            if (ch > 1)
-                vol->GetLevel(1, &node->right_db);
-            vol->Release();
-            filter_topo->Release();
-            return true;
-        }
-        vol->Release();
-        sub->Release();
-    }
-    filter_topo->Release();
-    return false;
-}
-
-static bool read_boost(IMMDevice* device, BoostNode* node)
-{
-    return open_boost_node(device, node);
-}
-
-bool rtk_audio_init()
-{
-    if (!g_com_ready) {
-        HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        if (hr == S_OK || hr == S_FALSE || hr == RPC_E_CHANGED_MODE)
-            g_com_ready = true;
-    }
-    find_realtek_mic_endpoint();
-    g_realtek_available = !g_mic_id.empty();
-    if (!g_realtek_available) {
-        PropSetHandle ps;
-        g_realtek_available = ps.open();
-    }
-    return g_realtek_available;
-}
-
-const std::string& rtk_mic_endpoint_id()
-{
-    return g_mic_id_utf8;
-}
-
-bool rtk_mic_read_volume(float* scalar, bool* muted)
-{
-    IMMDevice* dev = open_mic_device();
-    if (!dev)
-        return false;
-    IAudioEndpointVolume* vol = nullptr;
-    if (FAILED(dev->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_INPROC_SERVER, nullptr,
-                             (void**)&vol)) || !vol) {
-        dev->Release();
-        return false;
-    }
-    bool ok = false;
-    if (scalar)
-        ok = SUCCEEDED(vol->GetMasterVolumeLevelScalar(scalar));
-    if (muted) {
-        BOOL m = FALSE;
-        if (SUCCEEDED(vol->GetMute(&m))) {
-            *muted = m != FALSE;
-            ok = true;
-        }
-    }
-    vol->Release();
-    dev->Release();
-    return ok;
-}
-
-bool rtk_mic_set_volume(float scalar)
-{
-    IMMDevice* dev = open_mic_device();
-    if (!dev)
-        return false;
-    IAudioEndpointVolume* vol = nullptr;
-    if (FAILED(dev->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_INPROC_SERVER, nullptr,
-                             (void**)&vol)) || !vol) {
-        dev->Release();
-        return false;
-    }
-    if (scalar < 0.0f) scalar = 0.0f;
-    if (scalar > 1.0f) scalar = 1.0f;
-    HRESULT hr = vol->SetMasterVolumeLevelScalar(scalar, nullptr);
-    vol->Release();
-    dev->Release();
-    return SUCCEEDED(hr);
-}
-
-bool rtk_mic_set_muted(bool muted)
-{
-    IMMDevice* dev = open_mic_device();
-    if (!dev)
-        return false;
-    IAudioEndpointVolume* vol = nullptr;
-    if (FAILED(dev->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_INPROC_SERVER, nullptr,
-                             (void**)&vol)) || !vol) {
-        dev->Release();
-        return false;
-    }
-    HRESULT hr = vol->SetMute(muted ? TRUE : FALSE, nullptr);
-    vol->Release();
-    dev->Release();
-    return SUCCEEDED(hr);
-}
-
-bool rtk_mic_read_boost(float* db, float* min_db, float* max_db, float* step_db)
-{
-    IMMDevice* dev = open_mic_device();
-    if (!dev)
-        return false;
-    BoostNode node;
-    bool ok = read_boost(dev, &node);
-    if (ok) {
-        if (db) *db = node.left_db;
-        if (min_db) *min_db = node.min_db;
-        if (max_db) *max_db = node.max_db;
-        if (step_db) *step_db = node.step_db > 0.0f ? node.step_db : 1.0f;
-    }
-    dev->Release();
-    return ok;
-}
-
-bool rtk_mic_set_boost(float db)
-{
-    IMMDevice* dev = open_mic_device();
-    if (!dev)
-        return false;
-    BoostNode node;
-    if (!read_boost(dev, &node)) {
-        dev->Release();
-        return false;
-    }
-    if (db < node.min_db) db = node.min_db;
-    if (db > node.max_db) db = node.max_db;
-    IAudioVolumeLevel* vol = nullptr;
-    HRESULT hr = node.part->Activate(CLSCTX_INPROC_SERVER, __uuidof(IAudioVolumeLevel), (void**)&vol);
-    bool ok = false;
-    if (SUCCEEDED(hr) && vol) {
-        ok = SUCCEEDED(vol->SetLevel(0, db, nullptr));
-        if (ok && node.channels > 1)
-            vol->SetLevel(1, db, nullptr);
-        vol->Release();
-    }
-    dev->Release();
-    return ok;
-}
-
-bool rtk_mic_read_ns(bool* on)
-{
-    return read_bool_prop(kPkeyMicNs, kPkeyLegacyMicNs, on);
-}
-
-bool rtk_mic_set_ns(bool on)
-{
-    return write_bool_prop(kPkeyMicNs, kPkeyLegacyMicNs, on);
-}
-
-bool rtk_mic_read_aec(bool* on)
-{
-    return read_bool_prop(kPkeyMicAec, kPkeyLegacyMicAec, on);
-}
-
-bool rtk_mic_set_aec(bool on)
-{
-    return write_bool_prop(kPkeyMicAec, kPkeyLegacyMicAec, on);
-}
-
-static WAVEFORMATEXTENSIBLE make_extensible(int channels, int rate, int bits)
-{
-    WAVEFORMATEXTENSIBLE wfx;
-    memset(&wfx, 0, sizeof(wfx));
-    USHORT container_bits = bits > 16 ? 32 : 16;
-    wfx.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
-    wfx.Format.nChannels = (WORD)channels;
-    wfx.Format.nSamplesPerSec = (DWORD)rate;
-    wfx.Format.wBitsPerSample = container_bits;
-    wfx.Format.nBlockAlign = (WORD)(channels * (container_bits / 8));
-    wfx.Format.nAvgBytesPerSec = (DWORD)(rate * wfx.Format.nBlockAlign);
-    wfx.Format.cbSize = 22;
-    wfx.Samples.wValidBitsPerSample = (WORD)bits;
-    wfx.dwChannelMask = channels >= 2 ? 3u : 4u;
-    wfx.SubFormat = kSubtypePcm;
-    return wfx;
-}
-
-bool rtk_mic_get_format(RtkCaptureFormat* format)
-{
-    if (!format || g_mic_id.empty())
-        return false;
-    PolicyHandle policy;
-    if (!policy.open())
-        return false;
-    WAVEFORMATEX* p = nullptr;
-    HRESULT hr = policy.obj->GetDeviceFormat(g_mic_id.c_str(), 0, &p);
-    if (FAILED(hr) || !p)
-        return false;
-    format->channels = p->nChannels;
-    format->sample_rate = (int)p->nSamplesPerSec;
-    format->bits = p->wBitsPerSample;
-    if (p->cbSize >= 22 && p->wFormatTag == WAVE_FORMAT_EXTENSIBLE) {
-        WAVEFORMATEXTENSIBLE* wx = (WAVEFORMATEXTENSIBLE*)p;
-        if (wx->Samples.wValidBitsPerSample)
-            format->bits = wx->Samples.wValidBitsPerSample;
-    }
-    CoTaskMemFree(p);
+    PropVariantClear(&now);
     return true;
 }
 
-bool rtk_mic_set_format(const RtkCaptureFormat& format)
+void rtk_audio_init()
 {
-    if (g_mic_id.empty())
-        return false;
-    PolicyHandle policy;
-    if (!policy.open())
-        return false;
-    WAVEFORMATEXTENSIBLE wfx = make_extensible(format.channels, format.sample_rate, format.bits);
-    HRESULT hr = policy.obj->SetDeviceFormat(g_mic_id.c_str(), (WAVEFORMATEX*)&wfx, 0);
-    return SUCCEEDED(hr);
+    if (!g_com_ready) {
+        HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        g_com_ready = SUCCEEDED(hr) || hr == RPC_E_CHANGED_MODE;
+    }
 }
 
-bool rtk_mic_reset_format()
+bool rtk_mic_read_ns(const std::wstring& mic, bool* on)
 {
-    if (g_mic_id.empty())
-        return false;
-    PolicyHandle policy;
-    if (!policy.open())
-        return false;
-    WAVEFORMATEX* p = nullptr;
-    HRESULT hr = policy.obj->GetDeviceFormat(g_mic_id.c_str(), 1, &p);
-    if (FAILED(hr) || !p)
-        return false;
-    hr = policy.obj->SetDeviceFormat(g_mic_id.c_str(), p, 0);
-    CoTaskMemFree(p);
-    return SUCCEEDED(hr);
+    return read_bool_prop(mic, kPkeyMicNs, kPkeyLegacyMicNs, on);
 }
 
-void rtk_mic_list_formats(std::vector<RtkCaptureFormat>* formats)
+bool rtk_mic_set_ns(const std::wstring& mic, bool on)
 {
-    if (!formats)
-        return;
-    formats->clear();
-    IMMDevice* dev = open_mic_device();
-    if (dev) {
-        IAudioClient* client = nullptr;
-        if (SUCCEEDED(dev->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr,
-                                    (void**)&client)) && client) {
-            const int rates[] = { 44100, 48000, 96000, 192000 };
-            const int bits[] = { 16, 24 };
-            for (int rate : rates) {
-                for (int b : bits) {
-                    WAVEFORMATEXTENSIBLE wfx = make_extensible(2, rate, b);
-                    HRESULT hr = client->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE,
-                                                           (WAVEFORMATEX*)&wfx, nullptr);
-                    if (hr != S_OK && b == 24) {
-                        WAVEFORMATEXTENSIBLE packed = wfx;
-                        packed.Format.wBitsPerSample = 24;
-                        packed.Format.nBlockAlign = (WORD)(2 * 3);
-                        packed.Format.nAvgBytesPerSec = (DWORD)(rate * 6);
-                        hr = client->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE,
-                                                       (WAVEFORMATEX*)&packed, nullptr);
-                    }
-                    if (hr == S_OK) {
-                        RtkCaptureFormat f;
-                        f.sample_rate = rate;
-                        f.bits = b;
-                        f.channels = 2;
-                        formats->push_back(f);
-                    }
-                }
-            }
-            client->Release();
-        }
-        dev->Release();
-    }
-    if (formats->empty()) {
-        RtkCaptureFormat current;
-        if (rtk_mic_get_format(&current))
-            formats->push_back(current);
-        else {
-            RtkCaptureFormat f;
-            formats->push_back(f);
-        }
-    }
-    std::sort(formats->begin(), formats->end(), [](const RtkCaptureFormat& a, const RtkCaptureFormat& b) {
-        if (a.sample_rate != b.sample_rate)
-            return a.sample_rate < b.sample_rate;
-        return a.bits < b.bits;
-    });
-    formats->erase(std::unique(formats->begin(), formats->end(), [](const RtkCaptureFormat& a, const RtkCaptureFormat& b) {
-        return a.sample_rate == b.sample_rate && a.bits == b.bits && a.channels == b.channels;
-    }), formats->end());
+    return write_bool_prop(mic, kPkeyMicNs, kPkeyLegacyMicNs, on);
+}
+
+bool rtk_mic_read_aec(const std::wstring& mic, bool* on)
+{
+    return read_bool_prop(mic, kPkeyMicAec, kPkeyLegacyMicAec, on);
+}
+
+bool rtk_mic_set_aec(const std::wstring& mic, bool on)
+{
+    return write_bool_prop(mic, kPkeyMicAec, kPkeyLegacyMicAec, on);
 }
 
 static const wchar_t* kRealtekRegKey = L"Software\\Realtek\\Audio\\RtkAudUService\\General";
@@ -1015,19 +455,7 @@ static unsigned default_mask_for_widget(unsigned widget)
     }
 }
 
-static unsigned role_from_hda_device(unsigned dev)
-{
-    switch (dev) {
-    case 0: return 4;   // Line Out (front speakers)
-    case 1: return 4;   // Speaker
-    case 2: return 2;   // Headphone
-    case 8: return 0;   // Line In
-    case 10: return 1;  // Mic In
-    default: return 0xFF;
-    }
-}
-
-bool rtk_get_jack_pins(std::vector<RtkJackPin>* pins)
+bool rtk_get_jack_pins(std::vector<Jack>* pins)
 {
     if (!pins)
         return false;
@@ -1079,7 +507,7 @@ bool rtk_get_jack_pins(std::vector<RtkJackPin>* pins)
             if (role > 7)
                 continue;
         }
-        RtkJackPin pin;
+        Jack pin;
         pin.widget = rc.widget;
         pin.front = front;
         pin.role = role;
@@ -1102,10 +530,10 @@ bool rtk_get_jack_pins(std::vector<RtkJackPin>* pins)
                 continue;
             unsigned role = override_role(cj.widget);
             if (role > 7)
-                role = cj.def_device <= 7 ? cj.def_device : role_from_hda_device(cj.def_device);
+                role = role_from_hda_device(cj.def_device);
             if (role > 7)
                 continue;
-            RtkJackPin pin;
+            Jack pin;
             pin.widget = cj.widget;
             pin.located = false;
             pin.role = role;
@@ -1115,7 +543,7 @@ bool rtk_get_jack_pins(std::vector<RtkJackPin>* pins)
             pins->push_back(pin);
         }
     }
-    std::sort(pins->begin(), pins->end(), [](const RtkJackPin& a, const RtkJackPin& b) {
+    std::sort(pins->begin(), pins->end(), [](const Jack& a, const Jack& b) {
         if (a.front != b.front)
             return !a.front;
         if (a.color != b.color)

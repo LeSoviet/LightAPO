@@ -5,8 +5,9 @@
 #include <string>
 #include <vector>
 
+#include "audio_devices.h"
 #include "config_format.h"
-#include "rtk_audio.h"
+#include "microphone.h"
 #include "ui_kit.h"
 
 // State and actions of the main window, shared by its pages. They live in eq_gui.cpp.
@@ -111,35 +112,44 @@ void toggle_recording_pause();
 void set_rec_source(int source);
 void set_rec_auto_level(bool on);
 void set_rec_gain(bool mic, double db);
+extern std::wstring g_rec_mic;      // id of the microphone to record, empty for the one of Windows
+void set_rec_microphone(const std::wstring& id);
 void open_recordings();
 void open_recordings_folder();
 
 // Microphone and connectors
 struct MicState {
-    bool available = false;
+    std::vector<MicDevice> devices; // the ones ready to use
+    int chosen = -1;                 // the one that the page shows
     float volume = 1.0f;
     bool muted = false;
     bool boost_ok = false;
     float boost = 0.0f, boost_min = 0.0f, boost_max = 30.0f, boost_step = 10.0f;
-    bool ns_ok = false, ns = false, aec_ok = false, aec = false;
+    bool agc_ok = false, agc = false, ns_ok = false, ns = false, aec_ok = false, aec = false;
     bool format_ok = false;
-    RtkCaptureFormat format;
-    std::vector<RtkCaptureFormat> formats;
+    MicFormat format;
+    std::vector<MicFormat> formats;
 };
 extern MicState g_mic;
+extern float g_mic_level;            // while its page is on screen
+void choose_microphone(int index);
 void set_mic_volume(double percent);
 void toggle_mic_mute();
 void set_mic_boost(double db);
+void toggle_mic_agc();
 void toggle_mic_noise();
 void toggle_mic_echo();
 void set_mic_format(int index);
 void reset_mic_format();
-std::string mic_format_label(const RtkCaptureFormat& f);
+std::string mic_format_label(const MicFormat& f);
 
 extern bool g_realtek_detected;
 extern bool g_front_popup_disabled;
 extern bool g_inputs_separate;
-extern std::vector<RtkJackPin> g_jacks;
+extern std::vector<SoundCard> g_cards;
+extern int g_card;                  // the one that the page shows
+bool card_is_realtek();
+void choose_card(int index);
 void toggle_front_popup();
 void toggle_inputs_separate();
 void set_jack_role(int index, unsigned role);

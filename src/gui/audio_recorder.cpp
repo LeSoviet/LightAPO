@@ -189,7 +189,8 @@ struct WasapiCapture {
         if (format) { CoTaskMemFree(format); format = nullptr; }
     }
 
-    bool open(bool use_loopback, std::string* err)
+    // id: the microphone to open. Empty, or not connected, means the default of Windows.
+    bool open(bool use_loopback, std::string* err, const std::wstring& id = L"")
     {
         loopback = use_loopback;
         HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
@@ -198,7 +199,14 @@ struct WasapiCapture {
             *err = "Could not access audio devices";
             return false;
         }
-        hr = enumerator->GetDefaultAudioEndpoint(loopback ? eRender : eCapture, eConsole, &device);
+        DWORD state = 0;
+        if (!id.empty() && SUCCEEDED(enumerator->GetDevice(id.c_str(), &device)) &&
+            (FAILED(device->GetState(&state)) || state != DEVICE_STATE_ACTIVE)) {
+            device->Release();
+            device = nullptr;
+        }
+        if (!device)
+            hr = enumerator->GetDefaultAudioEndpoint(loopback ? eRender : eCapture, eConsole, &device);
         if (FAILED(hr) || !device) {
             *err = loopback ? "No playback device found" : "No microphone device found";
             return false;
@@ -546,7 +554,7 @@ static std::string mf_init_error(const char* stage, HRESULT hr)
     return buf;
 }
 
-static void record_thread(int source)
+static void record_thread(int source, std::wstring mic_id)
 {
     std::string err;
     HRESULT com_hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -577,7 +585,7 @@ static void record_thread(int source)
         err = buf;
         ok = false;
     }
-    if (ok && use_mic && !mic.open(false, &err))
+    if (ok && use_mic && !mic.open(false, &err, mic_id))
         ok = false;
     if (ok && use_stereo && !stereo.open(&err))
         ok = false;
@@ -849,7 +857,7 @@ static void record_thread(int source)
     g_recording.store(false);
 }
 
-bool recorder_start(int source, bool auto_level)
+bool recorder_start(int source, bool auto_level, const std::wstring& mic_id)
 {
     if (g_recording.load())
         return false;
@@ -872,7 +880,7 @@ bool recorder_start(int source, bool auto_level)
         set_error("Could not initialize recorder");
         return false;
     }
-    g_thread = std::thread(record_thread, source);
+    g_thread = std::thread(record_thread, source, mic_id);
     DWORD wr = WaitForSingleObject(g_init_event, 5000);
     CloseHandle(g_init_event);
     g_init_event = nullptr;

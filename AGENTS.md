@@ -49,8 +49,9 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 - `src/common/app_identity.h` - window class, mutex and registry key; `LIGHTAPO_TEST_INSTANCE` gives the UI test copy its own.
 - `src/gui/mixer_logic.h` - pan, fader and solo rules without Windows calls; covered by `test_engine`.
 - `src/gui/audio_recorder.cpp/.h` - WASAPI microphone capture, flat pre-EQ tap for stereo mix, loopback fallback, resampling, mixing, pause/resume, auto-level/limiter and MP3 encoding.
-- `src/gui/rtk_audio.cpp/.h` - Realtek COM/Core Audio backend (popup toggle, mic controls, jack retasking, recording mode).
-- `src/gui/audio_devices.*` - Core Audio code that works with any driver.
+- `src/gui/rtk_audio.cpp/.h` - what only the Realtek driver offers (front panel question, separate inputs, use of each connector, noise and echo of the microphone).
+- `src/gui/audio_devices.*`, `src/gui/microphone.*` - Core Audio code that works with any driver: lists of microphones and sound cards, their connectors, volume, boost, automatic gain, format and level. Ask each device what it offers; never keep a list of brands.
+- `src/gui/connectors.h` - what a connector is and how to place the ones that the Realtek driver does not place; covered by `test_engine`.
 - `src/tests/fake_audio.cpp` - made-up sound card, recorder and apps for `LightAPOTest.exe`. Whatever the four real audio files gain, it needs too.
 - `src/setup/setup.cpp` - self-contained setup executable: embeds payload as RCDATA, extracts to temp, runs `install.ps1`, installs `Uninstall.exe` and uninstall registry entry, self-elevates via `ShellExecuteEx`.
 - `resources/` - app icon, Win32 resource script, default config and bundled public profiles.

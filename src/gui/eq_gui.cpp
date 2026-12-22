@@ -62,9 +62,11 @@ enum {
     TIMER_UPDATE_POLL = 6,
     TIMER_CONFIG_WATCH = 7,
     TIMER_TIP = 8,
+    TIMER_DEVICES = 9,
     WM_UPDATE_RESULT = WM_APP + 11,
     WM_SHOW_EXISTING = WM_APP + 12,
-    WM_ACC_ACTIVATE = WM_APP + 13
+    WM_ACC_ACTIVATE = WM_APP + 13,
+    WM_DEVICES = WM_APP + 14
 };
 
 HWND g_main_hwnd = nullptr;
@@ -83,7 +85,10 @@ MicState g_mic;
 bool g_realtek_detected = false;
 bool g_front_popup_disabled = false;
 bool g_inputs_separate = false;
-std::vector<RtkJackPin> g_jacks;
+std::vector<SoundCard> g_cards;
+int g_card = 0;
+float g_mic_level = 0.0f;
+std::wstring g_rec_mic;
 
 static char g_status[256] = "";
 static ULONGLONG g_status_until = 0;
@@ -936,6 +941,7 @@ static void load_settings()
     g_spectrum = reg_get_dword(L"Spectrum", 1) != 0;
     g_rec_mic_db = saved_tenths(L"RecorderMicDb") / 10.0f;
     g_rec_pc_db = saved_tenths(L"RecorderStereoDb") / 10.0f;
+    g_rec_mic = reg_get_string(L"RecorderMicrophone");
     g_update_auto = reg_get_dword(L"UpdateCheckEnabled", 1) != 0;
     g_update_latest = wide_to_utf8(reg_get_string(L"UpdateLatestVersion"));
     g_update_url = wide_to_utf8(reg_get_string(L"UpdateLatestUrl"));
@@ -1090,38 +1096,57 @@ void toggle_setting(int setting)
 
 // ---- Microphone ----
 
-std::string mic_format_label(const RtkCaptureFormat& f)
+std::string mic_format_label(const MicFormat& f)
 {
     return format_text("%.4g kHz, %d-bit", f.sample_rate / 1000.0, f.bits);
-}
-
-static bool mic_format_same(const RtkCaptureFormat& a, const RtkCaptureFormat& b)
-{
-    return a.sample_rate == b.sample_rate && a.bits == b.bits && a.channels == b.channels;
 }
 
 static void refresh_microphone()
 {
     MicState m;
-    m.available = rtk_audio_init() && !rtk_mic_endpoint_id().empty();
-    if (m.available) {
-        m.volume = g_mic.volume;
-        m.muted = g_mic.muted;
-        rtk_mic_read_volume(&m.volume, &m.muted);
-        m.boost_ok = rtk_mic_read_boost(&m.boost, &m.boost_min, &m.boost_max, &m.boost_step);
-        m.ns_ok = rtk_mic_read_ns(&m.ns);
-        m.aec_ok = rtk_mic_read_aec(&m.aec);
-        m.format_ok = rtk_mic_get_format(&m.format);
-        rtk_mic_list_formats(&m.formats);
-        const auto same = [&](const RtkCaptureFormat& f) { return mic_format_same(f, m.format); };
-        if (m.format_ok && std::none_of(m.formats.begin(), m.formats.end(), same)) {
-            m.formats.push_back(m.format);
-            std::sort(m.formats.begin(), m.formats.end(), [](const RtkCaptureFormat& a, const RtkCaptureFormat& b) {
-                return a.sample_rate != b.sample_rate ? a.sample_rate < b.sample_rate : a.bits < b.bits;
-            });
-        }
+    m.devices = microphones();
+    for (size_t i = 0; i < m.devices.size(); i++)
+        if (m.devices[i].id == mic_selected())
+            m.chosen = (int)i;
+    for (size_t i = 0; i < m.devices.size() && m.chosen < 0; i++)
+        if (m.devices[i].is_default)
+            m.chosen = (int)i;
+    if (m.chosen < 0 && !m.devices.empty())
+        m.chosen = 0;
+    mic_select(m.chosen < 0 ? L"" : m.devices[m.chosen].id);
+    if (m.chosen >= 0) {
+        mic_read_volume(&m.volume, &m.muted);
+        m.boost_ok = mic_read_boost(&m.boost, &m.boost_min, &m.boost_max, &m.boost_step);
+        m.agc_ok = mic_read_agc(&m.agc);
+        m.ns_ok = rtk_mic_read_ns(mic_selected(), &m.ns);
+        m.aec_ok = rtk_mic_read_aec(mic_selected(), &m.aec);
+        m.format_ok = mic_get_format(&m.format);
+        m.formats = mic_formats();
     }
     g_mic = m;
+}
+
+void choose_microphone(int index)
+{
+    mic_select(g_mic.devices[index].id);
+    refresh_microphone();
+    repaint();
+}
+
+// Listens only while the page with the level is on screen.
+static void update_mic_level(HWND hwnd)
+{
+    if (g_page != PAGE_MICROPHONE || g_mic.chosen < 0 || !IsWindowVisible(hwnd) || IsIconic(hwnd)) {
+        mic_level_stop();
+        g_mic_level = 0.0f;
+        return;
+    }
+    mic_level_start();
+    const float now = std::max(mic_level(), g_mic_level * 0.85f), shown = now < 0.0005f ? 0.0f : now;
+    if (shown != g_mic_level) {
+        g_mic_level = shown;
+        invalidate_logical(hwnd, 240, 145, 1092, 189);
+    }
 }
 
 static void microphone_changed(bool ok, const char* error)
@@ -1136,53 +1161,94 @@ static void microphone_changed(bool ok, const char* error)
 void set_mic_volume(double percent)
 {
     const float v = (float)clamp_d(percent / 100.0, 0.0, 1.0);
-    if (g_mic.available && rtk_mic_set_volume(v))
+    if (mic_set_volume(v))
         g_mic.volume = v;
     repaint();
 }
 
 void toggle_mic_mute()
 {
-    microphone_changed(rtk_mic_set_muted(!g_mic.muted), "The microphone could not be muted");
+    microphone_changed(mic_set_muted(!g_mic.muted), "The microphone could not be muted");
 }
 
 void set_mic_boost(double db)
 {
-    microphone_changed(rtk_mic_set_boost((float)db), "The boost could not be changed");
+    microphone_changed(mic_set_boost((float)db), "The boost could not be changed");
+}
+
+void toggle_mic_agc()
+{
+    microphone_changed(mic_set_agc(!g_mic.agc), "Automatic gain could not be changed");
 }
 
 void toggle_mic_noise()
 {
-    microphone_changed(rtk_mic_set_ns(!g_mic.ns), "Noise suppression could not be changed");
+    microphone_changed(rtk_mic_set_ns(mic_selected(), !g_mic.ns), "Noise suppression could not be changed");
 }
 
 void toggle_mic_echo()
 {
-    microphone_changed(rtk_mic_set_aec(!g_mic.aec), "Echo cancellation could not be changed");
+    microphone_changed(rtk_mic_set_aec(mic_selected(), !g_mic.aec), "Echo cancellation could not be changed");
 }
 
 void set_mic_format(int index)
 {
     if (index >= 0 && index < (int)g_mic.formats.size())
-        microphone_changed(rtk_mic_set_format(g_mic.formats[index]), "The format could not be changed");
+        microphone_changed(mic_set_format(g_mic.formats[index]), "The format could not be changed");
 }
 
 void reset_mic_format()
 {
-    microphone_changed(rtk_mic_reset_format(), "The format could not be changed");
+    microphone_changed(mic_reset_format(), "The format could not be changed");
 }
 
 // ---- Connectors ----
 
+static bool is_realtek(const SoundCard& card)
+{
+    return g_realtek_detected && card.name.find("Realtek") != std::string::npos;
+}
+
+bool card_is_realtek()
+{
+    return g_card < (int)g_cards.size() && is_realtek(g_cards[g_card]);
+}
+
 static void refresh_connectors()
 {
-    g_jacks.clear();
+    const std::string shown = g_card < (int)g_cards.size() ? g_cards[g_card].name : "";
     g_inputs_separate = g_front_popup_disabled = false;
-    if (!g_realtek_detected)
-        return;
-    g_front_popup_disabled = rtk_popup_disabled();
-    rtk_get_recording_separate(&g_inputs_separate);
-    rtk_get_jack_pins(&g_jacks);
+    g_cards = sound_cards();
+    g_card = -1;
+    int best = -1;
+    for (int i = 0; i < (int)g_cards.size(); i++) {
+        SoundCard& card = g_cards[i];
+        if (is_realtek(card)) {
+            std::vector<Jack> pins;
+            if (rtk_get_jack_pins(&pins)) {
+                place_connectors(pins, card.connectors);
+                card.connectors = pins;
+            }
+            g_front_popup_disabled = rtk_popup_disabled();
+            rtk_get_recording_separate(&g_inputs_separate);
+        }
+        // First the card with something to change, then one with connectors, then the one in use.
+        const int value = (is_realtek(card) && !card.connectors.empty() ? 4 : 0) + (!card.connectors.empty() ? 2 : 0) + (card.is_default ? 1 : 0);
+        if (value > best) {
+            best = value;
+            g_card = i;
+        }
+    }
+    for (int i = 0; i < (int)g_cards.size(); i++)
+        if (g_cards[i].name == shown)
+            g_card = i;
+    g_card = std::max(0, g_card);
+}
+
+void choose_card(int index)
+{
+    g_card = index;
+    repaint();
 }
 
 static void connectors_changed(bool ok)
@@ -1205,8 +1271,7 @@ void toggle_inputs_separate()
 
 void set_jack_role(int index, unsigned role)
 {
-    if (index >= 0 && index < (int)g_jacks.size())
-        connectors_changed(rtk_retask_jack(g_jacks[index].widget, role));
+    connectors_changed(rtk_retask_jack(g_cards[g_card].connectors[index].widget, role));
 }
 
 // ---- Updates ----
@@ -1444,9 +1509,9 @@ static DiagnosticsSnapshot collect_diagnostics_snapshot()
     s.realtek_detected = g_realtek_detected;
     s.driver_name = g_driver_name;
     s.driver_version = g_driver_version;
-    s.mic_available = g_mic.available;
+    s.mic_available = g_mic.chosen >= 0;
     s.realtek_popup_disabled = g_realtek_detected ? rtk_popup_disabled() : false;
-    s.connector_count = (int)g_jacks.size();
+    s.connector_count = g_card < (int)g_cards.size() ? (int)g_cards[g_card].connectors.size() : 0;
     s.pin_config_present = rtk_pin_config_present();
     s.mic_format_ok = g_mic.format_ok;
     s.mic_sample_rate = g_mic.format.sample_rate;
@@ -1520,7 +1585,7 @@ void toggle_recording()
     } else {
         g_rec_level[0] = g_rec_level[1] = g_rec_mic_level = 0.0f;
         recorder_set_manual_gains(g_rec_mic_db, g_rec_pc_db);
-        if (recorder_start(g_rec_source, g_rec_auto_level)) {
+        if (recorder_start(g_rec_source, g_rec_auto_level, g_rec_mic)) {
             g_rec_ui_active = true;
         } else {
             std::string err = recorder_last_error();
@@ -1556,6 +1621,13 @@ void set_rec_source(int source)
         return;
     g_rec_source = source;
     reg_set_dword(L"RecorderSource", (DWORD)source);
+    repaint();
+}
+
+void set_rec_microphone(const std::wstring& id)
+{
+    g_rec_mic = id;
+    reg_set_string(L"RecorderMicrophone", id);
     repaint();
 }
 
@@ -2040,14 +2112,20 @@ static void focus_control(HWND hwnd, int id)
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
+// What the page on screen shows of the sound devices.
+static void refresh_devices()
+{
+    if (g_page == PAGE_MICROPHONE || g_page == PAGE_RECORDING)
+        refresh_microphone();
+    if (g_page == PAGE_CONNECTORS)
+        refresh_connectors();
+}
+
 void show_page(int page)
 {
     const int from = g_page;
     g_page = page;
-    if (page == PAGE_MICROPHONE)
-        refresh_microphone();
-    if (page == PAGE_CONNECTORS)
-        refresh_connectors();
+    refresh_devices();
     if (page != PAGE_MAIN && from == PAGE_MAIN) {
         refresh_settings_cache();
         maybe_auto_update_check(g_main_hwnd);
@@ -2455,6 +2533,7 @@ static void handle_timer(HWND hwnd, WPARAM id)
         acc_sync();
         update_meters(hwnd);
         update_spectrum(hwnd);
+        update_mic_level(hwnd);
         if (g_mixer_open && g_page == PAGE_MAIN && IsWindowVisible(hwnd) && !IsIconic(hwnd))
             mixer_update_levels(hwnd, recorder_top() + kRecorderH + 8);
         if (g_status[0] && GetTickCount64() >= g_status_until) {
@@ -2464,6 +2543,11 @@ static void handle_timer(HWND hwnd, WPARAM id)
         break;
     case TIMER_RECORDER:
         update_recorder(hwnd);
+        break;
+    case TIMER_DEVICES:
+        KillTimer(hwnd, id);
+        refresh_devices();
+        InvalidateRect(hwnd, nullptr, FALSE);
         break;
     case TIMER_UPDATE_START:
         KillTimer(hwnd, id);
@@ -2545,10 +2629,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_ACTIVATE:
         if (LOWORD(wp) != WA_INACTIVE) {
             refresh_settings_cache();
-            if (g_page == PAGE_CONNECTORS)
-                refresh_connectors();
-            if (g_page == PAGE_MICROPHONE)
-                refresh_microphone();
+            refresh_devices();
             if (g_page != PAGE_MAIN)
                 InvalidateRect(hwnd, nullptr, FALSE);
         }
@@ -2563,6 +2644,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                          focused_control, [] { return g_scale; } });
         open_meter_shared();
         output_volume(&g_out.volume);
+        watch_devices(hwnd, WM_DEVICES);
         add_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
         set_ui_timers(hwnd, false);
         SetTimer(hwnd, TIMER_UPDATE_START, 4500, nullptr);
@@ -2579,6 +2661,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_ACC_ACTIVATE:
         activate_control(hwnd, (int)wp);
+        return 0;
+
+    case WM_DEVICES: // several arrive together
+        SetTimer(hwnd, TIMER_DEVICES, 300, nullptr);
         return 0;
 
     case WM_SETFOCUS:
@@ -2737,6 +2823,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         recorder_stop();
         mixer_shutdown();
         spectrum_stop();
+        mic_level_stop();
         for (UINT_PTR id : { TIMER_METER, TIMER_RECORDER, TIMER_UPDATE_START, TIMER_UPDATE_POLL, TIMER_CONFIG_WATCH })
             KillTimer(hwnd, id);
         close_meter_shared();

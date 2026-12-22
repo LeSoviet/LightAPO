@@ -2,6 +2,16 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - redesign stage 8: microphone, connectors and other drivers
+
+- Branch `redesign/08-devices`. The Microphone and Connectors pages have a list of devices. Before, the microphone page only looked for Realtek.
+- New `src/gui/microphone.*` (any driver) and `src/gui/connectors.h`; `rtk_audio.*` keeps only what depends on Realtek. New rows: Level and Automatic gain. The recorder can use a microphone other than the default one.
+- Connectors of any brand come from Windows (place, color, plugged in). They can be changed only with Realtek; the page says why when there is none (USB, Bluetooth, screen, virtual).
+- When the Realtek driver does not say where its connectors are, Windows does. The use of each one was also wrong in that case (see `fix/connector-use`).
+- The level opens the microphone while its page is on screen, in its own thread, and keeps nothing.
+- Verified with a read-only program on an ALC1220 board and a USB card: connectors, places and colors match the board. UI tests with made-up cards.
+- Not verified: changing the use of a connector, automatic gain and format on real devices; the level with a real microphone; noise and echo on cards that are not Realtek.
+
 ## 2026-12-22 - redesign stage 7: Spectrum
 
 - Branch `redesign/07-spectrum`. In `Advanced`, the sound that comes out of the equalizer is drawn behind the curve (input spectrum plus the curve). A button and a switch in Settings turn it off.

@@ -722,14 +722,6 @@ static class Program
         Check(!Find("auto-level").IsEnabled, "Auto level needs both sources");
         Click("source-both");
         Check(Until(() => Find("auto-level").IsEnabled && State("source-both") == ToggleState.On), "choosing Both allows Auto level");
-        OpenPage("microphone");
-        Find("mic-volume").Patterns.RangeValue.Pattern.SetValue(50);
-        Check(Until(() => Value("mic-volume") == 50), "the microphone volume changes");
-        Click("mic-mute");
-        Click("mic-boost-2");
-        Click("mic-echo");
-        Check(Until(() => State("mic-mute") == ToggleState.On && State("mic-boost-2") == ToggleState.On && State("mic-echo") == ToggleState.On),
-              "mute, boost and echo cancellation change");
         void Choose(string id, int down) // opens a menu and moves inside it with the keyboard
         {
             Find(id).Patterns.Invoke.Pattern.Invoke();
@@ -738,10 +730,31 @@ static class Program
                 Press(0x28);
             Press(0x0D);
         }
+        Choose("rec-device", 3);
+        Check(Until(() => Find("rec-device").Name.Contains("USB")), "another microphone is chosen to record");
+        OpenPage("microphone");
+        Check(Find("mic-device").Name.Contains("Realtek"), "it starts with the default microphone");
+        Find("mic-volume").Patterns.RangeValue.Pattern.SetValue(50);
+        Check(Until(() => Value("mic-volume") == 50), "the microphone volume changes");
+        Click("mic-mute");
+        Click("mic-boost-2");
+        Click("mic-echo");
+        Check(Until(() => State("mic-mute") == ToggleState.On && State("mic-boost-2") == ToggleState.On && State("mic-echo") == ToggleState.On),
+              "mute, boost and echo cancellation change");
         string format = Find("mic-format").Name;
         Choose("mic-format", 1);
         Check(Until(() => Find("mic-format").Name != format), "the microphone format changes");
+        Choose("mic-device", 2);
+        Check(Until(() => window.FindFirstChild("mic-agc") != null && window.FindFirstChild("mic-boost-2") == null && Value("mic-volume") == 80),
+              "another microphone shows what it offers");
+        Click("mic-agc");
+        Check(Until(() => State("mic-agc") == ToggleState.On), "automatic gain turns on");
         OpenPage("connectors");
+        Check(Find("card").Name.Contains("Realtek"), "it starts with the card that has connectors");
+        Choose("card", 1);
+        Check(Until(() => window.FindFirstChild("connector-1") == null), "a USB device has no connectors");
+        Choose("card", 2);
+        Until(() => window.FindFirstChild("connector-5") != null);
         string jack = Find("connector-5").Name;
         Choose("connector-5", 3);
         Check(Until(() => Find("connector-5").Name != jack), "a connector gets another use");

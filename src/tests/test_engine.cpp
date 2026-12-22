@@ -15,6 +15,7 @@
 #include "preset_utils.h"
 #include "presets_logic.h"
 #include "update_check.h"
+#include "connectors.h"
 #include "mixer_logic.h"
 #include "spectrum_logic.h"
 #include "diagnostics_logic.h"
@@ -1387,6 +1388,46 @@ static void run_spectrum_checks()
     check(s.empty(), "silence leaves nothing to draw", 0.0);
 }
 
+static Jack make_jack(unsigned widget, bool located, bool front, unsigned role, unsigned color = 0)
+{
+    Jack j;
+    j.widget = widget;
+    j.located = located;
+    j.front = front;
+    j.role = role;
+    j.color = color;
+    return j;
+}
+
+static void run_connector_checks()
+{
+    check(role_from_hda_device(0) == ROLE_SPEAKERS, "a line output is for speakers, not a line input", role_from_hda_device(0));
+    check(role_from_hda_device(4) == ROLE_UNKNOWN, "a digital output is not a connector for speakers", role_from_hda_device(4));
+    check(role_from_hda_device(10) == ROLE_MICROPHONE && role_from_hda_device(2) == ROLE_HEADPHONES && role_from_hda_device(8) == ROLE_LINE_IN,
+          "the other uses match the standard", 0);
+    check(hda_color(0x00FF00) == 4 && hda_color(0xFF80C0) == 9 && hda_color(0x0000FF) == 3 && hda_color(0) == 0, "colors of Windows", hda_color(0xFF80C0));
+
+    // A board whose driver does not place its connectors, and what Windows says about it.
+    std::vector<Jack> pins = { make_jack(0x14, false, false, ROLE_SPEAKERS), make_jack(0x18, false, false, ROLE_MICROPHONE),
+                               make_jack(0x19, false, false, ROLE_MICROPHONE), make_jack(0x1B, false, false, ROLE_HEADPHONES) };
+    const std::vector<Jack> windows = { make_jack(0, true, true, ROLE_HEADPHONES, 4), make_jack(0, true, false, ROLE_SPEAKERS, 4),
+                                        make_jack(0, true, true, ROLE_MICROPHONE, 9) };
+    std::vector<Jack> placed = pins;
+    place_connectors(placed, windows);
+    check(placed[0].located && !placed[0].front && placed[0].color == 4, "the speakers are at the back", placed[0].front);
+    check(placed[3].located && placed[3].front && placed[3].color == 4, "the headphones are at the front", placed[3].front);
+    check(placed[2].located && placed[2].front && placed[2].color == 9, "the front microphone takes the place that Windows gives", placed[2].front);
+    check(placed[1].located && !placed[1].front, "the other microphone is at the back", placed[1].front);
+    check(placed[1].widget == 0x18 && placed[1].role == ROLE_MICROPHONE, "placing changes nothing else", placed[1].widget);
+
+    placed = pins;
+    place_connectors(placed, {});
+    check(std::none_of(placed.begin(), placed.end(), [](const Jack& j) { return j.located; }), "without help from Windows no place is made up", 0);
+    placed = { make_jack(0x14, true, true, ROLE_SPEAKERS, 3) };
+    place_connectors(placed, windows);
+    check(placed[0].front && placed[0].color == 3, "what the driver says wins", placed[0].color);
+}
+
 int main(int argc, char** argv)
 {
     run_checks();
@@ -1404,6 +1445,7 @@ int main(int argc, char** argv)
     run_mode_checks();
     run_loudness_checks();
     run_spectrum_checks();
+    run_connector_checks();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;
