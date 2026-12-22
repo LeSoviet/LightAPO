@@ -13,6 +13,9 @@ if ($VersionHeader -notmatch 'LIGHTAPO_VERSION_ANSI\s+"([^"]+)"') {
 $Version = $Matches[1]
 Write-Output "LightAPO ${Version}: build + package + local install"
 
+Get-Process LightAPO, LightEQ -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Sleep -Milliseconds 300
+
 & cmd /c "`"$(Join-Path $Root 'scripts\build.bat')`""
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 

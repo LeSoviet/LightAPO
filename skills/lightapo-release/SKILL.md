@@ -1,0 +1,44 @@
+---
+name: lightapo-release
+description: Prepare and publish a LightAPO release: bump version, build, test, package, update backup, install locally, commit, tag, push and publish GitHub release assets. Use when the user asks to compile/release/push LightAPO.
+---
+
+# LightAPO Release
+
+## Steps
+
+1. **Bump version** in `src/common/app_version.h` only:
+   - `LIGHTAPO_VERSION_MAJOR/MINOR/PATCH`
+   - `LIGHTAPO_VERSION_ANSI` (e.g. `"1.2.4"`)
+   - `LIGHTAPO_VERSION_WIDE` (e.g. `L"1.2.4"`)
+   The GUI title, setup VERSIONINFO and uninstall registry version all consume this header.
+2. **Build + test + package + local install**:
+   ```powershell
+   .\scripts\release-local.ps1 -BackupDir <backup-directory>
+   ```
+   This runs `scripts\build.bat`, `build\test_engine.exe`, creates `LightAPO-v<version>-win64.zip` and `LightAPO-Setup.exe` in the backup directory, syncs source/docs/build into it, and installs the exact build locally (accept UAC). The script verifies the installed executable hash matches the build.
+   - Use `-NoInstall` if local installation is not wanted.
+   - Without `-BackupDir`, package output goes to `dist/`.
+3. **Verify**:
+   - Installed executable matches `build\LightAPO.exe` hash.
+   - Window title shows `LightAPO v<version>`.
+   - Installed uninstaller version matches `<version>`.
+   - `git status` only contains intended release changes.
+4. **Commit, tag, publish** (only when explicitly requested):
+   ```powershell
+   git add -A
+   git commit -m "feat: ..."   # Conventional Commits, English, imperative, lowercase
+   git tag v<version>
+   git push origin main
+   git push origin v<version>
+   gh release create v<version> "<backup>\LightAPO-Setup.exe" "<backup>\LightAPO-v<version>-win64.zip" ^
+       --title "LightAPO v<version>" --notes "<release notes>"
+   ```
+5. Confirm `git status` is clean and release assets exist.
+
+## Pitfalls
+
+- Rebuilding without reinstalling leaves the previous version on the user's machine; always use `release-local.ps1` or rerun the setup.
+- Setup embeds `scripts\install.ps1`, `scripts\uninstall.ps1`, all bundled profiles and version resources at build time; edit/recompile in the right order.
+- Do not add personal presets to `resources\profiles`.
+- Do not put local user paths, backup drive paths or machine-specific directories in repo files or release notes.

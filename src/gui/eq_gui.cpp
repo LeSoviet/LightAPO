@@ -4386,6 +4386,99 @@ static void paint_connectors(HDC dc)
     }
 }
 
+static double header_band_db(double f)
+{
+    if (g_cfg.bands.empty())
+        return 0.0;
+    if (f <= g_cfg.bands.front().freq)
+        return g_cfg.bands.front().gain;
+    for (size_t i = 1; i < g_cfg.bands.size(); i++) {
+        double f0 = g_cfg.bands[i - 1].freq;
+        double f1 = g_cfg.bands[i].freq;
+        if (f <= f1) {
+            double base = f0 > 1.0 ? f0 : 1.0;
+            double denom = f1 / base;
+            if (denom < 1.01) denom = 1.01;
+            double t = std::log(f / base) / std::log(denom);
+            return g_cfg.bands[i - 1].gain +
+                   (g_cfg.bands[i].gain - g_cfg.bands[i - 1].gain) * t;
+        }
+    }
+    return g_cfg.bands.back().gain;
+}
+
+static double header_eq_db(double f)
+{
+    double db = g_cfg.preamp_db + header_band_db(f);
+    if (std::fabs(g_cfg.lowshelf_gain_db) > 0.001) {
+        double fc = g_cfg.lowshelf_fc > 20.0 ? g_cfg.lowshelf_fc : 20.0;
+        double ratio = f / fc;
+        db += g_cfg.lowshelf_gain_db / (1.0 + ratio * ratio);
+    }
+    return db;
+}
+
+static void draw_header_panel(HDC dc)
+{
+    draw_card_rect(dc, kCardX, kHeaderCardY, kTitleCardW, kHeaderCardH);
+    bool enabled = g_cfg.enabled;
+
+    if (g_status[0]) {
+        draw_text(dc, g_status, kCardX + 16, 12, kTitleCardW - 32, 15,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                  g_small_font, g_theme.text);
+    } else {
+        draw_text(dc, "EQ response", kCardX + 16, 12, 150, 15,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+        draw_text(dc, enabled ? "Active" : "Bypassed", kCardX + kTitleCardW - 100, 12, 84, 15,
+                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font,
+                  enabled ? g_theme.green : g_theme.text2);
+    }
+
+    const float l = (float)(kCardX + 16);
+    const float r = (float)(kCardX + kTitleCardW - 16);
+    const float t = 30.0f;
+    const float b = 55.0f;
+    const float mid = (t + b) * 0.5f;
+    const float half_h = (b - t) * 0.5f - 1.0f;
+    const int N = 96;
+    Gdiplus::PointF pts[N];
+    for (int i = 0; i < N; i++) {
+        double frac = (double)i / (double)(N - 1);
+        double f = 20.0 * std::pow(1000.0, frac);
+        double db = clamp_d(header_eq_db(f), -12.0, 12.0);
+        pts[i].X = l + (r - l) * (float)frac;
+        pts[i].Y = mid - (float)(db / 12.0) * half_h;
+    }
+
+    COLORREF curve_color = enabled ? g_theme.accent : g_theme.text2;
+    Gdiplus::Graphics g(dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    g.ScaleTransform(g_scale, g_scale);
+
+    // Single 0 dB reference line; no background grid.
+    Gdiplus::Pen zero_pen(gp(g_theme.card_border), 1.0f);
+    g.DrawLine(&zero_pen, l, mid, r, mid);
+
+    Gdiplus::GraphicsPath fill_path;
+    fill_path.AddLines(pts, N);
+    fill_path.AddLine(pts[N - 1], Gdiplus::PointF(pts[N - 1].X, b));
+    fill_path.AddLine(Gdiplus::PointF(pts[N - 1].X, b), Gdiplus::PointF(pts[0].X, b));
+    fill_path.CloseFigure();
+    Gdiplus::Color fill_color((BYTE)58, GetRValue(curve_color), GetGValue(curve_color), GetBValue(curve_color));
+    Gdiplus::SolidBrush fill_brush(fill_color);
+    g.FillPath(&fill_brush, &fill_path);
+
+    Gdiplus::GraphicsPath line_path;
+    line_path.AddLines(pts, N);
+    Gdiplus::Pen curve_pen(gp(curve_color), 2.0f);
+    curve_pen.SetStartCap(Gdiplus::LineCapRound);
+    curve_pen.SetEndCap(Gdiplus::LineCapRound);
+    curve_pen.SetLineJoin(Gdiplus::LineJoinRound);
+    g.DrawPath(&curve_pen, &line_path);
+}
+
 static void paint_recorder_module(HDC dc)
 {
     draw_card_rect(dc, kCardX, kRecCardY, kCardW, kRecCardH);
@@ -4518,12 +4611,8 @@ static void paint_all(HDC dc)
         return;
     }
 
-    draw_card_rect(dc, kCardX, kHeaderCardY, kTitleCardW, kHeaderCardH);
+    draw_header_panel(dc);
     draw_card_rect(dc, kPresetCardX, kHeaderCardY, kPresetCardW, kHeaderCardH);
-    draw_text(dc, "LightAPO", kCardX + 16, 10, kTitleCardW - 32, 32,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_header_font, g_theme.text);
-    draw_text(dc, g_status, kCardX + 16, 42, kTitleCardW - 32, 16,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
     draw_profile_button(dc);
     draw_save_button(dc);
     draw_ignore_button(dc);

@@ -1,0 +1,90 @@
+# LightAPO - Agent Guide
+
+LightAPO is a standalone Windows audio toolkit that replaces Equalizer APO, Peace, Realtek Audio Console controls and Free PC Audio Recorder in one native C++/Win32 app.
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `scripts\build.bat` | Build APO DLL, GUI, setup executable and test binaries |
+| `build\test_engine.exe` | Verify DSP engine/config loading |
+| `build\test_com.exe` | Verify APO COM exports and offline processing pipeline |
+| `scripts\release-local.ps1 -BackupDir <dir>` | Build, test, package, optionally update backup and install the same build locally (verifies installed hash) |
+| `scripts\install.ps1` | Manual elevated installer (same logic embedded in the setup executable) |
+| `scripts\uninstall.ps1` | Elevated uninstaller (restores endpoint backup and removes files) |
+
+Add `-NoInstall` to `release-local.ps1` to build/package without installing locally.
+
+## Versioning
+
+- Single source of truth: `src/common/app_version.h` (`LIGHTAPO_VERSION_MAJOR/MINOR/PATCH`, `LIGHTAPO_VERSION_ANSI`, `LIGHTAPO_VERSION_WIDE`).
+- The GUI window title shows `LightAPO v<version>`; the setup executable and its VERSIONINFO include the same header.
+- Bump only `app_version.h`, rebuild, then release. Do not duplicate version strings in source or scripts.
+
+## Architecture
+
+- `src/apo/LightAPO.cpp` - APO COM DLL (`IAudioProcessingObject`, `IAudioSystemEffects`).
+  - Watches `config.txt` and rebuilds the DSP engine with a short crossfade.
+  - Publishes output meter data to `meter.bin` (`src/common/meter_shared.h`).
+  - Publishes pre-EQ stereo input to a shared ring buffer (`flat.bin`, `LightEqFlatShared`, 240000 frames) for flat recording.
+  - APO CLSID is stable product identity; do not change it.
+- `src/apo/apo_engine.cpp` - DSP engine: preamp, low shelf, 31-band graphic EQ, minimum-phase filters.
+- `src/common/config_format.*` - config/profile text format and portable path resolution.
+  - `lighteq_data_dir()` resolves `%ProgramData%\LightAPO`; if that does not exist but legacy `%ProgramData%\LightEQ` exists, it falls back to the legacy directory.
+  - Paths: `config.txt`, `meter.bin`, `flat.bin`, `profiles\`, `history\`, `active_profile.txt`.
+  - Config format: `enabled`, `preamp_db`, `lowshelf_fc`, `lowshelf_gain_db`, `graphic_eq=freq:gain,...` (31 bands from 20 Hz to 20 kHz).
+- `src/gui/eq_gui.cpp` - single custom-drawn GDI+ Win32 UI: main window, Settings, Microphone, Connectors, Presets window, Recent recordings window, tray icon/menu.
+- `src/gui/audio_recorder.cpp/.h` - WASAPI microphone capture, flat pre-EQ tap for stereo mix, loopback fallback, resampling, mixing, pause/resume, auto-level/limiter and MP3 encoding.
+- `src/gui/rtk_audio.cpp/.h` - Realtek COM/Core Audio backend (popup toggle, mic controls, jack retasking, recording mode).
+- `src/setup/setup.cpp` - self-contained setup executable: embeds payload as RCDATA, extracts to temp, runs `install.ps1`, installs `Uninstall.exe` and uninstall registry entry, self-elevates via `ShellExecuteEx`.
+- `resources/` - app icon, Win32 resource script, default config and bundled public profiles.
+- `scripts/` - build, install, uninstall and local release workflow.
+- `docs/screenshots/` - README demo GIF and collages.
+
+## Recorder Invariants
+
+- Stereo recording must remain **flat**: use the APO pre-EQ ring buffer (`flat.bin`) when active; fall back to WASAPI loopback only if the tap is unavailable. Never record post-EQ output for stereo mix.
+- MP3 output: 44.1 kHz stereo, 128 kbps via Media Foundation SinkWriter, saved to `Music\LightAPO Recordings`.
+- Pause must freeze the timer and discard captured audio while paused; Resume continues in the same file.
+- Auto-level only applies when source is Microphone + Stereo mix. Moving a manual Mic/Stereo slider turns auto-level off and applies manual gains immediately, including while recording.
+- Auto-level keeps stereo as reference and adjusts only the mic with fast attenuation, slow boost and an RMS limiter; do not raise max gain aggressively without re-testing quiet-microphone cases.
+- Recent recordings: per-row **Copy** then **Play/Stop**; Copy uses `CF_HDROP` with copy drop effect so `Ctrl+V` works in Explorer/Discord/WhatsApp. Playback uses MCI (`winmm.lib`), one file at a time.
+
+## UI Rules
+
+- All layout is logical at 96 DPI and scaled by `g_scale`; use existing helpers (`px`, `draw_text`, `fill_round`, `draw_thumb`, `draw_plain_button`, `draw_action_button`).
+- Preserve theme colors, hover/pressed states and live-state reads (never cache toggle state without reading system state).
+- Header order: profile button, Save icon, Ignore icon, Settings, power-icon Bypass. Bypass/EQ: green = on, neutral = off. CLIP: green = auto-clip on, neutral = off, red only while clipping.
+- Tray icon states: green = EQ on, grayscale = EQ off, red dot overlay = recording (combined states supported).
+- Tray menu: Open LightAPO, EQ Enabled, Auto clip, Presets submenu, Recorder submenu (Record/Stop, Pause/Resume, Auto-level, Source, Recent recordings), Settings, Quit.
+- Do not add literal tutorial text where concise labels suffice; keep status feedback contextual.
+
+## Installer and Data Rules
+
+- Never hardcode user directories, drive letters or absolute `C:\...` paths in runtime code. Use `%ProgramData%`, `%ProgramFiles%`, shell known folders, and repo-relative paths.
+- Installer migrates legacy `%ProgramData%\LightEQ` files into `%ProgramData%\LightAPO` when present. Setup embeds all bundled public profiles and `default_config.txt`.
+- Do not bundle personal presets or default to a personal profile; fall back to `Default`.
+- Endpoint setup preserves/migrates endpoints that use Equalizer APO or LightAPO; Equalizer APO is optional, never a runtime dependency.
+- `backup.json` must never restore Equalizer APO CLSIDs; uninstall sanitizes those values.
+- Setup must overwrite `Uninstall.exe` on upgrades (`CopyFileW(..., FALSE)` semantics: FALSE overwrites).
+
+## Build Notes
+
+- GUI link libs include `mfplat`, `mfreadwrite`, `mf`, `mfuuid`, `winmm`, `propsys`, `shell32`, `gdi32`, `comctl32`, `ole32`, `oleaut32`, `uuid`, `user32`, `advapi32`.
+- APO DLL links `audiobaseprocessingobject`, `audioeng`, `audiomediatypecrt`, `legacy_stdio_definitions`, `ole32`, `oleaut32`, `advapi32`, `uuid`, `user32`.
+- `build.bat` discovers Visual Studio via `VSINSTALLDIR`, `vswhere`, then common `%ProgramFiles%` paths.
+- Resource compiler runs from repo root so `setup.rc` can include `src\common\app_version.h`.
+
+## Working Rules for Agents
+
+- Read this file and the relevant `skills\` guide before editing.
+- Keep changes focused; match existing naming/style; no broad refactors unless requested.
+- Never commit, push, tag or publish releases unless the user explicitly asks.
+- Never expose local user paths, personal data or machine-specific configuration in docs, tests, comments or code.
+- After code changes run `scripts\build.bat` and `build\test_engine.exe`; for UI/recorder changes also verify the affected flows manually or with controlled smoke tests.
+- When releasing: update `app_version.h`, run `release-local.ps1 -BackupDir <backup-dir>` (installs the same build locally), then commit/tag/push/publish with clean repo status.
+
+## Skills
+
+- `skills\lightapo-engineering\SKILL.md` - implementation and debugging guide for APO, GUI, recorder and installer changes.
+- `skills\lightapo-release\SKILL.md` - version bump, packaging, backup and release checklist.
