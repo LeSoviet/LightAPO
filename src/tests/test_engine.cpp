@@ -168,6 +168,63 @@ static void run_checks()
                              "enabled=maybe\n", "graphic_eq=1000\n", "no equals sign\n" })
         check(!load_text(bad, &cfg), "parser rejects invalid config", 0.0);
 
+    ok = load_text("limiter_enabled=1\nlimiter_ceiling_db=-6\nlimiter_release_ms=100\n", &cfg);
+    check(ok && cfg.limiter_enabled && cfg.limiter_ceiling_db == -6.0 &&
+          cfg.limiter_release_ms == 100.0, "parser reads limiter settings", 0);
+    ok = load_text("limiter_enabled=0\nlimiter_ceiling_db=-99\nlimiter_release_ms=-5\n", &cfg);
+    check(ok && !cfg.limiter_enabled && cfg.limiter_ceiling_db == kLimiterCeilingMin &&
+          cfg.limiter_release_ms == kLimiterReleaseMin, "parser clamps limiter settings", 0);
+
+    {
+        // Limiter: ceiling, linked channels, passthrough below ceiling and latency.
+        LightEqConfig lim = default_lighteq_config();
+        lim.limiter_enabled = true;
+        lim.limiter_ceiling_db = -6.0;
+        lim.limiter_release_ms = 50.0;
+        EqEngine eng;
+        const unsigned sr = 48000, frames = 24000;
+        bool ok_init = eng.init(lim, sr, 2);
+        std::vector<float> in(frames * 2), out(frames * 2);
+        for (unsigned i = 0; i < frames; i++) {
+            float v = (float)(0.9 * std::sin(kTwoPi * 440.0 * i / sr));
+            in[2 * i] = v;
+            in[2 * i + 1] = v * 0.5f;
+        }
+        eng.process(out.data(), in.data(), frames);
+        const double ceiling = std::pow(10.0, -6.0 / 20.0);
+        double max_out = 0.0, ratio_err = 0.0;
+        for (unsigned i = 2000; i < frames; i++) {
+            double l = std::fabs(out[2 * i]);
+            double r = std::fabs(out[2 * i + 1]);
+            if (l > max_out) max_out = l;
+            if (l > 0.01)
+                ratio_err = std::fmax(ratio_err, std::fabs(r - 0.5 * l));
+        }
+        check(ok_init && max_out <= ceiling * 1.001 && max_out > ceiling * 0.5,
+              "limiter holds output below ceiling", max_out);
+        check(ratio_err < 1e-4, "limiter applies shared gain to both channels", ratio_err);
+        check(eng.latency_samples() == 127 + 144, "limiter adds 3 ms lookahead latency",
+              (double)eng.latency_samples());
+
+        LightEqConfig pass = lim;
+        pass.limiter_ceiling_db = -1.0;
+        EqEngine eng2;
+        std::vector<float> in_q(frames * 2), out_q(frames * 2);
+        for (unsigned i = 0; i < frames; i++) {
+            float v = (float)(0.1 * std::sin(kTwoPi * 440.0 * i / sr));
+            in_q[2 * i] = v;
+            in_q[2 * i + 1] = -v;
+        }
+        bool ok2 = eng2.init(pass, sr, 2);
+        eng2.process(out_q.data(), in_q.data(), frames);
+        const size_t delay = (size_t)eng2.latency_samples() * 2;
+        double max_diff = 0.0;
+        for (size_t i = delay; i < out_q.size(); i++)
+            max_diff = std::fmax(max_diff, std::fabs(out_q[i] - in_q[i - delay]));
+        check(ok2 && max_diff < 1e-6, "limiter passes quiet signal unchanged",
+              max_diff);
+    }
+
     AppVersion current{ 1, 2, 12 };
     check(version_is_newer("1.2.13", current), "update check detects newer patch", 0);
     check(!version_is_newer("1.2.12", current), "update check rejects same version", 0);

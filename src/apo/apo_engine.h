@@ -17,7 +17,12 @@ public:
     EqEngine* retire_next = nullptr;
 
     int channel_count() const { return channels_; }
-    int latency_samples() const { return (has_graphic_ || delay_only_ || bypass_) ? block_size_ - 1 : 0; }
+    int latency_samples() const {
+        return ((has_graphic_ || delay_only_ || bypass_) ? block_size_ - 1 : 0) +
+               (limiter_enabled_ ? limiter_lookahead_ : 0);
+    }
+    // Current gain reduction in dB (0 when the limiter is off or not reducing).
+    float current_limiter_gr_db() const;
 
 private:
     struct Complex {
@@ -72,6 +77,7 @@ private:
     static void generate_minphase_fir(const std::vector<EqBand>& bands, double sampleRate,
                                       std::vector<double>* fir);
     void process_block(ChannelState& ch);
+    void apply_limiter(float* out_frame);
 
     double sample_rate_ = 48000.0;
     int channels_ = 0;
@@ -89,4 +95,14 @@ private:
     std::vector<ComplexF> scratch_x_;
     std::vector<ComplexF> scratch_y_;
     std::vector<ChannelState> ch_;
+
+    bool limiter_enabled_ = false;
+    float limiter_ceiling_ = 1.0f;
+    float limiter_release_coeff_ = 0.0f;
+    int limiter_lookahead_ = 0;
+    int limiter_pos_ = 0;
+    int limiter_hold_ = 0;
+    float limiter_gain_ = 1.0f;
+    std::vector<float> limiter_delay_;
+    std::vector<float> frame_buf_;
 };

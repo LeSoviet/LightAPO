@@ -321,6 +321,7 @@ void LightEqAPO::open_meter()
     meter_->clip_tick = 0;
     meter_->update_tick = (LONG)GetTickCount();
     meter_->serial = 0;
+    meter_->limiter_gr_bits = leqm_float_to_bits(0.0f);
     meter_peak_l_ = 0.0f;
     meter_peak_r_ = 0.0f;
     meter_max_l_ = 0.0f;
@@ -393,6 +394,12 @@ void LightEqAPO::publish_meter(const float* frames, UINT32 frame_count, UINT32 c
     InterlockedExchange(&meter_->max_r_bits, leqm_float_to_bits(meter_max_r_));
     if (pk_l >= 1.0f || pk_r >= 1.0f)
         InterlockedExchange(&meter_->clip_tick, clip_tick);
+    float gr_db = 0.0f;
+    if (active_)
+        gr_db = active_->current_limiter_gr_db();
+    else if (old_engine_)
+        gr_db = old_engine_->current_limiter_gr_db();
+    InterlockedExchange(&meter_->limiter_gr_bits, leqm_float_to_bits(gr_db));
     InterlockedExchange(&meter_->update_tick, (LONG)GetTickCount());
     InterlockedIncrement(&meter_->serial);
     meter_->magic = LIGHTEQ_METER_MAGIC;

@@ -13,6 +13,7 @@ struct LightEqMeterShared {
     volatile LONG clip_tick;
     volatile LONG update_tick;
     volatile LONG serial;
+    volatile LONG limiter_gr_bits;
 };
 
 static const LONG LIGHTEQ_METER_MAGIC = 0x4C45514D; // 'LEQM'
