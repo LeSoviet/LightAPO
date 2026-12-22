@@ -126,6 +126,22 @@ static bool parse_double(const std::string& s, double* out)
     return true;
 }
 
+static double limit(double v, double lo, double hi, double fallback)
+{
+    if (!std::isfinite(v))
+        return fallback;
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+void clamp_lighteq_config(LightEqConfig* cfg)
+{
+    cfg->preamp_db = limit(cfg->preamp_db, kPreampMin, kPreampMax, 0.0);
+    cfg->lowshelf_gain_db = limit(cfg->lowshelf_gain_db, kBassGainMin, kBassGainMax, 0.0);
+    cfg->lowshelf_fc = limit(cfg->lowshelf_fc, kBassFreqMin, kBassFreqMax, 70.0);
+    for (EqBand& b : cfg->bands)
+        b.gain = limit(b.gain, kBandMin, kBandMax, 0.0);
+}
+
 bool load_lighteq_config(const wchar_t* path, LightEqConfig* out)
 {
     FILE* f = nullptr;
@@ -213,6 +229,7 @@ bool load_lighteq_config(const wchar_t* path, LightEqConfig* out)
     }
 
     (void)saw_graphic;
+    clamp_lighteq_config(&cfg);
     *out = cfg;
     return true;
 }
