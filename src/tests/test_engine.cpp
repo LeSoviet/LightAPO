@@ -7,6 +7,7 @@
 
 #include "apo_engine.h"
 #include "config_format.h"
+#include "preset_utils.h"
 #include "update_check.h"
 #include "mixer_logic.h"
 
@@ -255,6 +256,22 @@ static void run_checks()
           "release URL validated", 0);
     check(!parse_latest_release("{\"tag_name\":\"v1.2.13\"}", &ver, &url),
           "missing release URL rejected", 0);
+
+    std::string cleaned;
+    const char* err = nullptr;
+    bool name_ok = valid_preset_name("  Rock  ", &cleaned, &err);
+    check(name_ok && cleaned == "Rock", "preset name trims whitespace", 0);
+    check(!valid_preset_name("   ", &cleaned, &err), "preset name rejects empty", 0);
+    check(!valid_preset_name(std::string(65, 'a'), &cleaned, &err), "preset name rejects long names", 0);
+    check(!valid_preset_name("bad/name", &cleaned, &err), "preset name rejects separators", 0);
+    check(!valid_preset_name("name.", &cleaned, &err), "preset name rejects trailing dot", 0);
+    check(!valid_preset_name("..", &cleaned, &err), "preset name rejects dot-dot", 0);
+    check(history_date_key("C:\\x\\20261222-101010.txt") == "20261222",
+          "history date key from timestamp file", 0);
+    check(history_label("GPRO", "20261222", 2, 3) == "GPRO - 2026-12-22 *2",
+          "history label with duplicate suffix", 0);
+    check(history_label("GPRO", "20261222", 1, 1) == "GPRO - 2026-12-22",
+          "history label single entry", 0);
 }
 
 static std::vector<float> run_limiter(double release_ms, const std::vector<float>& in)
