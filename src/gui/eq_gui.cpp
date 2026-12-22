@@ -4,6 +4,11 @@
 #include <objidl.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <winhttp.h>
+
+#ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
+#define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
+#endif
 
 #include <algorithm>
 namespace Gdiplus { using std::min; using std::max; }
@@ -12,6 +17,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <string>
 #include <vector>
 
@@ -26,6 +32,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "user32.lib")
+#pragma comment(lib, "winhttp.lib")
 #endif
 
 enum {
@@ -33,7 +40,10 @@ enum {
     TIMER_METER = 2,
     TIMER_TRAY_CLICK = 3,
     TIMER_RECORDER = 4,
+    TIMER_UPDATE_START = 5,
+    TIMER_UPDATE_POLL = 6,
     WM_TRAY_CALLBACK = WM_APP + 10,
+    WM_UPDATE_RESULT = WM_APP + 11,
     TRAY_ID_ENABLED = 2001,
     TRAY_ID_QUIT = 2002,
     TRAY_ID_RECORD = 2003,
@@ -45,6 +55,7 @@ enum {
     TRAY_ID_AUTOLEVEL = 2009,
     TRAY_ID_SOURCE_BASE = 2010,
     TRAY_ID_SETTINGS = 2014,
+    TRAY_ID_UPDATE = 2015,
     TRAY_ID_PROFILE_BASE = 3000,
     PROFILE_ID_BASE = 1000,
     PROFILE_ID_SAVE = 9001,
@@ -59,6 +70,7 @@ enum {
     SETTINGS_ID_REMEMBER_POS = 6005,
     SETTINGS_ID_REALTEK_POPUP = 6006,
     SETTINGS_ID_MPO = 6007,
+    SETTINGS_ID_UPDATE_AUTO = 6008,
     FORMAT_ID_BASE = 8000,
     JACK_ROLE_ID_BASE = 8100,
     REC_SOURCE_ID_BASE = 8200,
@@ -126,12 +138,18 @@ static const int kConnNavT = 94;
 static const int kConnNavR = 916;
 static const int kConnNavB = 130;
 static const int kSetCardY = 156;
-static const int kSetCardH = 398;
+static const int kSetCardH = 454;
 static const int kSetRowX = 28;
 static const int kSetRowY = 160;
 static const int kSetRowW = 904;
 static const int kSetRowH = 56;
-static const int kSetRowCount = 7;
+static const int kSetRowCount = 8;
+static const int kUpdateCardY = 622;
+static const int kUpdateCardH = 88;
+static const int kUpdateBtnL = 760;
+static const int kUpdateBtnT = 646;
+static const int kUpdateBtnR = 916;
+static const int kUpdateBtnB = 686;
 
 // Microphone page layout.
 static const int kMicVolCardY = 72;
@@ -280,6 +298,14 @@ static bool g_ignore_hover = false;
 static bool g_ignore_pressed = false;
 static bool g_settings_hover = false;
 static bool g_settings_pressed = false;
+static bool g_update_auto = true;
+static bool g_update_checking = false;
+static bool g_update_checked = false;
+static bool g_update_error = false;
+static std::string g_update_latest;
+static std::string g_update_url;
+static bool g_update_btn_hover = false;
+static bool g_update_btn_pressed = false;
 static bool g_bypass_hover = false;
 static bool g_bypass_pressed = false;
 static bool g_clip_guard = false;
@@ -504,9 +530,29 @@ static bool point_in_clip(int x, int y)
     return point_in(x, y, 880, 504, 928, 532);
 }
 
+static bool point_in_preamp_slider(int x, int y)
+{
+    return point_in(x, y, kTrackX - 12, kPreampY - 16, kTrackX + kTrackW + 12, kPreampY + 16);
+}
+
+static bool point_in_bass_gain_slider(int x, int y)
+{
+    return point_in(x, y, kTrackX - 12, kBassGainY - 16, kTrackX + kTrackW + 12, kBassGainY + 16);
+}
+
+static bool point_in_bass_freq_slider(int x, int y)
+{
+    return point_in(x, y, kTrackX - 12, kBassFreqY - 16, kTrackX + kTrackW + 12, kBassFreqY + 16);
+}
+
 static bool point_in_back(int x, int y)
 {
     return point_in(x, y, kBackL, kBackT, kBackR, kBackB);
+}
+
+static bool point_in_update_button(int x, int y)
+{
+    return point_in(x, y, kUpdateBtnL, kUpdateBtnT, kUpdateBtnR, kUpdateBtnB);
 }
 
 static int setting_row_at(int x, int y)
@@ -619,6 +665,8 @@ static void reset_page_interaction()
     g_mic_dragging_volume = false;
     g_back_hover = false;
     g_back_pressed = false;
+    g_update_btn_hover = false;
+    g_update_btn_pressed = false;
 }
 
 static int px(float v);
@@ -631,6 +679,7 @@ static bool copy_file_to_clipboard(HWND owner, const std::wstring& path);
 static void update_tray_icon(HWND hwnd);
 static void open_recordings_window(HWND owner);
 static void open_presets_window(HWND owner);
+static void maybe_auto_update_check(HWND hwnd);
 static HWND g_main_hwnd = nullptr;
 
 static bool open_meter_shared()
@@ -1546,6 +1595,63 @@ static void reg_set_dword(const wchar_t* name, DWORD value)
     RegCloseKey(key);
 }
 
+static std::wstring reg_get_string(const wchar_t* name)
+{
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\LightAPO", 0, KEY_READ, &key) != ERROR_SUCCESS)
+        return std::wstring();
+    DWORD type = 0, size = 0;
+    std::wstring value;
+    if (RegQueryValueExW(key, name, nullptr, &type, nullptr, &size) == ERROR_SUCCESS &&
+        type == REG_SZ && size >= sizeof(wchar_t)) {
+        value.resize(size / sizeof(wchar_t));
+        if (RegQueryValueExW(key, name, nullptr, &type, (BYTE*)&value[0], &size) == ERROR_SUCCESS &&
+            type == REG_SZ) {
+            while (!value.empty() && value.back() == L'\0')
+                value.pop_back();
+        } else {
+            value.clear();
+        }
+    }
+    RegCloseKey(key);
+    return value;
+}
+
+static void reg_set_string(const wchar_t* name, const std::wstring& value)
+{
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\LightAPO", 0, nullptr, 0,
+                        KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS)
+        return;
+    RegSetValueExW(key, name, 0, REG_SZ, (const BYTE*)value.c_str(),
+                   (DWORD)((value.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(key);
+}
+
+static std::string wide_to_utf8(const std::wstring& w)
+{
+    if (w.empty())
+        return std::string();
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    if (n <= 0)
+        return std::string();
+    std::string out((size_t)n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &out[0], n, nullptr, nullptr);
+    return out;
+}
+
+static std::wstring utf8_to_wide(const std::string& s)
+{
+    if (s.empty())
+        return std::wstring();
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    if (n <= 0)
+        return std::wstring();
+    std::wstring out((size_t)n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &out[0], n);
+    return out;
+}
+
 static bool is_startup_enabled()
 {
     HKEY key = nullptr;
@@ -1631,6 +1737,10 @@ static void load_settings()
     if (stereo_tenths > 240) stereo_tenths = 240;
     g_rec_mic_db = (float)mic_tenths / 10.0f;
     g_rec_stereo_db = (float)stereo_tenths / 10.0f;
+    g_update_auto = reg_get_dword(L"UpdateCheckEnabled", 1) != 0;
+    g_update_latest = wide_to_utf8(reg_get_string(L"UpdateLatestVersion"));
+    g_update_url = wide_to_utf8(reg_get_string(L"UpdateLatestUrl"));
+    g_update_checked = reg_get_dword(L"UpdateLastCheck", 0) != 0;
 }
 
 static void refresh_settings_cache()
@@ -1639,6 +1749,7 @@ static void refresh_settings_cache()
     g_always_on_top = reg_get_dword(L"AlwaysOnTop", 0) != 0;
     g_start_minimized = reg_get_dword(L"StartMinimized", 0) != 0;
     g_remember_pos = reg_get_dword(L"RememberWindowPosition", 0) != 0;
+    g_update_auto = reg_get_dword(L"UpdateCheckEnabled", 1) != 0;
     g_realtek_popup_disabled = g_realtek_detected && rtk_popup_disabled();
 }
 
@@ -1765,6 +1876,7 @@ static bool setting_is_on(int id)
     case SETTINGS_ID_TOPMOST: return reg_get_dword(L"AlwaysOnTop", 0) != 0;
     case SETTINGS_ID_START_MIN: return reg_get_dword(L"StartMinimized", 0) != 0;
     case SETTINGS_ID_REMEMBER_POS: return reg_get_dword(L"RememberWindowPosition", 0) != 0;
+    case SETTINGS_ID_UPDATE_AUTO: return g_update_auto;
     }
     return false;
 }
@@ -1812,6 +1924,13 @@ static void toggle_setting(HWND hwnd, int id)
             save_window_position(hwnd);
         set_status(g_remember_pos ? "Remember window position enabled"
                                   : "Remember window position disabled");
+    } else if (id == SETTINGS_ID_UPDATE_AUTO) {
+        g_update_auto = !g_update_auto;
+        reg_set_dword(L"UpdateCheckEnabled", g_update_auto ? 1 : 0);
+        set_status(g_update_auto ? "Automatic update check enabled"
+                                 : "Automatic update check disabled");
+        if (g_update_auto)
+            maybe_auto_update_check(hwnd);
     }
     InvalidateRect(hwnd, nullptr, FALSE);
 }
@@ -2002,6 +2121,274 @@ static void show_native_notification(HWND hwnd, const char* title, const char* b
     lstrcpynA(nid.szInfoTitle, title, sizeof(nid.szInfoTitle));
     lstrcpynA(nid.szInfo, body, sizeof(nid.szInfo));
     Shell_NotifyIconA(NIM_MODIFY, &nid);
+}
+
+struct SemVer {
+    int major;
+    int minor;
+    int patch;
+};
+
+struct UpdateResult {
+    bool manual;
+    bool ok;
+    std::string latest;
+    std::string url;
+};
+
+struct UpdateJob {
+    HWND hwnd;
+    bool manual;
+};
+
+static bool parse_semver(const char* s, SemVer& out)
+{
+    if (!s)
+        return false;
+    while (*s == ' ' || *s == 'v' || *s == 'V')
+        s++;
+    char* end = nullptr;
+    long major = strtol(s, &end, 10);
+    if (end == s || *end != '.')
+        return false;
+    s = end + 1;
+    long minor = strtol(s, &end, 10);
+    if (end == s || *end != '.')
+        return false;
+    s = end + 1;
+    long patch = strtol(s, &end, 10);
+    if (end == s)
+        return false;
+    out.major = (int)major;
+    out.minor = (int)minor;
+    out.patch = (int)patch;
+    return true;
+}
+
+static bool is_newer_version(const std::string& version)
+{
+    SemVer latest = {};
+    if (!parse_semver(version.c_str(), latest))
+        return false;
+    if (latest.major != LIGHTAPO_VERSION_MAJOR)
+        return latest.major > LIGHTAPO_VERSION_MAJOR;
+    if (latest.minor != LIGHTAPO_VERSION_MINOR)
+        return latest.minor > LIGHTAPO_VERSION_MINOR;
+    return latest.patch > LIGHTAPO_VERSION_PATCH;
+}
+
+static bool update_available()
+{
+    return !g_update_latest.empty() && is_newer_version(g_update_latest);
+}
+
+static bool extract_json_string(const std::string& body, const char* key, std::string& out)
+{
+    std::string pattern = std::string("\"") + key + "\"";
+    size_t pos = body.find(pattern);
+    if (pos == std::string::npos)
+        return false;
+    pos = body.find(':', pos + pattern.size());
+    if (pos == std::string::npos)
+        return false;
+    pos++;
+    while (pos < body.size() &&
+           (body[pos] == ' ' || body[pos] == '\t' || body[pos] == '\r' || body[pos] == '\n'))
+        pos++;
+    if (pos >= body.size() || body[pos] != '"')
+        return false;
+    pos++;
+    std::string result;
+    while (pos < body.size()) {
+        char c = body[pos++];
+        if (c == '"') {
+            out = result;
+            return true;
+        }
+        if (c == '\\' && pos < body.size()) {
+            char esc = body[pos++];
+            if (esc == 'n') result.push_back('\n');
+            else if (esc == 'r') result.push_back('\r');
+            else if (esc == 't') result.push_back('\t');
+            else if (esc == 'u') {
+                if (pos + 4 <= body.size())
+                    pos += 4;
+            } else {
+                result.push_back(esc);
+            }
+        } else {
+            result.push_back(c);
+        }
+    }
+    return false;
+}
+
+static bool http_get_latest_release(std::string& body)
+{
+    HINTERNET session = WinHttpOpen(L"LightAPO/" LIGHTAPO_VERSION_WIDE,
+                                    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session)
+        session = WinHttpOpen(L"LightAPO/" LIGHTAPO_VERSION_WIDE,
+                              WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session)
+        return false;
+    WinHttpSetTimeouts(session, 3000, 3000, 3000, 5000);
+    HINTERNET connect = WinHttpConnect(session, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+    if (!connect) {
+        WinHttpCloseHandle(session);
+        return false;
+    }
+    HINTERNET request = WinHttpOpenRequest(connect, L"GET",
+                                           L"/repos/LeSoviet/LightAPO/releases/latest",
+                                           nullptr, WINHTTP_NO_REFERER,
+                                           WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+    bool ok = false;
+    if (request) {
+        const wchar_t* headers =
+            L"Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n";
+        if (WinHttpSendRequest(request, headers, (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+            WinHttpReceiveResponse(request, nullptr)) {
+            DWORD status = 0, status_size = sizeof(status);
+            if (WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                    WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
+                                    WINHTTP_NO_HEADER_INDEX) &&
+                status == 200) {
+                DWORD available = 0;
+                while (WinHttpQueryDataAvailable(request, &available) && available > 0) {
+                    if (body.size() + available > 262144)
+                        break;
+                    std::string chunk((size_t)available, '\0');
+                    DWORD read = 0;
+                    if (!WinHttpReadData(request, &chunk[0], available, &read) || read == 0)
+                        break;
+                    body.append(chunk.data(), (size_t)read);
+                }
+                ok = !body.empty();
+            }
+        }
+        WinHttpCloseHandle(request);
+    }
+    WinHttpCloseHandle(connect);
+    WinHttpCloseHandle(session);
+    return ok;
+}
+
+static DWORD WINAPI update_check_thread(LPVOID param)
+{
+    UpdateJob* job = (UpdateJob*)param;
+    HWND hwnd = job->hwnd;
+    UpdateResult* res = new UpdateResult();
+    res->manual = job->manual;
+    res->ok = false;
+    delete job;
+
+    std::string body;
+    if (http_get_latest_release(body)) {
+        std::string tag, url;
+        if (extract_json_string(body, "tag_name", tag) &&
+            extract_json_string(body, "html_url", url)) {
+            if (!tag.empty() && (tag[0] == 'v' || tag[0] == 'V'))
+                tag.erase(0, 1);
+            SemVer parsed = {};
+            if (parse_semver(tag.c_str(), parsed) &&
+                url.rfind("https://github.com/LeSoviet/LightAPO/releases/", 0) == 0) {
+                res->ok = true;
+                res->latest = tag;
+                res->url = url;
+            }
+        }
+    }
+    if (!PostMessageA(hwnd, WM_UPDATE_RESULT, 0, (LPARAM)res))
+        delete res;
+    return 0;
+}
+
+static void start_update_check(HWND hwnd, bool manual)
+{
+    if (g_update_checking)
+        return;
+    g_update_checking = true;
+    g_update_error = false;
+    if (manual)
+        set_status("Checking for updates...");
+    UpdateJob* job = new UpdateJob();
+    job->hwnd = hwnd;
+    job->manual = manual;
+    HANDLE thread = CreateThread(nullptr, 0, update_check_thread, job, 0, nullptr);
+    if (!thread) {
+        delete job;
+        g_update_checking = false;
+        g_update_error = true;
+        if (manual)
+            set_status("Could not check for updates");
+        return;
+    }
+    CloseHandle(thread);
+    if (g_view == 1)
+        InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void notify_update_once(HWND hwnd)
+{
+    if (!update_available())
+        return;
+    std::wstring latest_w = utf8_to_wide(g_update_latest);
+    if (reg_get_string(L"UpdateNotifiedVersion") == latest_w)
+        return;
+    std::string body = "Version " + g_update_latest + " is available. Open More to get it.";
+    show_native_notification(hwnd, "LightAPO update available", body.c_str());
+    reg_set_string(L"UpdateNotifiedVersion", latest_w);
+}
+
+static void maybe_auto_update_check(HWND hwnd)
+{
+    if (!g_update_auto || g_update_checking)
+        return;
+    DWORD now = (DWORD)time(nullptr);
+    DWORD last = reg_get_dword(L"UpdateLastCheck", 0);
+    bool recent = last != 0 && now >= last && (now - last) < 86400;
+    if (recent) {
+        notify_update_once(hwnd);
+        return;
+    }
+    start_update_check(hwnd, false);
+}
+
+static void handle_update_result(HWND hwnd, UpdateResult* res)
+{
+    g_update_checking = false;
+    g_update_checked = true;
+    if (res->ok) {
+        g_update_error = false;
+        reg_set_dword(L"UpdateLastCheck", (DWORD)time(nullptr));
+        g_update_latest = res->latest;
+        g_update_url = res->url;
+        reg_set_string(L"UpdateLatestVersion", utf8_to_wide(g_update_latest));
+        reg_set_string(L"UpdateLatestUrl", utf8_to_wide(g_update_url));
+        if (update_available()) {
+            notify_update_once(hwnd);
+            if (res->manual)
+                set_status("Update available");
+        } else if (res->manual) {
+            set_status("LightAPO is up to date");
+        }
+    } else {
+        g_update_error = true;
+        if (res->manual)
+            set_status("Could not check for updates");
+    }
+    if (g_view == 1)
+        InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void open_update_url()
+{
+    if (g_update_url.rfind("https://github.com/LeSoviet/LightAPO/releases/", 0) != 0)
+        return;
+    std::wstring url = utf8_to_wide(g_update_url);
+    ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify)
@@ -2329,6 +2716,10 @@ static void show_tray_menu(HWND hwnd)
     bool paused = recorder_is_paused();
 
     AppendMenuA(menu, MF_STRING, TRAY_ID_SHOW, "Open LightAPO");
+    if (update_available()) {
+        std::string update_label = "Update available: v" + g_update_latest;
+        AppendMenuA(menu, MF_STRING, TRAY_ID_UPDATE, update_label.c_str());
+    }
     AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuA(menu, MF_STRING | (g_cfg.enabled ? MF_CHECKED : 0), TRAY_ID_ENABLED, "EQ Enabled");
     AppendMenuA(menu, MF_STRING | (g_clip_guard ? MF_CHECKED : 0), TRAY_ID_AUTOCLIP, "Auto clip");
@@ -2369,7 +2760,7 @@ static void show_tray_menu(HWND hwnd)
         AppendMenuA(menu, MF_POPUP, (UINT_PTR)rec_menu, "Recorder");
     }
 
-    AppendMenuA(menu, MF_STRING, TRAY_ID_SETTINGS, "Settings...");
+    AppendMenuA(menu, MF_STRING, TRAY_ID_SETTINGS, "More...");
     AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuA(menu, MF_STRING, TRAY_ID_QUIT, "Quit");
 
@@ -2393,6 +2784,8 @@ static void show_tray_menu(HWND hwnd)
     if (cmd == TRAY_ID_SHOW) {
         ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
         SetForegroundWindow(hwnd);
+    } else if (cmd == TRAY_ID_UPDATE) {
+        open_update_url();
     } else if (cmd == TRAY_ID_ENABLED) {
         toggle_eq(hwnd);
     } else if (cmd == TRAY_ID_AUTOCLIP) {
@@ -2404,6 +2797,7 @@ static void show_tray_menu(HWND hwnd)
         g_view = 1;
         reset_page_interaction();
         refresh_settings_cache();
+        maybe_auto_update_check(hwnd);
         set_status("");
         InvalidateRect(hwnd, nullptr, FALSE);
         SetForegroundWindow(hwnd);
@@ -2609,21 +3003,23 @@ static void draw_thumb(HDC dc, float cx, float cy, float radius, bool hover, boo
 }
 
 static void draw_top_slider(HDC dc, const char* label, double value, double lo, double hi,
-                            int center_y, const char* value_text, int kind)
+                            int center_y, const char* value_text, int kind,
+                            int label_x, int label_w, int track_x, int track_w,
+                            int value_x, int value_w)
 {
-    draw_text(dc, label, kTopLabelX, center_y - 10, 100, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-              g_font, g_theme.text);
+    draw_text(dc, label, label_x, center_y - 10, label_w, 20,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
 
     float cy = (float)center_y;
-    fill_round(dc, (float)kTrackX, cy - 2, (float)(kTrackX + kTrackW), cy + 2, 2, g_theme.track);
+    fill_round(dc, (float)track_x, cy - 2, (float)(track_x + track_w), cy + 2, 2, g_theme.track);
 
-    float hx = (float)(kTrackX + clamp_d((value - lo) / (hi - lo), 0.0, 1.0) * kTrackW);
-    fill_round(dc, (float)kTrackX, cy - 2, hx, cy + 2, 2, g_theme.accent);
+    float hx = (float)(track_x + clamp_d((value - lo) / (hi - lo), 0.0, 1.0) * track_w);
+    fill_round(dc, (float)track_x, cy - 2, hx, cy + 2, 2, g_theme.accent);
 
     draw_thumb(dc, hx, cy, 10.0f, g_hover_kind == kind, g_drag_kind == kind);
 
-    draw_text(dc, value_text, kValueX, center_y - 10, 76, 20, DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
-              g_font, g_theme.text);
+    draw_text(dc, value_text, value_x, center_y - 10, value_w, 20,
+              DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
 }
 
 static void draw_settings_button(HDC dc)
@@ -2632,7 +3028,7 @@ static void draw_settings_button(HDC dc)
                     : g_settings_hover ? g_theme.control_hover : g_theme.control;
     fill_round(dc, (float)kSettingsL, (float)kSettingsT, (float)kSettingsR, (float)kSettingsB, 4,
                fill, &g_theme.control_border);
-    draw_text(dc, "Settings", kSettingsL, kSettingsT, kSettingsR - kSettingsL,
+    draw_text(dc, "More", kSettingsL, kSettingsT, kSettingsR - kSettingsL,
               kSettingsB - kSettingsT, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
               g_font, g_theme.text);
 }
@@ -4040,7 +4436,8 @@ static const int kSettingIds[kSetRowCount] = {
     SETTINGS_ID_CLOSE_TRAY,
     SETTINGS_ID_TOPMOST,
     SETTINGS_ID_START_MIN,
-    SETTINGS_ID_REMEMBER_POS
+    SETTINGS_ID_REMEMBER_POS,
+    SETTINGS_ID_UPDATE_AUTO
 };
 
 static const char* kSettingLabels[kSetRowCount] = {
@@ -4050,7 +4447,8 @@ static const char* kSettingLabels[kSetRowCount] = {
     "Minimize to tray on close",
     "Always on top",
     "Start minimized to tray",
-    "Remember window position"
+    "Remember window position",
+    "Check for updates automatically"
 };
 
 static const char* kSettingDescs[kSetRowCount] = {
@@ -4060,7 +4458,8 @@ static const char* kSettingDescs[kSetRowCount] = {
     "Closing the window keeps LightAPO running in the tray.",
     "Keep the LightAPO window above other windows.",
     "Open LightAPO hidden in the tray on every launch.",
-    "Restore the last window position when LightAPO opens."
+    "Restore the last window position when LightAPO opens.",
+    "Check GitHub Releases once a day and notify when a newer version is available."
 };
 
 static void draw_switch(HDC dc, int x, int y, bool on, bool disabled)
@@ -4117,7 +4516,7 @@ static void paint_page_header(HDC dc, const char* title)
 
 static void paint_settings(HDC dc)
 {
-    paint_page_header(dc, "Settings");
+    paint_page_header(dc, "More");
 
     // Audio driver info card with shortcuts to the Realtek pages.
     draw_card_rect(dc, kCardX, kDriverCardY, kCardW, kDriverCardH);
@@ -4164,6 +4563,45 @@ static void paint_settings(HDC dc)
                        0, g_theme.card_border);
         }
     }
+
+    // Updates card: current version, last result and manual check / release link.
+    draw_card_rect(dc, kCardX, kUpdateCardY, kCardW, kUpdateCardH);
+    draw_text(dc, "Updates", 44, kUpdateCardY + 8, 300, 20,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+    draw_text(dc, "Installed v" LIGHTAPO_VERSION_ANSI, 500, kUpdateCardY + 8, 244, 20,
+              DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+
+    bool available = update_available();
+    bool checking = g_update_checking;
+    std::string status_line;
+    std::string hint_line;
+    COLORREF status_color = g_theme.text2;
+    if (available) {
+        status_line = "Update available: v" + g_update_latest;
+        status_color = g_theme.green;
+        hint_line = "Open the release page to download and install the new version.";
+    } else if (checking) {
+        status_line = "Checking for updates...";
+        hint_line = "Contacting GitHub Releases.";
+    } else if (g_update_error) {
+        status_line = "Could not check for updates";
+        hint_line = "Check your internet connection and try again.";
+    } else if (g_update_checked) {
+        status_line = "You're up to date";
+        hint_line = "Checks GitHub Releases once a day. No personal data is sent.";
+    } else {
+        status_line = "Not checked yet";
+        hint_line = "Checks GitHub Releases once a day. No personal data is sent.";
+    }
+    draw_text(dc, status_line.c_str(), 44, kUpdateCardY + 30, 690, 18,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font, status_color);
+    draw_text(dc, hint_line.c_str(), 44, kUpdateCardY + 52, 690, 18,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font,
+              g_theme.text2);
+
+    const char* btn_label = available ? "Update now" : (checking ? "Checking..." : "Check now");
+    draw_plain_button(dc, kUpdateBtnL, kUpdateBtnT, kUpdateBtnR, kUpdateBtnB, btn_label,
+                      g_update_btn_hover, g_update_btn_pressed, checking);
 }
 
 static void paint_microphone(HDC dc)
@@ -4626,15 +5064,16 @@ static void paint_all(HDC dc)
     char buf[64];
     snprintf(buf, sizeof(buf), "%.2f dB", g_cfg.preamp_db);
     draw_top_slider(dc, "Preamp", g_cfg.preamp_db, kPreampMin, kPreampMax, kPreampY, buf,
-                    DRAG_PREAMP);
+                    DRAG_PREAMP, kTopLabelX, 100, kTrackX, kTrackW, kValueX, 76);
 
     snprintf(buf, sizeof(buf), "%.2f dB", g_cfg.lowshelf_gain_db);
     draw_top_slider(dc, "Bass gain", g_cfg.lowshelf_gain_db, kBassGainMin, kBassGainMax,
-                    kBassGainY, buf, DRAG_BASS_GAIN);
+                    kBassGainY, buf, DRAG_BASS_GAIN, kTopLabelX, 100, kTrackX, kTrackW,
+                    kValueX, 76);
 
     snprintf(buf, sizeof(buf), "%.0f Hz", g_cfg.lowshelf_fc);
     draw_top_slider(dc, "Bass freq", g_cfg.lowshelf_fc, kBassFreqMin, kBassFreqMax, kBassFreqY,
-                    buf, DRAG_BASS_FREQ);
+                    buf, DRAG_BASS_FREQ, kTopLabelX, 100, kTrackX, kTrackW, kValueX, 76);
 
     draw_band_card(dc);
     draw_meter(dc);
@@ -4787,11 +5226,11 @@ static void destroy_gdi_objects()
 static void update_hover(HWND hwnd, int x, int y)
 {
     int kind = DRAG_NONE, band = -1;
-    if (point_in(x, y, kTrackX - 12, kPreampY - 16, kTrackX + kTrackW + 12, kPreampY + 16))
+    if (point_in_preamp_slider(x, y))
         kind = DRAG_PREAMP;
-    else if (point_in(x, y, kTrackX - 12, kBassGainY - 16, kTrackX + kTrackW + 12, kBassGainY + 16))
+    else if (point_in_bass_gain_slider(x, y))
         kind = DRAG_BASS_GAIN;
-    else if (point_in(x, y, kTrackX - 12, kBassFreqY - 16, kTrackX + kTrackW + 12, kBassFreqY + 16))
+    else if (point_in_bass_freq_slider(x, y))
         kind = DRAG_BASS_FREQ;
     else if (point_in(x, y, kBandLeft, kFaderTop - 8, kBandRight, kFaderBottom + 8)) {
         kind = DRAG_BAND;
@@ -4883,19 +5322,19 @@ static void hit_test_and_begin_drag(HWND hwnd, int x, int y)
         return;
     }
 
-    if (point_in(x, y, kTrackX - 12, kPreampY - 16, kTrackX + kTrackW + 12, kPreampY + 16)) {
+    if (point_in_preamp_slider(x, y)) {
         g_drag_kind = DRAG_PREAMP;
         SetCapture(hwnd);
         update_from_mouse(hwnd, x, y);
         return;
     }
-    if (point_in(x, y, kTrackX - 12, kBassGainY - 16, kTrackX + kTrackW + 12, kBassGainY + 16)) {
+    if (point_in_bass_gain_slider(x, y)) {
         g_drag_kind = DRAG_BASS_GAIN;
         SetCapture(hwnd);
         update_from_mouse(hwnd, x, y);
         return;
     }
-    if (point_in(x, y, kTrackX - 12, kBassFreqY - 16, kTrackX + kTrackW + 12, kBassFreqY + 16)) {
+    if (point_in_bass_freq_slider(x, y)) {
         g_drag_kind = DRAG_BASS_FREQ;
         SetCapture(hwnd);
         update_from_mouse(hwnd, x, y);
@@ -4934,7 +5373,18 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         add_tray_icon(hwnd);
         SetTimer(hwnd, TIMER_METER, 33, nullptr);
         SetTimer(hwnd, TIMER_RECORDER, 33, nullptr);
+        SetTimer(hwnd, TIMER_UPDATE_START, 4500, nullptr);
+        SetTimer(hwnd, TIMER_UPDATE_POLL, 1800000, nullptr);
         return 0;
+
+    case WM_UPDATE_RESULT: {
+        UpdateResult* res = (UpdateResult*)lp;
+        if (res) {
+            handle_update_result(hwnd, res);
+            delete res;
+        }
+        return 0;
+    }
 
     case WM_SYSCOMMAND:
         if ((wp & 0xFFF0) == SC_MINIMIZE) {
@@ -5016,6 +5466,11 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     g_conn_nav_hover = true;
                     SetCapture(hwnd);
                     InvalidateRect(hwnd, nullptr, FALSE);
+                } else if (point_in_update_button(x, y) && !g_update_checking) {
+                    g_update_btn_pressed = true;
+                    g_update_btn_hover = true;
+                    SetCapture(hwnd);
+                    InvalidateRect(hwnd, nullptr, FALSE);
                 } else {
                     int row = setting_row_at(x, y);
                     if (row >= 0) {
@@ -5078,6 +5533,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         g_conn_nav_hover = ch;
                         changed = true;
                     }
+                } else if (g_update_btn_pressed) {
+                    bool over = point_in_update_button(x, y);
+                    if (over != g_update_btn_hover) {
+                        g_update_btn_hover = over;
+                        changed = true;
+                    }
                 } else if (g_pressed_setting >= 0) {
                     int row = setting_row_at(x, y);
                     int hover = (row == g_pressed_setting) ? row : -1;
@@ -5088,10 +5549,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 } else {
                     bool bh = point_in_back(x, y);
                     int hr = setting_row_at(x, y);
-                    if (bh != g_back_hover || hr != g_hover_setting ||
+                    bool uh = point_in_update_button(x, y) && !g_update_checking;
+                    if (bh != g_back_hover || hr != g_hover_setting || uh != g_update_btn_hover ||
                         mh != g_mic_nav_hover || ch != g_conn_nav_hover) {
                         g_back_hover = bh;
                         g_hover_setting = hr;
+                        g_update_btn_hover = uh;
                         g_mic_nav_hover = mh;
                         g_conn_nav_hover = ch;
                         changed = true;
@@ -5195,6 +5658,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_clip_hover = false;
         g_back_hover = false;
         g_hover_setting = -1;
+        g_update_btn_hover = false;
+        g_update_btn_pressed = false;
         g_mic_nav_hover = false;
         g_conn_nav_hover = false;
         g_mic_hover = MIC_CTL_NONE;
@@ -5256,6 +5721,20 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         g_pressed_setting = -1;
                         refresh_connectors_state();
                         set_status("");
+                    }
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
+                if (g_update_btn_pressed) {
+                    g_update_btn_pressed = false;
+                    bool click = point_in_update_button(x, y) && !g_update_checking;
+                    if (GetCapture() == hwnd)
+                        ReleaseCapture();
+                    if (click) {
+                        if (update_available())
+                            open_update_url();
+                        else
+                            start_update_check(hwnd, true);
                     }
                     InvalidateRect(hwnd, nullptr, FALSE);
                     return 0;
@@ -5405,7 +5884,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_hover_kind = DRAG_NONE;
                 g_hover_band = -1;
                 g_profile_hover = g_save_hover = g_ignore_hover = g_settings_hover = false;
+                g_update_btn_hover = false;
+                g_update_btn_pressed = false;
                 refresh_settings_cache();
+                maybe_auto_update_check(hwnd);
                 set_status("");
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
@@ -5542,13 +6024,13 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
 
         bool changed = false;
-        if (point_in(pt.x, pt.y, kTrackX - 12, kPreampY - 16, kTrackX + kTrackW + 12, kPreampY + 16)) {
+        if (point_in_preamp_slider(pt.x, pt.y)) {
             g_cfg.preamp_db = clamp_d(g_cfg.preamp_db + delta * kPreampStep, kPreampMin, kPreampMax);
             changed = true;
-        } else if (point_in(pt.x, pt.y, kTrackX - 12, kBassGainY - 16, kTrackX + kTrackW + 12, kBassGainY + 16)) {
+        } else if (point_in_bass_gain_slider(pt.x, pt.y)) {
             g_cfg.lowshelf_gain_db = clamp_d(g_cfg.lowshelf_gain_db + delta * kBassGainStep, kBassGainMin, kBassGainMax);
             changed = true;
-        } else if (point_in(pt.x, pt.y, kTrackX - 12, kBassFreqY - 16, kTrackX + kTrackW + 12, kBassFreqY + 16)) {
+        } else if (point_in_bass_freq_slider(pt.x, pt.y)) {
             g_cfg.lowshelf_fc = clamp_d(g_cfg.lowshelf_fc + delta * kBassFreqStep, kBassFreqMin, kBassFreqMax);
             changed = true;
         } else if (point_in(pt.x, pt.y, kBandLeft, kFaderTop - 8, kBandRight, kFaderBottom + 8)) {
@@ -5643,6 +6125,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             invalidate_meter(hwnd);
             return 0;
         }
+        if (wp == TIMER_UPDATE_START || wp == TIMER_UPDATE_POLL) {
+            if (wp == TIMER_UPDATE_START)
+                KillTimer(hwnd, TIMER_UPDATE_START);
+            maybe_auto_update_check(hwnd);
+            return 0;
+        }
         if (wp == TIMER_RECORDER) {
             RecorderVisualizer rv;
             recorder_get_visualizer(&rv);
@@ -5682,6 +6170,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         recorder_stop();
         KillTimer(hwnd, TIMER_METER);
         KillTimer(hwnd, TIMER_RECORDER);
+        KillTimer(hwnd, TIMER_UPDATE_START);
+        KillTimer(hwnd, TIMER_UPDATE_POLL);
         close_meter_shared();
         destroy_gdi_objects();
         PostQuitMessage(0);

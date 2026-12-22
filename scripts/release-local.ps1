@@ -42,6 +42,11 @@ if (Test-Path $Zip) { Remove-Item $Zip -Force }
 Compress-Archive -Path (Join-Path $Stage "*") -DestinationPath $Zip
 Copy-Item (Join-Path $Root "build\LightAPO-Setup.exe") (Join-Path $OutDir "LightAPO-Setup.exe") -Force
 Remove-Item $Stage -Recurse -Force
+$SetupOut = Join-Path $OutDir "LightAPO-Setup.exe"
+$SetupHash = (Get-FileHash $SetupOut -Algorithm SHA256).Hash.ToLower()
+$ZipHash = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLower()
+Set-Content -Path "$SetupOut.sha256" -Value "$SetupHash  LightAPO-Setup.exe" -Encoding ASCII
+Set-Content -Path "$Zip.sha256" -Value "$ZipHash  $(Split-Path $Zip -Leaf)" -Encoding ASCII
 Write-Output "Package: $Zip"
 
 if ($BackupDir) {

@@ -16,7 +16,7 @@ description: Prepare and publish a LightAPO release: bump version, build, test, 
    ```powershell
    .\scripts\release-local.ps1 -BackupDir <backup-directory>
    ```
-   This runs `scripts\build.bat`, `build\test_engine.exe`, creates `LightAPO-v<version>-win64.zip` and `LightAPO-Setup.exe` in the backup directory, syncs source/docs/build into it, and installs the exact build locally (accept UAC). The script verifies the installed executable hash matches the build.
+   This runs `scripts\build.bat`, `build\test_engine.exe`, creates `LightAPO-v<version>-win64.zip`, `LightAPO-Setup.exe` and their `.sha256` files in the backup directory, syncs source/docs/build into it, and installs the exact build locally (accept UAC). The script verifies the installed executable hash matches the build.
    - Use `-NoInstall` if local installation is not wanted.
    - Without `-BackupDir`, package output goes to `dist/`.
 3. **Verify**:
@@ -31,7 +31,8 @@ description: Prepare and publish a LightAPO release: bump version, build, test, 
    git tag v<version>
    git push origin main
    git push origin v<version>
-   gh release create v<version> "<backup>\LightAPO-Setup.exe" "<backup>\LightAPO-v<version>-win64.zip" ^
+   gh release create v<version> "<backup>\LightAPO-Setup.exe" "<backup>\LightAPO-Setup.exe.sha256" ^
+       "<backup>\LightAPO-v<version>-win64.zip" "<backup>\LightAPO-v<version>-win64.zip.sha256" ^
        --title "LightAPO v<version>" --notes "<release notes>"
    ```
 5. Confirm `git status` is clean and release assets exist.
