@@ -36,16 +36,9 @@ Windows 10/11 x64. Admin/UAC required for install/uninstall. Compatible Realtek 
 
 ## Screenshots
 
-![LightAPO recorder module and recent recordings](docs/screenshots/collage-recorder.png)
-
-<details>
-<summary>More screenshots</summary>
-
 ![LightAPO main window and presets window](docs/screenshots/collage-main.png)
 
 ![LightAPO settings, microphone and connectors pages](docs/screenshots/collage-pages.png)
-
-</details>
 
 ## Build
 
