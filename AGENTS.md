@@ -38,6 +38,9 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 - `src/gui/eq_gui.cpp` - single custom-drawn GDI+ Win32 UI: main window, More settings (including automatic update check), Microphone, Connectors, Presets window, Recent recordings window, tray icon/menu.
   - Update check: background WinHTTP GET to GitHub Releases `latest` (max once per 24 h, cached in `HKCU\Software\LightAPO`, toggle `UpdateCheckEnabled`), never downloads or executes anything; only opens the release page via `ShellExecuteW`.
   - Diagnostics in More copies a system report (OS, settings, Realtek detection, APO registration/endpoints, update state, tails of `lightapo.log`/`install.log`) with `%USERPROFILE%` redacted. `log_line()` appends to `%ProgramData%\LightAPO\lightapo.log` (rotated at 512 KB).
+- `src/gui/mixer_window.cpp/.h` - mixer window: one strip per app (volume, pan, mute, solo) and a master strip with the limiter controls.
+- `src/gui/mixer_sessions.cpp/.h` - Windows audio session backend on the default output. Solo mutes other apps and Windows remembers that mute, so apps muted by solo are saved in `HKCU\Software\LightAPO\MixerSoloMuted` before muting and restored on exit, or on the next start after a crash. Keep that order.
+- `src/gui/mixer_logic.h` - pan, fader and solo rules without Windows calls; covered by `test_engine`.
 - `src/gui/audio_recorder.cpp/.h` - WASAPI microphone capture, flat pre-EQ tap for stereo mix, loopback fallback, resampling, mixing, pause/resume, auto-level/limiter and MP3 encoding.
 - `src/gui/rtk_audio.cpp/.h` - Realtek COM/Core Audio backend (popup toggle, mic controls, jack retasking, recording mode).
 - `src/setup/setup.cpp` - self-contained setup executable: embeds payload as RCDATA, extracts to temp, runs `install.ps1`, installs `Uninstall.exe` and uninstall registry entry, self-elevates via `ShellExecuteEx`.

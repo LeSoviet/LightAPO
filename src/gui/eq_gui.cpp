@@ -26,6 +26,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "meter_shared.h"
 #include "rtk_audio.h"
 #include "audio_recorder.h"
+#include "mixer_window.h"
 #include "app_version.h"
 #include "update_check.h"
 
@@ -63,6 +64,7 @@ enum {
     LIMITER_ID_TOGGLE = 2100,
     LIMITER_ID_CEILING_BASE = 2110,
     LIMITER_ID_RELEASE_BASE = 2120,
+    TRAY_ID_MIXER = 2016,
     TRAY_ID_PROFILE_BASE = 3000,
     PROFILE_ID_BASE = 1000,
     PROFILE_ID_SAVE = 9001,
@@ -111,8 +113,12 @@ static const int kBassFreqY = 160;
 static const int kValueX = 852;
 static const int kProfileL = 404;
 static const int kProfileT = 19;
-static const int kProfileR = 648;
+static const int kProfileR = 556;
 static const int kProfileB = 51;
+static const int kMixerL = 564;
+static const int kMixerT = 19;
+static const int kMixerR = 648;
+static const int kMixerB = 51;
 static const int kSaveL = 656;
 static const int kSaveT = 19;
 static const int kSaveR = 716;
@@ -273,14 +279,6 @@ static HFONT g_header_font;
 static float g_scale = 1.0f;
 static ULONG_PTR g_gdiplus_token = 0;
 
-struct Theme {
-    COLORREF bg, card, card_border;
-    COLORREF text, text2;
-    COLORREF accent, on_accent;
-    COLORREF control, control_hover, control_pressed, control_border;
-    COLORREF thumb, track, grid, column_hover;
-    COLORREF green, yellow, red;
-};
 static Theme g_theme;
 static bool g_dark = false;
 
@@ -312,6 +310,8 @@ static bool g_ignore_hover = false;
 static bool g_ignore_pressed = false;
 static bool g_settings_hover = false;
 static bool g_settings_pressed = false;
+static bool g_mixer_hover = false;
+static bool g_mixer_pressed = false;
 static bool g_update_auto = true;
 static bool g_update_checking = false;
 static bool g_update_checked = false;
@@ -541,6 +541,11 @@ static bool point_in_settings(int x, int y)
     return point_in(x, y, kSettingsL, kSettingsT, kSettingsR, kSettingsB);
 }
 
+static bool point_in_mixer(int x, int y)
+{
+    return point_in(x, y, kMixerL, kMixerT, kMixerR, kMixerB);
+}
+
 static bool point_in_bypass(int x, int y)
 {
     return point_in(x, y, kBypassL, kBypassT, kBypassR, kBypassB);
@@ -705,6 +710,7 @@ static COLORREF shade_color(COLORREF c, float f);
 static bool write_engine_config();
 static bool copy_file_to_clipboard(HWND owner, const std::wstring& path);
 static void update_tray_icon(HWND hwnd);
+static void open_mixer(HWND hwnd);
 static void open_recordings_window(HWND owner);
 static void open_presets_window(HWND owner);
 static void maybe_auto_update_check(HWND hwnd);
@@ -3134,6 +3140,7 @@ static void show_tray_menu(HWND hwnd)
         AppendMenuA(menu, MF_POPUP, (UINT_PTR)rec_menu, "Recorder");
     }
 
+    AppendMenuA(menu, MF_STRING, TRAY_ID_MIXER, "Mixer...");
     AppendMenuA(menu, MF_STRING, TRAY_ID_SETTINGS, "More...");
     AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuA(menu, MF_STRING, TRAY_ID_QUIT, "Quit");
@@ -3193,6 +3200,8 @@ static void show_tray_menu(HWND hwnd)
         InvalidateRect(hwnd, nullptr, FALSE);
     } else if (cmd == TRAY_ID_PRESETS) {
         open_presets_window(hwnd);
+    } else if (cmd == TRAY_ID_MIXER) {
+        open_mixer(hwnd);
     } else if (cmd == TRAY_ID_SETTINGS) {
         ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
         g_view = 1;
@@ -3293,11 +3302,13 @@ static bool write_engine_config()
         bool limiter = out.limiter_enabled;
         double ceiling = out.limiter_ceiling_db;
         double release = out.limiter_release_ms;
+        double lookahead = out.limiter_lookahead_ms;
         out = default_lighteq_config();
         out.enabled = false;
         out.limiter_enabled = limiter;
         out.limiter_ceiling_db = ceiling;
         out.limiter_release_ms = release;
+        out.limiter_lookahead_ms = lookahead;
     }
     bool ok = save_atomic(out);
     if (ok)
@@ -3489,6 +3500,51 @@ static void draw_settings_button(HDC dc)
     draw_text(dc, "More", kSettingsL, kSettingsT, kSettingsR - kSettingsL,
               kSettingsB - kSettingsT, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
               g_font, g_theme.text);
+}
+
+static void draw_mixer_button(HDC dc)
+{
+    draw_plain_button(dc, kMixerL, kMixerT, kMixerR, kMixerB, "Mixer",
+                      g_mixer_hover, g_mixer_pressed, false);
+}
+
+static const LightEqMeterShared* mixer_meter()
+{
+    return g_meter && g_meter->magic == LIGHTEQ_METER_MAGIC ? g_meter : nullptr;
+}
+
+static MixerLimiter mixer_get_limiter()
+{
+    MixerLimiter l;
+    l.enabled = g_cfg.limiter_enabled;
+    l.ceiling_db = g_cfg.limiter_ceiling_db;
+    l.lookahead_ms = g_cfg.limiter_lookahead_ms;
+    l.release_ms = g_cfg.limiter_release_ms;
+    return l;
+}
+
+static bool mixer_set_limiter(const MixerLimiter& l)
+{
+    g_cfg.limiter_enabled = l.enabled;
+    g_cfg.limiter_ceiling_db = l.ceiling_db;
+    g_cfg.limiter_lookahead_ms = l.lookahead_ms;
+    g_cfg.limiter_release_ms = l.release_ms;
+    g_unsaved = true;
+    InvalidateRect(g_main_hwnd, nullptr, FALSE);
+    return write_engine_config();
+}
+
+static void open_mixer(HWND hwnd)
+{
+    MixerHost host;
+    host.owner = hwnd;
+    host.icon_big = g_icon_big;
+    host.icon_small = g_icon_small;
+    host.meter = mixer_meter;
+    host.get_limiter = mixer_get_limiter;
+    host.set_limiter = mixer_set_limiter;
+    host.style_title_bar = apply_title_bar;
+    mixer_open(host, g_theme);
 }
 
 static void draw_bypass_button(HDC dc)
@@ -5538,6 +5594,7 @@ static void paint_all(HDC dc)
     draw_save_button(dc);
     draw_ignore_button(dc);
     draw_settings_button(dc);
+    draw_mixer_button(dc);
     draw_bypass_button(dc);
 
     draw_card(dc, kTopCardY, kTopCardH);
@@ -5723,13 +5780,15 @@ static void update_hover(HWND hwnd, int x, int y)
     bool save = point_in_save(x, y);
     bool ignore = point_in_ignore(x, y);
     bool settings = point_in_settings(x, y);
+    bool mixer = point_in_mixer(x, y);
     bool bypass = point_in_bypass(x, y);
     bool clip = point_in_clip(x, y);
     int rec = recorder_control_at(x, y);
     if (kind != g_hover_kind || band != g_hover_band ||
         profile != g_profile_hover || save != g_save_hover || ignore != g_ignore_hover ||
         settings != g_settings_hover || bypass != g_bypass_hover || clip != g_clip_hover ||
-        rec != g_rec_hover) {
+        rec != g_rec_hover || mixer != g_mixer_hover) {
+        g_mixer_hover = mixer;
         g_hover_kind = kind;
         g_hover_band = band;
         g_profile_hover = profile;
@@ -5779,6 +5838,13 @@ static void hit_test_and_begin_drag(HWND hwnd, int x, int y)
     if (point_in_settings(x, y)) {
         g_settings_pressed = true;
         g_settings_hover = true;
+        SetCapture(hwnd);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    if (point_in_mixer(x, y)) {
+        g_mixer_pressed = true;
+        g_mixer_hover = true;
         SetCapture(hwnd);
         InvalidateRect(hwnd, nullptr, FALSE);
         return;
@@ -6111,6 +6177,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_ignore_hover = over;
                 invalidate_logical(hwnd, kIgnoreL - 2, kIgnoreT - 2, kIgnoreR + 2, kIgnoreB + 2);
             }
+        } else if (g_mixer_pressed) {
+            bool over = point_in_mixer(x, y);
+            if (over != g_mixer_hover) {
+                g_mixer_hover = over;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
         } else if (g_settings_pressed) {
             bool over = point_in_settings(x, y);
             if (over != g_settings_hover) {
@@ -6156,6 +6228,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_save_hover = false;
         g_ignore_hover = false;
         g_settings_hover = false;
+        g_mixer_hover = false;
         g_bypass_hover = false;
         g_clip_hover = false;
         g_back_hover = false;
@@ -6387,6 +6460,16 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
+        if (g_mixer_pressed) {
+            g_mixer_pressed = false;
+            bool click = point_in_mixer(x, y);
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            if (click)
+                open_mixer(hwnd);
+            return 0;
+        }
         if (g_settings_pressed) {
             g_settings_pressed = false;
             bool click = point_in_settings(x, y);
@@ -6469,6 +6552,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_ignore_hover = false;
         g_settings_pressed = false;
         g_settings_hover = false;
+        g_mixer_pressed = false;
+        g_mixer_hover = false;
         g_bypass_pressed = false;
         g_bypass_hover = false;
         g_clip_pressed = false;
@@ -6496,6 +6581,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DWMCOLORIZATIONCOLORCHANGED:
         load_theme();
         apply_title_bar(hwnd);
+        mixer_set_theme(g_theme);
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
 
@@ -6601,7 +6687,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     gr_db = leqm_bits_to_float(InterlockedCompareExchange(&g_meter->limiter_gr_bits, 0, 0));
                     active = true;
                 }
-                if (g_clip_guard) {
+                // The limiter already controls peaks, so Auto clip does not lower the preamp.
+                if (g_clip_guard && !g_cfg.limiter_enabled) {
                     LONG ct = InterlockedCompareExchange(&g_meter->clip_tick, 0, 0);
                     LONG clip_age = (LONG)((DWORD)GetTickCount() - (DWORD)ct);
                     ULONGLONG now64 = GetTickCount64();
@@ -6658,6 +6745,9 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (wp == TIMER_CONFIG_WATCH) {
             check_external_config_change(hwnd);
+            static int mixer_ticks = 0;
+            if (++mixer_ticks % 4 == 0)
+                mixer_service();
             return 0;
         }
         if (wp == TIMER_RECORDER) {
@@ -6713,6 +6803,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_save_pending = false;
         }
         recorder_stop();
+        mixer_shutdown();
         KillTimer(hwnd, TIMER_METER);
         KillTimer(hwnd, TIMER_RECORDER);
         KillTimer(hwnd, TIMER_UPDATE_START);
@@ -6868,6 +6959,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     write_engine_config();
     log_line("started LightAPO v" LIGHTAPO_VERSION_ANSI " profile=%s enabled=%d",
              g_profile.c_str(), g_cfg.enabled ? 1 : 0);
+    mixer_init();
 
     enable_dpi_awareness();
     Gdiplus::GdiplusStartupInput gdiplus_input;

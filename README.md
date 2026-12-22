@@ -17,6 +17,7 @@ Manual package: `LightAPO-v*-win64.zip` (setup, binaries, scripts, resources, sc
 - **EQ**: 31-band graphic EQ, preamp, bass gain/frequency, live peak meter, history.
 - **Presets**: dedicated window to apply, save, save as, rename, delete and restore snapshots; standard and tuned presets.
 - **Bypass & Clip**: power-icon bypass for instant A/B; auto-clip guard that lowers preamp while clipping.
+- **Mixer**: per-app volume, pan, mute and solo (Ctrl+click for several apps), plus a soft output limiter with adjustable ceiling, lookahead and release (off by default).
 - **Recorder**: Microphone / Stereo mix / Both, flat stereo capture before EQ, Pause/Resume, auto-level or manual Mic/Stereo sliders, L/R meter, automatic MP3 save to `Music\LightAPO Recordings`.
 - **Recordings**: recent files window with Play/Stop playback, Copy to clipboard (`Ctrl+V` in Discord/WhatsApp/Explorer) and scrollbar.
 - **Tray**: Open app, EQ, Auto clip, Presets manager, Recorder submenu (Record/Stop, Pause/Resume, source, auto-level, recent recordings), Settings and Quit; record stop auto-copies the MP3 and shows a native notification; icon reflects EQ on/off and recording state.

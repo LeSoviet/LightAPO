@@ -144,6 +144,8 @@ void clamp_lighteq_config(LightEqConfig* cfg)
                                     kLimiterCeilingMax, -1.0);
     cfg->limiter_release_ms = limit(cfg->limiter_release_ms, kLimiterReleaseMin,
                                     kLimiterReleaseMax, 50.0);
+    cfg->limiter_lookahead_ms = limit(cfg->limiter_lookahead_ms, kLimiterLookaheadMin,
+                                      kLimiterLookaheadMax, 3.0);
 }
 
 bool load_lighteq_config(const wchar_t* path, LightEqConfig* out)
@@ -208,6 +210,9 @@ bool load_lighteq_config(const wchar_t* path, LightEqConfig* out)
         } else if (key == "limiter_release_ms") {
             if (!parse_double(val, &cfg.limiter_release_ms))
                 return false;
+        } else if (key == "limiter_lookahead_ms") {
+            if (!parse_double(val, &cfg.limiter_lookahead_ms))
+                return false;
         } else if (key == "graphic_eq") {
             saw_graphic = true;
             cfg.bands.clear();
@@ -268,6 +273,8 @@ bool save_lighteq_config(const wchar_t* path, const LightEqConfig& cfg)
     snprintf(buf, sizeof(buf), "limiter_ceiling_db=%.6g\n", cfg.limiter_ceiling_db);
     out += buf;
     snprintf(buf, sizeof(buf), "limiter_release_ms=%.6g\n", cfg.limiter_release_ms);
+    out += buf;
+    snprintf(buf, sizeof(buf), "limiter_lookahead_ms=%.6g\n", cfg.limiter_lookahead_ms);
     out += buf;
     out += "graphic_eq=";
     for (size_t i = 0; i < cfg.bands.size(); i++) {

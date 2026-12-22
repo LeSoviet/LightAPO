@@ -206,7 +206,8 @@ bool EqEngine::init(const LightEqConfig& config, double sampleRate, int channels
 
     limiter_enabled_ = cfg.limiter_enabled;
     if (limiter_enabled_)
-        limiter_.init(sampleRate, channels_, cfg.limiter_ceiling_db, 3.0, cfg.limiter_release_ms);
+        limiter_.init(sampleRate, channels_, cfg.limiter_ceiling_db, cfg.limiter_lookahead_ms,
+                      cfg.limiter_release_ms);
     frame_buf_.assign((size_t)channels_, 0.0f);
 
     if (bypass_) {

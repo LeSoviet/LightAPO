@@ -1,3 +1,4 @@
+#define NOMINMAX
 #include <windows.h>
 #include <cmath>
 #include <cstdio>
@@ -7,6 +8,7 @@
 #include "apo_engine.h"
 #include "config_format.h"
 #include "update_check.h"
+#include "mixer_logic.h"
 
 static const double kTwoPi = 6.28318530717958647692;
 static int g_failures = 0;
@@ -228,6 +230,13 @@ static void run_checks()
               max_diff);
     }
 
+    ok = load_text("limiter_lookahead_ms=6\n", &cfg);
+    check(ok && cfg.limiter_lookahead_ms == 6.0, "parser reads the limiter lookahead", 0);
+    ok = load_text("limiter_lookahead_ms=99\n", &cfg);
+    check(ok && cfg.limiter_lookahead_ms == kLimiterLookaheadMax, "parser clamps the limiter lookahead", 0);
+    ok = load_text("limiter_enabled=1\n", &cfg);
+    check(ok && cfg.limiter_lookahead_ms == 3.0, "lookahead defaults to 3 ms", 0);
+
     AppVersion current{ 1, 2, 12 };
     check(version_is_newer("1.2.13", current), "update check detects newer patch", 0);
     check(!version_is_newer("1.2.12", current), "update check rejects same version", 0);
@@ -335,10 +344,71 @@ static void run_limiter_checks()
     }
 }
 
+static void run_mixer_checks()
+{
+    float l = 0.0f, r = 0.0f;
+    pan_to_gains(0.0f, &l, &r);
+    check(l == 1.0f && r == 1.0f, "centered pan keeps both sides", 0.0);
+    pan_to_gains(-1.0f, &l, &r);
+    check(l == 1.0f && r == 0.0f, "full left pan silences the right", r);
+    bool same = true;
+    for (float p : { -1.0f, -0.4f, 0.0f, 0.25f, 1.0f }) {
+        pan_to_gains(p, &l, &r);
+        same = same && std::fabs(gains_to_pan(l, r) - p) < 1e-5f;
+    }
+    check(same, "pan survives a round trip", 0.0);
+    check(std::fabs(volume_to_fader(fader_to_volume(0.37f)) - 0.37f) < 1e-5f,
+          "fader survives a round trip", 0.0);
+
+    const SoloState::Keys all = { L"a", L"b", L"c" };
+    SoloState s;
+    s.observe(L"a", false);
+    s.observe(L"b", false);
+    s.observe(L"c", true); // muted by the user
+    s.click(L"a", false);
+    s.update_held(all);
+    check(!s.should_mute(L"a") && s.should_mute(L"b") && s.should_mute(L"c"), "solo mutes the rest", 0.0);
+    check(s.held() == SoloState::Keys({ L"b" }), "only solo mutes are held", 0.0);
+    s.click(L"b", true);
+    s.update_held(all);
+    check(!s.should_mute(L"a") && !s.should_mute(L"b") && s.held().empty(), "ctrl+click adds to the solo", 0.0);
+    s.click(L"b", false);
+    check(s.should_mute(L"a") && !s.should_mute(L"b"), "plain click solos only one", 0.0);
+    s.click(L"b", false);
+    s.update_held(all);
+    check(!s.any_solo() && !s.should_mute(L"a") && s.should_mute(L"c"), "clearing keeps the user's mute", 0.0);
+
+    // "b" closes while silenced by a solo and opens again later.
+    s.click(L"a", false);
+    s.update_held(all);
+    s.keep_only({ L"a" });
+    s.clear();
+    s.update_held({ L"a" });
+    check(s.held().count(L"b") == 1, "a closed app stays listed to be unmuted", 0.0);
+    s.observe(L"b", true); // Windows remembered the mute
+    s.update_held({ L"a", L"b" });
+    check(!s.should_mute(L"b") && s.held().count(L"b") == 0, "and is unmuted when it returns", 0.0);
+
+    // LightAPO closed unexpectedly during a solo.
+    SoloState next;
+    next.set_held({ L"b" });
+    next.observe(L"b", true);
+    next.observe(L"c", true);
+    check(!next.should_mute(L"b") && next.should_mute(L"c"), "restart undoes solo mutes only", 0.0);
+
+    s = SoloState();
+    s.observe(L"a", false);
+    s.observe(L"b", false);
+    s.click(L"a", false);
+    s.keep_only({ L"b" });
+    check(!s.should_mute(L"b"), "closing the soloed app ends the solo", 0.0);
+}
+
 int main(int argc, char** argv)
 {
     run_checks();
     run_limiter_checks();
+    run_mixer_checks();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;
