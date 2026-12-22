@@ -98,7 +98,7 @@ bool parse_latest_release(const std::string& body, std::string* version, std::st
     AppVersion parsed;
     if (!parse_app_version(tag.c_str(), &parsed))
         return false;
-    if (release_url.rfind("https://github.com/LeSoviet/LightAPO/releases/", 0) != 0)
+    if (release_url.rfind("https://github.com/LightSuite/LightAPO/releases/", 0) != 0)
         return false;
     *version = tag;
     *url = release_url;

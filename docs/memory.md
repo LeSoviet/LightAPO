@@ -2,6 +2,12 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - LightSuite organization migration
+
+- Repository moved from `LeSoviet/LightAPO` to `LightSuite/LightAPO`; local origin updated.
+- Updated release/license badges and download links (`README.md`), update-check API and release URL validation (`src/common/update_check.cpp`, `src/gui/eq_gui.cpp`) and test expectations (`src/tests/test_engine.cpp`) from `LeSoviet` to `LightSuite`.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine` exit 0, `test_com` exit 0.
+
 ## 2026-12-22 - v1.2.26 release
 
 - Fixes presets window sections: bundled profile names always appear under "Default presets" and only non-bundled profiles under "Your presets" (`src/gui/presets_window.cpp`).

@@ -1951,7 +1951,7 @@ static bool http_get_latest_release(std::string& body)
         return false;
     }
     HINTERNET request = WinHttpOpenRequest(connect, L"GET",
-                                           L"/repos/LeSoviet/LightAPO/releases/latest",
+                                           L"/repos/LightSuite/LightAPO/releases/latest",
                                            nullptr, WINHTTP_NO_REFERER,
                                            WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
     bool ok = false;
@@ -2092,7 +2092,7 @@ static void handle_update_result(HWND hwnd, UpdateResult* res)
 
 static void open_update_url()
 {
-    if (g_update_url.rfind("https://github.com/LeSoviet/LightAPO/releases/", 0) != 0)
+    if (g_update_url.rfind("https://github.com/LightSuite/LightAPO/releases/", 0) != 0)
         return;
     std::wstring url = utf8_to_wide(g_update_url);
     ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);

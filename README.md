@@ -7,13 +7,13 @@
   31-band graphic EQ, presets, per-app mixer, output limiter, flat MP3 recorder and Realtek controls.
 </p>
 <p align="center">
-  <a href="https://github.com/LeSoviet/LightAPO/releases/latest"><img src="https://img.shields.io/github/v/release/LeSoviet/LightAPO?style=for-the-badge&logo=github&label=release&color=2ea44f" alt="Latest release"></a>
+  <a href="https://github.com/LightSuite/LightAPO/releases/latest"><img src="https://img.shields.io/github/v/release/LightSuite/LightAPO?style=for-the-badge&logo=github&label=release&color=2ea44f" alt="Latest release"></a>
   <a href="#compatibility-and-limitations"><img src="https://img.shields.io/badge/Windows-10%2022H2%20%7C%2011%20x64-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 22H2 and Windows 11 x64"></a>
   <a href="#building"><img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=for-the-badge&logo=c%2B%2B&logoColor=white" alt="C++17"></a>
   <a href="#features"><img src="https://img.shields.io/badge/Framework-Win32-24292F?style=for-the-badge&logo=windows&logoColor=white" alt="Win32"></a>
   <a href="#features"><img src="https://img.shields.io/badge/Audio-APO%20%2F%20WASAPI-7C3AED?style=for-the-badge" alt="Audio APO and WASAPI"></a>
   <a href="#features"><img src="https://img.shields.io/badge/Recorder-Media%20Foundation-2563EB?style=for-the-badge" alt="Media Foundation recorder"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/LeSoviet/LightAPO?style=for-the-badge&color=blue" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/LightSuite/LightAPO?style=for-the-badge&color=blue" alt="MIT License"></a>
 </p>
 <p align="center">
   <a href="#demo">Demo</a> ·
@@ -61,7 +61,7 @@ Native Windows audio toolkit for sound control: 31-band graphic EQ, presets, per
 
 ## Download
 
-Download `LightAPO-Setup.exe` from [Releases](https://github.com/LeSoviet/LightAPO/releases/latest) and run it. UAC is required; LightAPO opens automatically after installation.
+Download `LightAPO-Setup.exe` from [Releases](https://github.com/LightSuite/LightAPO/releases/latest) and run it. UAC is required; LightAPO opens automatically after installation.
 
 - Installs to `%ProgramFiles%\LightAPO` with a desktop shortcut and an **Installed apps** entry.
 - Data is stored in `%ProgramData%\LightAPO`; legacy `%ProgramData%\LightEQ` is migrated automatically.

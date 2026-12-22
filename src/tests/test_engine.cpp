@@ -254,7 +254,7 @@ static void run_checks()
     std::string ver, url;
     bool release_ok = parse_latest_release(
         "{\"tag_name\": \"v1.2.13\", \"html_url\": "
-        "\"https://github.com/LeSoviet/LightAPO/releases/tag/v1.2.13\"}",
+        "\"https://github.com/LightSuite/LightAPO/releases/tag/v1.2.13\"}",
         &ver, &url);
     check(release_ok && ver == "1.2.13" && url.find("/releases/tag/v1.2.13") != std::string::npos,
           "release JSON parsed", 0);
@@ -651,7 +651,7 @@ static void run_diagnostics_checks()
     s.update_checked = true;
     s.update_last_check = 0;
     s.update_latest = "9.9.9";
-    s.update_url = "https://github.com/LeSoviet/LightAPO/releases/tag/v9.9.9";
+    s.update_url = "https://github.com/LightSuite/LightAPO/releases/tag/v9.9.9";
     s.log_tail = "LOG LINE";
     s.install_tail = "INSTALL LINE";
     s.user_profile = profile;
@@ -708,7 +708,7 @@ static void run_diagnostics_checks()
                   std::string::npos &&
               report.find("Last check: never | latest known: 9.9.9 | current: " +
                           std::string(LIGHTAPO_VERSION_ANSI) + "\n") != std::string::npos &&
-              report.find("Release URL: https://github.com/LeSoviet/LightAPO/releases/tag/v9.9.9\n") !=
+              report.find("Release URL: https://github.com/LightSuite/LightAPO/releases/tag/v9.9.9\n") !=
                   std::string::npos,
           "diagnostics report renders update state and release URL", 0.0);
     const std::string tail =
