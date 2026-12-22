@@ -24,6 +24,10 @@ private:
         double re, im;
     };
 
+    struct ComplexF {
+        float re, im;
+    };
+
     struct Biquad {
         double b0 = 1.0, b1 = 0.0, b2 = 0.0;
         double a1 = 0.0, a2 = 0.0;
@@ -50,7 +54,7 @@ private:
         Biquad ls;
         std::vector<double> in_block;
         int in_count = 0;
-        std::vector<Complex> xhist;
+        std::vector<ComplexF> xhist;
         int hist_write = 0;
         std::vector<double> tail;
         std::vector<double> out_ring;
@@ -62,6 +66,7 @@ private:
     };
 
     static void fft(std::vector<Complex>& a, bool inverse);
+    static void fft_f(std::vector<ComplexF>& a, bool inverse);
     static void design_low_shelf(double gain_db, double fc, double sampleRate, Biquad* bq);
     static double gain_at(const std::vector<EqBand>& bands, double freq);
     static void generate_minphase_fir(const std::vector<EqBand>& bands, double sampleRate,
@@ -77,11 +82,11 @@ private:
     bool delay_only_ = false;
     Biquad ls_proto_;
     std::vector<double> fir_;
-    std::vector<Complex> h_spec_;
+    std::vector<ComplexF> h_spec_;
     int partitions_ = 0;
     int block_size_ = 0;
     int fft_size_ = 0;
-    std::vector<Complex> scratch_x_;
-    std::vector<Complex> scratch_y_;
+    std::vector<ComplexF> scratch_x_;
+    std::vector<ComplexF> scratch_y_;
     std::vector<ChannelState> ch_;
 };

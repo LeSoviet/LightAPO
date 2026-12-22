@@ -48,6 +48,38 @@ void EqEngine::fft(std::vector<Complex>& a, bool inverse)
     }
 }
 
+void EqEngine::fft_f(std::vector<ComplexF>& a, bool inverse)
+{
+    const int n = (int)a.size();
+    for (int i = 1, j = 0; i < n; i++) {
+        int bit = n >> 1;
+        for (; j & bit; bit >>= 1)
+            j ^= bit;
+        j ^= bit;
+        if (i < j) {
+            ComplexF t = a[i];
+            a[i] = a[j];
+            a[j] = t;
+        }
+    }
+    for (int len = 2; len <= n; len <<= 1) {
+        double ang = 2.0 * kPi / len * (inverse ? 1.0 : -1.0);
+        ComplexF wlen{ (float)std::cos(ang), (float)std::sin(ang) };
+        int half = len >> 1;
+        for (int i = 0; i < n; i += len) {
+            ComplexF w{ 1.0f, 0.0f };
+            for (int j = 0; j < half; j++) {
+                ComplexF u = a[i + j];
+                ComplexF t = a[i + j + half];
+                ComplexF v{ t.re * w.re - t.im * w.im, t.re * w.im + t.im * w.re };
+                a[i + j] = { u.re + v.re, u.im + v.im };
+                a[i + j + half] = { u.re - v.re, u.im - v.im };
+                w = { w.re * wlen.re - w.im * wlen.im, w.re * wlen.im + w.im * wlen.re };
+            }
+        }
+    }
+}
+
 void EqEngine::design_low_shelf(double gain_db, double fc, double sampleRate, Biquad* bq)
 {
     // Matches Equalizer APO's "LS" filter: corner frequency with default slope S=0.9.
@@ -214,9 +246,9 @@ bool EqEngine::init(const LightEqConfig& config, double sampleRate, int channels
         block_size_ = kBlockSize;
         fft_size_ = block_size_ * 2;
         partitions_ = (kFirLength + block_size_ - 1) / block_size_;
-        h_spec_.assign((size_t)partitions_ * fft_size_, { 0.0, 0.0 });
-        scratch_x_.assign(fft_size_, { 0.0, 0.0 });
-        scratch_y_.assign(fft_size_, { 0.0, 0.0 });
+        h_spec_.assign((size_t)partitions_ * fft_size_, { 0.0f, 0.0f });
+        scratch_x_.assign(fft_size_, { 0.0f, 0.0f });
+        scratch_y_.assign(fft_size_, { 0.0f, 0.0f });
 
         std::vector<Complex> tmp(fft_size_);
         for (int p = 0; p < partitions_; p++) {
@@ -225,8 +257,9 @@ bool EqEngine::init(const LightEqConfig& config, double sampleRate, int channels
             for (int k = 0; k < block_size_ && base + k < kFirLength; k++)
                 tmp[k].re = fir_[base + k];
             fft(tmp, false);
-            memcpy(&h_spec_[(size_t)p * fft_size_], tmp.data(),
-                   sizeof(Complex) * fft_size_);
+            ComplexF* dst = &h_spec_[(size_t)p * fft_size_];
+            for (int k = 0; k < fft_size_; k++)
+                dst[k] = { (float)tmp[k].re, (float)tmp[k].im };
         }
     } else if (delay_only_) {
         // Flat graphic curve: skip the FIR convolution but keep the same latency.
@@ -241,7 +274,7 @@ bool EqEngine::init(const LightEqConfig& config, double sampleRate, int channels
         c.in_count = 0;
         if (has_graphic_) {
             c.in_block.assign(block_size_, 0.0);
-            c.xhist.assign((size_t)partitions_ * fft_size_, Complex{ 0.0, 0.0 });
+            c.xhist.assign((size_t)partitions_ * fft_size_, ComplexF{ 0.0f, 0.0f });
             c.hist_write = 0;
             c.tail.assign(block_size_, 0.0);
             c.out_cap = block_size_ * 4;
@@ -268,7 +301,7 @@ void EqEngine::reset()
         }
         if (has_graphic_) {
             std::fill(c.in_block.begin(), c.in_block.end(), 0.0);
-            std::fill(c.xhist.begin(), c.xhist.end(), Complex{ 0.0, 0.0 });
+            std::fill(c.xhist.begin(), c.xhist.end(), ComplexF{ 0.0f, 0.0f });
             c.hist_write = 0;
             std::fill(c.tail.begin(), c.tail.end(), 0.0);
             c.out_head = 0;
@@ -283,36 +316,36 @@ void EqEngine::process_block(ChannelState& ch)
     const int B = block_size_;
     const int P = partitions_;
 
-    std::vector<Complex>& x = scratch_x_;
-    std::vector<Complex>& y = scratch_y_;
+    std::vector<ComplexF>& x = scratch_x_;
+    std::vector<ComplexF>& y = scratch_y_;
     for (int k = 0; k < M; k++) {
-        x[k] = { 0.0, 0.0 };
-        y[k] = { 0.0, 0.0 };
+        x[k] = { 0.0f, 0.0f };
+        y[k] = { 0.0f, 0.0f };
     }
     for (int i = 0; i < B; i++)
-        x[i].re = ch.in_block[i];
-    fft(x, false);
+        x[i].re = (float)ch.in_block[i];
+    fft_f(x, false);
 
     int w = ch.hist_write;
-    memcpy(&ch.xhist[(size_t)w * M], x.data(), sizeof(Complex) * M);
+    memcpy(&ch.xhist[(size_t)w * M], x.data(), sizeof(ComplexF) * M);
 
     for (int p = 0; p < P; p++) {
         int idx = w - p;
         if (idx < 0)
             idx += P;
-        const Complex* xp = &ch.xhist[(size_t)idx * M];
-        const Complex* hp = &h_spec_[(size_t)p * M];
+        const ComplexF* xp = &ch.xhist[(size_t)idx * M];
+        const ComplexF* hp = &h_spec_[(size_t)p * M];
         for (int k = 0; k < M; k++) {
             y[k].re += hp[k].re * xp[k].re - hp[k].im * xp[k].im;
             y[k].im += hp[k].re * xp[k].im + hp[k].im * xp[k].re;
         }
     }
 
-    fft(y, true);
+    fft_f(y, true);
     const double scale = 1.0 / M;
     for (int i = 0; i < B; i++) {
-        double v = y[i].re * scale + ch.tail[i];
-        ch.tail[i] = y[B + i].re * scale;
+        double v = (double)y[i].re * scale + ch.tail[i];
+        ch.tail[i] = (double)y[B + i].re * scale;
         int slot = ch.out_head + ch.out_count;
         if (slot >= ch.out_cap)
             slot -= ch.out_cap;
