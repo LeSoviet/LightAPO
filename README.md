@@ -18,8 +18,8 @@ Manual package: `LightAPO-v*-win64.zip` (setup, binaries, scripts, resources, sc
 - **Presets**: dedicated window to apply, save, save as, rename, delete and restore snapshots; standard and tuned presets.
 - **Bypass & Clip**: power-icon bypass for instant A/B; auto-clip guard that lowers preamp while clipping.
 - **Recorder**: Microphone / Stereo mix / Both, flat stereo capture before EQ, Pause/Resume, auto-level or manual Mic/Stereo sliders, L/R meter, automatic MP3 save to `Music\LightAPO Recordings`.
-- **Recordings**: recent files window; click to copy the file (`Ctrl+V` in Discord/WhatsApp/Explorer).
-- **Tray**: Record/Stop (stop auto-copies and shows a native Windows notification); icon reflects EQ on/off and recording state.
+- **Recordings**: recent files window with Play/Stop playback, Copy to clipboard (`Ctrl+V` in Discord/WhatsApp/Explorer) and scrollbar.
+- **Tray**: Open app, EQ, Auto clip, Presets manager, Recorder submenu (Record/Stop, Pause/Resume, source, auto-level, recent recordings), Settings and Quit; record stop auto-copies the MP3 and shows a native notification; icon reflects EQ on/off and recording state.
 - **Realtek**: front panel popup, mic volume/mute/boost/NS/AEC/format, jack retasking and recording mode.
 - **Settings**: startup, minimize to tray, always on top, remember position, MPO toggle.
 - **UI**: Windows 11-style light/dark, per-monitor DPI aware, native C++/Win32.

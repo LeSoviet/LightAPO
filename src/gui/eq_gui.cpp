@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <mmsystem.h>
 #include <commctrl.h>
 #include <objidl.h>
 #include <shellapi.h>
@@ -35,6 +36,14 @@ enum {
     TRAY_ID_ENABLED = 2001,
     TRAY_ID_QUIT = 2002,
     TRAY_ID_RECORD = 2003,
+    TRAY_ID_SHOW = 2004,
+    TRAY_ID_AUTOCLIP = 2005,
+    TRAY_ID_PRESETS = 2006,
+    TRAY_ID_PAUSE = 2007,
+    TRAY_ID_RECORDINGS = 2008,
+    TRAY_ID_AUTOLEVEL = 2009,
+    TRAY_ID_SOURCE_BASE = 2010,
+    TRAY_ID_SETTINGS = 2014,
     TRAY_ID_PROFILE_BASE = 3000,
     PROFILE_ID_BASE = 1000,
     PROFILE_ID_SAVE = 9001,
@@ -248,6 +257,9 @@ static HANDLE g_meter_map = nullptr;
 static LightEqMeterShared* g_meter = nullptr;
 static float g_disp_l = 0.0f;
 static float g_disp_r = 0.0f;
+static float g_num_l = 0.0f;
+static float g_num_r = 0.0f;
+static int g_meter_text_div = 0;
 
 enum DragKind {
     DRAG_NONE = 0,
@@ -280,6 +292,9 @@ static float g_rec_mic_db = 0.0f;
 static float g_rec_stereo_db = 0.0f;
 static float g_rec_meter_l = 0.0f;
 static float g_rec_meter_r = 0.0f;
+static float g_rec_num_l = 0.0f;
+static float g_rec_num_r = 0.0f;
+static int g_rec_text_div = 0;
 static bool g_minimize_on_close = true;
 static bool g_always_on_top = false;
 static bool g_start_minimized = false;
@@ -613,6 +628,8 @@ static COLORREF shade_color(COLORREF c, float f);
 static bool write_engine_config();
 static bool copy_file_to_clipboard(HWND owner, const std::wstring& path);
 static void update_tray_icon(HWND hwnd);
+static void open_recordings_window(HWND owner);
+static void open_presets_window(HWND owner);
 static HWND g_main_hwnd = nullptr;
 
 static bool open_meter_shared()
@@ -2307,7 +2324,13 @@ static void show_tray_menu(HWND hwnd)
     HMENU menu = CreatePopupMenu();
     if (!menu)
         return;
+    bool recording = recorder_is_recording();
+    bool paused = recorder_is_paused();
+
+    AppendMenuA(menu, MF_STRING, TRAY_ID_SHOW, "Open LightAPO");
+    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuA(menu, MF_STRING | (g_cfg.enabled ? MF_CHECKED : 0), TRAY_ID_ENABLED, "EQ Enabled");
+    AppendMenuA(menu, MF_STRING | (g_clip_guard ? MF_CHECKED : 0), TRAY_ID_AUTOCLIP, "Auto clip");
 
     HMENU preset_menu = CreatePopupMenu();
     if (preset_menu) {
@@ -2315,11 +2338,37 @@ static void show_tray_menu(HWND hwnd)
             UINT flags = MF_STRING | (g_profiles[i] == g_profile ? MF_CHECKED : 0);
             AppendMenuA(preset_menu, flags, PROFILE_ID_BASE + (int)i, g_profiles[i].c_str());
         }
-        AppendMenuA(menu, MF_POPUP, (UINT_PTR)preset_menu, "Preset");
+        AppendMenuA(preset_menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuA(preset_menu, MF_STRING, TRAY_ID_PRESETS, "Manage presets...");
+        AppendMenuA(menu, MF_POPUP, (UINT_PTR)preset_menu, "Presets");
     }
-    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuA(menu, MF_STRING, TRAY_ID_RECORD,
-                recorder_is_recording() ? "Stop recording" : "Record");
+
+    HMENU rec_menu = CreatePopupMenu();
+    if (rec_menu) {
+        AppendMenuA(rec_menu, MF_STRING, TRAY_ID_RECORD,
+                    recording ? "Stop recording" : "Record");
+        AppendMenuA(rec_menu, MF_STRING | (recording ? 0 : MF_GRAYED), TRAY_ID_PAUSE,
+                    paused ? "Resume" : "Pause");
+        AppendMenuA(rec_menu, MF_STRING | (g_rec_auto_level ? MF_CHECKED : 0), TRAY_ID_AUTOLEVEL,
+                    "Auto-level mic + stereo mix");
+        HMENU src_menu = CreatePopupMenu();
+        if (src_menu) {
+            const char* src_labels[3] = {
+                "Microphone", "Stereo mix (system audio)", "Microphone + Stereo mix"
+            };
+            for (int i = 0; i < 3; i++) {
+                UINT flags = MF_STRING | (g_rec_source == i ? MF_CHECKED : 0) |
+                             (recording ? MF_GRAYED : 0);
+                AppendMenuA(src_menu, flags, TRAY_ID_SOURCE_BASE + i, src_labels[i]);
+            }
+            AppendMenuA(rec_menu, MF_POPUP, (UINT_PTR)src_menu, "Source");
+        }
+        AppendMenuA(rec_menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuA(rec_menu, MF_STRING, TRAY_ID_RECORDINGS, "Recent recordings...");
+        AppendMenuA(menu, MF_POPUP, (UINT_PTR)rec_menu, "Recorder");
+    }
+
+    AppendMenuA(menu, MF_STRING, TRAY_ID_SETTINGS, "Settings...");
     AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuA(menu, MF_STRING, TRAY_ID_QUIT, "Quit");
 
@@ -2340,13 +2389,47 @@ static void show_tray_menu(HWND hwnd)
     DestroyMenu(menu);
     PostMessageA(hwnd, WM_NULL, 0, 0);
 
-    if (cmd == TRAY_ID_ENABLED) {
+    if (cmd == TRAY_ID_SHOW) {
+        ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+        SetForegroundWindow(hwnd);
+    } else if (cmd == TRAY_ID_ENABLED) {
         toggle_eq(hwnd);
+    } else if (cmd == TRAY_ID_AUTOCLIP) {
+        toggle_clip_guard(hwnd);
+    } else if (cmd == TRAY_ID_PRESETS) {
+        open_presets_window(hwnd);
+    } else if (cmd == TRAY_ID_SETTINGS) {
+        ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+        g_view = 1;
+        reset_page_interaction();
+        refresh_settings_cache();
+        set_status("");
+        InvalidateRect(hwnd, nullptr, FALSE);
+        SetForegroundWindow(hwnd);
+    } else if (cmd == TRAY_ID_RECORDINGS) {
+        open_recordings_window(hwnd);
     } else if (cmd == TRAY_ID_RECORD) {
         if (recorder_is_recording())
             finish_recording_ui(hwnd, true, true);
         else
             toggle_recording(hwnd);
+    } else if (cmd == TRAY_ID_PAUSE) {
+        toggle_recording_pause(hwnd);
+    } else if (cmd == TRAY_ID_AUTOLEVEL) {
+        g_rec_auto_level = !g_rec_auto_level;
+        reg_set_dword(L"RecorderAutoLevel", g_rec_auto_level ? 1 : 0);
+        recorder_set_auto_level(g_rec_auto_level);
+        set_status(g_rec_auto_level ? "Auto-level enabled for mic + stereo mix"
+                                    : "Auto-level disabled - manual levels");
+        InvalidateRect(hwnd, nullptr, FALSE);
+    } else if (cmd >= TRAY_ID_SOURCE_BASE && cmd <= TRAY_ID_SOURCE_BASE + 2) {
+        if (!recorder_is_recording()) {
+            g_rec_source = cmd - TRAY_ID_SOURCE_BASE;
+            reg_set_dword(L"RecorderSource", (DWORD)g_rec_source);
+            std::string msg = std::string("Recording source: ") + recorder_source_name(g_rec_source);
+            set_status(msg.c_str());
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
     } else if (cmd == TRAY_ID_QUIT) {
         g_really_quit = true;
         DestroyWindow(hwnd);
@@ -2410,7 +2493,8 @@ static void invalidate_logical(HWND hwnd, int l, int t, int r, int b)
 
 static void invalidate_meter(HWND hwnd)
 {
-    RECT r = { 0, px((float)kMeterCardY - 4), px((float)kClientW), px((float)kClientH) };
+    RECT r = { 0, px((float)kMeterCardY - 4), px((float)kClientW),
+               px((float)(kMeterCardY + kMeterCardH + 4)) };
     InvalidateRect(hwnd, &r, FALSE);
 }
 
@@ -2788,6 +2872,7 @@ static void draw_meter(HDC dc)
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_title_font, g_theme.text);
 
     float peaks[2] = { g_disp_l, g_disp_r };
+    float num_peaks[2] = { g_num_l, g_num_r };
     float max_peaks[2] = { 0.0f, 0.0f };
     bool clip = false;
     if (g_meter) {
@@ -2828,15 +2913,16 @@ static void draw_meter(HDC dc)
         }
 
         char live_buf[64];
-        if (peak <= 1e-5f)
+        float live_peak = num_peaks[r];
+        if (live_peak <= 1e-5f)
             snprintf(live_buf, sizeof(live_buf), "-inf dB");
         else {
-            float db = 20.0f * std::log10(peak);
+            float db = 20.0f * std::log10(live_peak);
             snprintf(live_buf, sizeof(live_buf), db >= 0.0f ? "+%.1f dB" : "%.1f dB", db);
         }
         draw_text(dc, live_buf, live_x, by - 6, 60, 18,
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font,
-                  peak >= 1.0f ? g_theme.red : g_theme.text);
+                  live_peak >= 1.0f ? g_theme.red : g_theme.text);
 
         char max_buf[64];
         float max_peak = max_peaks[r];
@@ -2892,14 +2978,21 @@ struct RecordingsWindowState {
     std::vector<RecordingEntry> items;
     int hover = -1;
     int pressed = -1;
+    int hover_play = -1;
+    int pressed_play = -1;
+    int hover_copy = -1;
+    int pressed_copy = -1;
     int copied = -1;
     int scroll = 0;
+    bool scroll_dragging = false;
     bool close_hover = false;
     bool close_pressed = false;
     std::string status;
 };
 
 static RecordingsWindowState g_recwin;
+static bool g_rec_playing = false;
+static std::wstring g_rec_playing_path;
 static const int kRecWinW = 560;
 static const int kRecWinH = 572;
 static const int kRecWinListY = 78;
@@ -2908,6 +3001,10 @@ static const int kRecWinRowW = 528;
 static const int kRecWinRowH = 46;
 static const int kRecWinRowPitch = 52;
 static const int kRecWinVisibleRows = 8;
+static const int kRecWinScrollX = 546;
+static const int kRecWinScrollW = 8;
+static const int kRecWinScrollTop = kRecWinListY;
+static const int kRecWinScrollH = kRecWinVisibleRows * kRecWinRowPitch;
 
 static std::string recwin_wide_to_acp(const std::wstring& s)
 {
@@ -3009,9 +3106,115 @@ static bool copy_file_to_clipboard(HWND owner, const std::wstring& path)
     return ok;
 }
 
+static void clamp_recwin_scroll();
+
 static bool recwin_close_hit(int x, int y)
 {
     return point_in(x, y, 464, 14, 540, 44);
+}
+
+static int recwin_slot_row_y(int row)
+{
+    int slot = row - g_recwin.scroll;
+    if (slot < 0 || slot >= kRecWinVisibleRows)
+        return -1;
+    return kRecWinListY + slot * kRecWinRowPitch;
+}
+
+static bool recwin_play_hit(int x, int y, int row)
+{
+    int ry = recwin_slot_row_y(row);
+    return ry >= 0 && point_in(x, y, 454, ry + 8, 530, ry + 38);
+}
+
+static bool recwin_copy_hit(int x, int y, int row)
+{
+    int ry = recwin_slot_row_y(row);
+    return ry >= 0 && point_in(x, y, 390, ry + 8, 446, ry + 38);
+}
+
+static bool recwin_has_scrollbar()
+{
+    return (int)g_recwin.items.size() > kRecWinVisibleRows;
+}
+
+static int recwin_scroll_thumb_h()
+{
+    int count = (int)g_recwin.items.size();
+    if (count <= kRecWinVisibleRows)
+        return kRecWinScrollH;
+    int h = kRecWinScrollH * kRecWinVisibleRows / count;
+    if (h < 28)
+        h = 28;
+    if (h > kRecWinScrollH)
+        h = kRecWinScrollH;
+    return h;
+}
+
+static int recwin_scroll_thumb_y()
+{
+    int count = (int)g_recwin.items.size();
+    int range = count - kRecWinVisibleRows;
+    if (range <= 0)
+        return kRecWinScrollTop;
+    int travel = kRecWinScrollH - recwin_scroll_thumb_h();
+    return kRecWinScrollTop + (travel * g_recwin.scroll + range / 2) / range;
+}
+
+static bool recwin_scrollbar_hit(int x, int y)
+{
+    return recwin_has_scrollbar() &&
+           point_in(x, y, kRecWinScrollX - 4, kRecWinScrollTop,
+                    kRecWinScrollX + kRecWinScrollW + 4, kRecWinScrollTop + kRecWinScrollH);
+}
+
+static void recwin_scroll_from_y(int y)
+{
+    int count = (int)g_recwin.items.size();
+    int range = count - kRecWinVisibleRows;
+    if (range <= 0) {
+        g_recwin.scroll = 0;
+        return;
+    }
+    int thumb_h = recwin_scroll_thumb_h();
+    int travel = kRecWinScrollH - thumb_h;
+    if (travel <= 0) {
+        g_recwin.scroll = 0;
+        return;
+    }
+    int pos = y - kRecWinScrollTop - thumb_h / 2;
+    if (pos < 0) pos = 0;
+    if (pos > travel) pos = travel;
+    g_recwin.scroll = (pos * range + travel / 2) / travel;
+    clamp_recwin_scroll();
+}
+
+static void stop_recording_playback()
+{
+    if (g_rec_playing) {
+        mciSendStringW(L"stop recplay", nullptr, 0, nullptr);
+        mciSendStringW(L"close recplay", nullptr, 0, nullptr);
+        g_rec_playing = false;
+        g_rec_playing_path.clear();
+    }
+}
+
+static bool start_recording_playback(const std::wstring& path)
+{
+    stop_recording_playback();
+    std::wstring open = L"open \"" + path + L"\" type mpegvideo alias recplay";
+    if (mciSendStringW(open.c_str(), nullptr, 0, nullptr) != 0) {
+        std::wstring fallback = L"open \"" + path + L"\" alias recplay";
+        if (mciSendStringW(fallback.c_str(), nullptr, 0, nullptr) != 0)
+            return false;
+    }
+    if (mciSendStringW(L"play recplay", nullptr, 0, nullptr) != 0) {
+        mciSendStringW(L"close recplay", nullptr, 0, nullptr);
+        return false;
+    }
+    g_rec_playing = true;
+    g_rec_playing_path = path;
+    return true;
 }
 
 static int recwin_row_at(int x, int y)
@@ -3051,7 +3254,7 @@ static void paint_recordings_window(HDC dc)
 
     draw_text(dc, "Recent recordings", 20, 10, 400, 36,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_header_font, g_theme.text);
-    draw_text(dc, "Click a recording to copy the file, then paste with Ctrl+V.", 20, 44, 430, 18,
+    draw_text(dc, "Play to listen, or copy to the clipboard.", 20, 44, 430, 18,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
     draw_plain_button(dc, 464, 14, 540, 44, "Close",
                       g_recwin.close_hover, g_recwin.close_pressed, false);
@@ -3073,26 +3276,42 @@ static void paint_recordings_window(HDC dc)
             fill_round(dc, (float)kRecWinRowX, (float)y,
                        (float)(kRecWinRowX + kRecWinRowW), (float)(y + kRecWinRowH),
                        6, fill, &g_theme.control_border);
+            const RecordingEntry& e = g_recwin.items[idx];
+            bool playing = g_rec_playing && g_rec_playing_path == e.path;
             if (g_recwin.copied == idx)
                 fill_round(dc, (float)kRecWinRowX, (float)y, (float)(kRecWinRowX + 4),
                            (float)(y + kRecWinRowH), 2, g_theme.accent);
-            const RecordingEntry& e = g_recwin.items[idx];
-            draw_text(dc, e.name, 32, y + 4, 400, 22,
+            else if (playing)
+                fill_round(dc, (float)kRecWinRowX, (float)y, (float)(kRecWinRowX + 4),
+                           (float)(y + kRecWinRowH), 2, g_theme.green);
+            draw_text(dc, e.name, 32, y + 4, 350, 22,
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                       g_font, g_theme.text);
-            draw_text(dc, e.meta, 32, y + 24, 400, 16,
+            draw_text(dc, e.meta, 32, y + 24, 350, 16,
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-            draw_text(dc, "Copy", 448, y + 14, 80, 18,
-                      DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.accent);
+            draw_plain_button(dc, 390, y + 8, 446, y + 38, "Copy",
+                              g_recwin.hover_copy == idx, g_recwin.pressed_copy == idx, false);
+            draw_action_button(dc, 454, y + 8, 530, y + 38, playing ? "Stop" : "Play",
+                               playing ? g_theme.red : g_theme.green,
+                               g_recwin.hover_play == idx, g_recwin.pressed_play == idx);
+        }
+        if (recwin_has_scrollbar()) {
+            float sx = (float)kRecWinScrollX;
+            float sw = (float)kRecWinScrollW;
+            fill_round(dc, sx, (float)kRecWinScrollTop, sx + sw,
+                       (float)(kRecWinScrollTop + kRecWinScrollH), sw * 0.5f, g_theme.track);
+            int thumb_h = recwin_scroll_thumb_h();
+            int thumb_y = recwin_scroll_thumb_y();
+            fill_round(dc, sx, (float)thumb_y, sx + sw, (float)(thumb_y + thumb_h),
+                       sw * 0.5f, g_theme.text2);
         }
     }
 
-    const char* status = g_recwin.status.empty()
-        ? "Click a recording to copy it. Paste with Ctrl+V in Discord or WhatsApp."
-        : g_recwin.status.c_str();
-    draw_text(dc, status, 20, 510, 520, 22,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-              g_small_font, g_recwin.status.empty() ? g_theme.text2 : g_theme.text);
+    if (!g_recwin.status.empty()) {
+        draw_text(dc, g_recwin.status.c_str(), 20, 510, 520, 22,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                  g_small_font, g_theme.text);
+    }
 
     char footer[160];
     if (count > kRecWinVisibleRows) {
@@ -3135,19 +3354,35 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         int y = logical_x((short)HIWORD(lp));
         TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
         TrackMouseEvent(&tme);
+        if (g_recwin.scroll_dragging) {
+            recwin_scroll_from_y(y);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
         int row = recwin_row_at(x, y);
-        bool close = recwin_close_hit(x, y);
         if (g_recwin.pressed >= 0 && row != g_recwin.pressed)
             row = -1;
-        if (row != g_recwin.hover || close != g_recwin.close_hover) {
+        bool close = recwin_close_hit(x, y);
+        int hp = (row >= 0 && recwin_play_hit(x, y, row)) ? row : -1;
+        if (g_recwin.pressed_play >= 0 && hp != g_recwin.pressed_play)
+            hp = -1;
+        int hc = (row >= 0 && recwin_copy_hit(x, y, row)) ? row : -1;
+        if (g_recwin.pressed_copy >= 0 && hc != g_recwin.pressed_copy)
+            hc = -1;
+        if (row != g_recwin.hover || close != g_recwin.close_hover ||
+            hp != g_recwin.hover_play || hc != g_recwin.hover_copy) {
             g_recwin.hover = row;
             g_recwin.close_hover = close;
+            g_recwin.hover_play = hp;
+            g_recwin.hover_copy = hc;
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return 0;
     }
     case WM_MOUSELEAVE:
         g_recwin.hover = -1;
+        g_recwin.hover_play = -1;
+        g_recwin.hover_copy = -1;
         g_recwin.close_hover = false;
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
@@ -3160,9 +3395,21 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
+        if (recwin_scrollbar_hit(x, y)) {
+            g_recwin.scroll_dragging = true;
+            recwin_scroll_from_y(y);
+            SetCapture(hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
         int row = recwin_row_at(x, y);
         if (row >= 0) {
-            g_recwin.pressed = row;
+            if (recwin_play_hit(x, y, row))
+                g_recwin.pressed_play = row;
+            else if (recwin_copy_hit(x, y, row))
+                g_recwin.pressed_copy = row;
+            else
+                g_recwin.pressed = row;
             SetCapture(hwnd);
             InvalidateRect(hwnd, nullptr, FALSE);
         }
@@ -3171,25 +3418,52 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     case WM_LBUTTONUP: {
         int x = logical_x((short)LOWORD(lp));
         int y = logical_x((short)HIWORD(lp));
+        if (g_recwin.scroll_dragging) {
+            g_recwin.scroll_dragging = false;
+            recwin_scroll_from_y(y);
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
         bool close_click = g_recwin.close_pressed && recwin_close_hit(x, y);
+        int play_row = g_recwin.pressed_play;
+        bool play_click = play_row >= 0 && recwin_play_hit(x, y, play_row);
+        int copy_row = g_recwin.pressed_copy;
+        bool copy_click = copy_row >= 0 && recwin_copy_hit(x, y, copy_row);
         int pressed = g_recwin.pressed;
         bool row_click = pressed >= 0 && recwin_row_at(x, y) == pressed;
         g_recwin.close_pressed = false;
         g_recwin.pressed = -1;
+        g_recwin.pressed_play = -1;
+        g_recwin.pressed_copy = -1;
         if (GetCapture() == hwnd)
             ReleaseCapture();
         if (close_click) {
             DestroyWindow(hwnd);
             return 0;
         }
-        if (row_click && pressed < (int)g_recwin.items.size()) {
-            const RecordingEntry& e = g_recwin.items[pressed];
-            if (copy_file_to_clipboard(hwnd, e.path)) {
-                g_recwin.copied = pressed;
-                g_recwin.status = "Copied: " + e.name +
-                                  "  -  press Ctrl+V in Discord or WhatsApp";
+        if (play_click && play_row < (int)g_recwin.items.size()) {
+            const RecordingEntry& e = g_recwin.items[(size_t)play_row];
+            if (g_rec_playing && g_rec_playing_path == e.path) {
+                stop_recording_playback();
+                g_recwin.status = "Playback stopped: " + e.name;
+            } else if (start_recording_playback(e.path)) {
+                g_recwin.status = "Playing: " + e.name;
             } else {
-                g_recwin.status = "Could not copy the recording to the clipboard";
+                g_recwin.status = "Could not play the recording";
+            }
+        } else if ((copy_click || row_click) && pressed < (int)g_recwin.items.size()) {
+            int copy_idx = copy_click ? copy_row : pressed;
+            if (copy_idx >= 0 && copy_idx < (int)g_recwin.items.size()) {
+                const RecordingEntry& e = g_recwin.items[(size_t)copy_idx];
+                if (copy_file_to_clipboard(hwnd, e.path)) {
+                    g_recwin.copied = copy_idx;
+                    g_recwin.status = "Copied: " + e.name +
+                                      "  -  press Ctrl+V in Discord or WhatsApp";
+                } else {
+                    g_recwin.status = "Could not copy the recording to the clipboard";
+                }
             }
         }
         InvalidateRect(hwnd, nullptr, FALSE);
@@ -3197,8 +3471,24 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     }
     case WM_CAPTURECHANGED:
         g_recwin.pressed = -1;
+        g_recwin.pressed_play = -1;
+        g_recwin.pressed_copy = -1;
+        g_recwin.scroll_dragging = false;
         g_recwin.close_pressed = false;
         InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    case WM_TIMER:
+        if (wp == 1 && g_rec_playing) {
+            wchar_t mode[32] = {};
+            if (mciSendStringW(L"status recplay mode", mode, 32, nullptr) != 0 ||
+                _wcsicmp(mode, L"playing") != 0) {
+                mciSendStringW(L"close recplay", nullptr, 0, nullptr);
+                g_rec_playing = false;
+                g_rec_playing_path.clear();
+                g_recwin.status = "Playback finished";
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+        }
         return 0;
     case WM_MOUSEWHEEL: {
         int delta = GET_WHEEL_DELTA_WPARAM(wp);
@@ -3220,6 +3510,8 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
+        KillTimer(hwnd, 1);
+        stop_recording_playback();
         g_recwin.hwnd = nullptr;
         return 0;
     }
@@ -3281,6 +3573,7 @@ static void open_recordings_window(HWND owner)
     ShowWindow(dlg, SW_SHOW);
     SetForegroundWindow(dlg);
     UpdateWindow(dlg);
+    SetTimer(dlg, 1, 250, nullptr);
 }
 
 struct PresetHistoryEntry {
@@ -4163,6 +4456,7 @@ static void paint_recorder_module(HDC dc)
 
     // Recording level meter (L/R), same style as the peak meter.
     float peaks[2] = { g_rec_meter_l, g_rec_meter_r };
+    float num_peaks[2] = { g_rec_num_l, g_rec_num_r };
     const int value_x = kRecMeterBarL + kRecMeterBarW + 12;
     for (int r = 0; r < 2; r++) {
         int by = r == 0 ? kRecMeterBarY1 : kRecMeterBarY2;
@@ -4183,15 +4477,16 @@ static void paint_recorder_module(HDC dc)
                        (float)kRecMeterBarL + w, (float)(by + kRecMeterBarH), 3, color);
         }
         char val[32];
-        if (peak <= 1e-5f)
+        float live_peak = num_peaks[r];
+        if (live_peak <= 1e-5f)
             snprintf(val, sizeof(val), "-inf dB");
         else {
-            float db = 20.0f * std::log10(peak);
+            float db = 20.0f * std::log10(live_peak);
             snprintf(val, sizeof(val), db >= 0.0f ? "+%.1f dB" : "%.1f dB", db);
         }
         draw_text(dc, val, value_x, by - 6, 80, 18,
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font,
-                  peak >= 1.0f ? g_theme.red : g_theme.text);
+                  live_peak >= 1.0f ? g_theme.red : g_theme.text);
     }
     int scale_y = kRecCardY + 164;
     draw_text(dc, "-12", kRecMeterBarL + kRecMeterBarW / 4 - 20, scale_y, 40, 14,
@@ -4547,7 +4842,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_main_hwnd = hwnd;
         open_meter_shared();
         add_tray_icon(hwnd);
-        SetTimer(hwnd, TIMER_METER, 100, nullptr);
+        SetTimer(hwnd, TIMER_METER, 33, nullptr);
         SetTimer(hwnd, TIMER_RECORDER, 33, nullptr);
         return 0;
 
@@ -5238,14 +5533,19 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             (void)auto_clipped;
             if (active) {
-                g_disp_l += (pl - g_disp_l) * 0.45f;
-                g_disp_r += (pr - g_disp_r) * 0.45f;
+                g_disp_l += (pl - g_disp_l) * 0.5f;
+                g_disp_r += (pr - g_disp_r) * 0.5f;
             } else {
-                g_disp_l *= 0.9f;
-                g_disp_r *= 0.9f;
+                g_disp_l *= 0.965f;
+                g_disp_r *= 0.965f;
             }
             if (g_disp_l < 0.0005f) g_disp_l = 0.0f;
             if (g_disp_r < 0.0005f) g_disp_r = 0.0f;
+            if (++g_meter_text_div >= 4) {
+                g_meter_text_div = 0;
+                g_num_l = g_disp_l;
+                g_num_r = g_disp_r;
+            }
             if (g_status[0] && GetTickCount64() >= g_status_until) {
                 g_status[0] = '\0';
                 InvalidateRect(hwnd, nullptr, FALSE);
@@ -5267,6 +5567,11 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             if (g_rec_meter_l < 0.0005f) g_rec_meter_l = 0.0f;
             if (g_rec_meter_r < 0.0005f) g_rec_meter_r = 0.0f;
+            if (++g_rec_text_div >= 4) {
+                g_rec_text_div = 0;
+                g_rec_num_l = g_rec_meter_l;
+                g_rec_num_r = g_rec_meter_r;
+            }
             if (g_view == 0 && (recording || g_rec_meter_l > 0.0f || g_rec_meter_r > 0.0f))
                 invalidate_logical(hwnd, kCardX, kRecCardY, kCardX + kCardW,
                                    kRecCardY + kRecCardH + 2);

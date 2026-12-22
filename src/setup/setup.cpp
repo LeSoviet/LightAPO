@@ -22,7 +22,7 @@
 #define IDR_PAYLOAD_PROFILE_WARM_BASS 114
 
 static const wchar_t* kUninstallKey = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\LightAPO";
-static const wchar_t* kAppVersion = L"1.2.1";
+static const wchar_t* kAppVersion = L"1.2.2";
 static const wchar_t* kWaitClass = L"LightAPOInstallWait";
 static const wchar_t* g_waitText = L"";
 
