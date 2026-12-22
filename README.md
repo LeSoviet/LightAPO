@@ -48,11 +48,19 @@ Download `LightAPO-Setup.exe` from [Releases](https://github.com/LeSoviet/LightA
 | Manual install (elevated) | `.\scripts\install.ps1` |
 | Uninstall | Settings > Apps, or `.\scripts\uninstall.ps1` |
 
-## Requirements
+## Compatibility and limitations
 
-- Windows 10 or 11 x64.
-- Administrator rights for installation/uninstall and the MPO toggle (reboot required); the app itself runs without elevation.
-- Compatible Realtek audio driver for the Microphone and Connectors pages.
+| Area | Support |
+| --- | --- |
+| Operating system | Windows 10 22H2 and Windows 11, x64 only (ARM64 is not supported) |
+| Windows N/KN | Install the Media Feature Pack for Media Foundation MP3 recording |
+| Audio path | Shared-mode only; exclusive-mode and ASIO streams bypass the APO (Microsoft-documented behavior) |
+| Recorder | WASAPI loopback is shared-mode only and cannot capture DRM-protected content |
+| New audio endpoints | Headsets, USB, Bluetooth or HDMI/DisplayPort outputs connected after installation need Setup re-run (or manual repair) to attach the APO |
+| Realtek pages | Microphone and Connectors require a compatible Realtek driver and are unavailable on other audio hardware |
+| Permissions | Administrator rights are required for install, uninstall and the MPO toggle (reboot required); the app itself runs without elevation |
+
+Windows 11 APO note: LightAPO is a legacy `IAudioSystemEffects` APO. It handles `APOInitSystemEffects`, `APOInitSystemEffects2` and sized `APOInitSystemEffects3` initialization data, but does not implement the Windows 11 CAPX `IAudioSystemEffects3` interface or its Settings, Notifications, Logging and Threading frameworks. On Windows 11 it relies on the legacy APO compatibility path.
 
 ## Screenshots
 
