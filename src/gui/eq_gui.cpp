@@ -89,7 +89,7 @@ enum {
 
 // Layout in logical pixels (96 DPI). Everything is scaled by g_scale when drawn.
 static const int kClientW = 960;
-static const int kClientH = 770;
+static const int kClientH = 824;
 
 static const int kCardX = 16;
 static const int kCardW = 928;
@@ -102,7 +102,7 @@ static const int kTopCardY = 68;
 static const int kTopCardH = 116;
 static const int kBandCardY = 192;
 static const int kBandCardH = 276;
-static const int kMeterCardY = 476;
+static const int kMeterCardY = 508;
 static const int kMeterCardH = 84;
 
 static const int kTopLabelX = 36;
@@ -161,11 +161,11 @@ static const int kUpdateBtnT = 646;
 static const int kUpdateBtnR = 916;
 static const int kUpdateBtnB = 686;
 static const int kDiagCardY = 720;
-static const int kDiagCardH = 40;
+static const int kDiagCardH = 88;
 static const int kDiagBtnL = 776;
-static const int kDiagBtnT = 724;
+static const int kDiagBtnT = 744;
 static const int kDiagBtnR = 916;
-static const int kDiagBtnB = 756;
+static const int kDiagBtnB = 784;
 
 // Microphone page layout.
 static const int kMicVolCardY = 72;
@@ -215,39 +215,39 @@ static const int kConnRecSepT = 438;
 static const int kConnRecH = 44;
 
 // Recorder module layout (main page, below peak meter).
-static const int kRecCardY = 568;
-static const int kRecCardH = 186;
+static const int kRecCardY = 600;
+static const int kRecCardH = 208;
 static const int kRecButtonL = 300;
-static const int kRecButtonT = 584;
+static const int kRecButtonT = 628;
 static const int kRecButtonR = 430;
-static const int kRecButtonB = 628;
+static const int kRecButtonB = 672;
 static const int kRecPauseL = 438;
-static const int kRecPauseT = 584;
+static const int kRecPauseT = 628;
 static const int kRecPauseR = 568;
-static const int kRecPauseB = 628;
+static const int kRecPauseB = 672;
 static const int kRecTimerX = 582;
-static const int kRecTimerY = 584;
+static const int kRecTimerY = 628;
 static const int kRecTimerW = 140;
 static const int kRecTimerH = 44;
 static const int kRecSettingsL = 800;
-static const int kRecSettingsT = 574;
+static const int kRecSettingsT = 618;
 static const int kRecSettingsR = 916;
-static const int kRecSettingsB = 604;
+static const int kRecSettingsB = 648;
 static const int kRecListBtnL = 800;
-static const int kRecListBtnT = 612;
+static const int kRecListBtnT = 656;
 static const int kRecListBtnR = 916;
-static const int kRecListBtnB = 642;
+static const int kRecListBtnB = 686;
 static const int kRecMicL = 44;
 static const int kRecMicR = 452;
 static const int kRecStereoL = 508;
 static const int kRecStereoR = 916;
-static const int kRecSliderLabelY = 646;
-static const int kRecSliderTrackY = 678;
-static const int kRecSliderHitT = 660;
-static const int kRecSliderHitB = 694;
+static const int kRecSliderLabelY = 690;
+static const int kRecSliderTrackY = 722;
+static const int kRecSliderHitT = 704;
+static const int kRecSliderHitB = 738;
 static const int kRecMeterBarL = 64;
-static const int kRecMeterBarY1 = 706;
-static const int kRecMeterBarY2 = 724;
+static const int kRecMeterBarY1 = 744;
+static const int kRecMeterBarY2 = 762;
 static const int kRecMeterBarW = 760;
 static const int kRecMeterBarH = 6;
 
@@ -259,8 +259,8 @@ static const int kFaderBottom = 428;
 static const int kFreqLabelY = 442;
 
 static const int kMeterBarL = 180;
-static const int kMeterBarY1 = 500;
-static const int kMeterBarY2 = 520;
+static const int kMeterBarY1 = 532;
+static const int kMeterBarY2 = 552;
 static const int kMeterBarW = 500;
 static const int kMeterBarH = 6;
 
@@ -543,7 +543,7 @@ static bool point_in_bypass(int x, int y)
 
 static bool point_in_clip(int x, int y)
 {
-    return point_in(x, y, 880, 504, 928, 532);
+    return point_in(x, y, 880, 536, 928, 564);
 }
 
 static bool point_in_preamp_slider(int x, int y)
@@ -3699,12 +3699,12 @@ static float meter_bar_fraction(float peak)
 
 static void draw_meter(HDC dc)
 {
-    draw_text(dc, "Peak meter", kTopLabelX, kMeterCardY + 20, 100, 20,
+    draw_text(dc, "Peak meter", kTopLabelX, kMeterCardY + 32, 100, 20,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_title_font, g_theme.text);
     if (g_cfg.limiter_enabled) {
         char gr_buf[40];
         snprintf(gr_buf, sizeof(gr_buf), "GR %.1f dB", g_limiter_gr_db);
-        draw_text(dc, gr_buf, kTopLabelX, kMeterCardY + 42, 112, 16,
+        draw_text(dc, gr_buf, kTopLabelX, kMeterCardY + 52, 112, 16,
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
     }
 
@@ -3777,7 +3777,7 @@ static void draw_meter(HDC dc)
     // Bar scale is -60..0 dBFS with evenly spaced 15 dB ticks.
     for (int i = 0; i < 5; i++) {
         int cx = kMeterBarL + (kMeterBarW * i) / 4;
-        draw_text(dc, kMeterTicks[i], cx - 30, 536, 60, 16,
+        draw_text(dc, kMeterTicks[i], cx - 30, 568, 60, 16,
                   DT_CENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
     }
 
@@ -3797,8 +3797,8 @@ static void draw_meter(HDC dc)
         clip_border = g_theme.control_border;
         clip_text = g_theme.text2;
     }
-    fill_round(dc, 880, 504, 928, 532, 4, clip_fill, &clip_border);
-    draw_text(dc, "CLIP", 880, 504, 48, 28, DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_small_font,
+    fill_round(dc, 880, 536, 928, 564, 4, clip_fill, &clip_border);
+    draw_text(dc, "CLIP", 880, 536, 48, 28, DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_small_font,
               clip_text);
 }
 
@@ -4928,9 +4928,9 @@ static void draw_chevron(HDC dc, int cx, int cy, bool up)
 static void paint_page_header(HDC dc, const char* title)
 {
     draw_card_rect(dc, kCardX, kHeaderCardY, kCardW, kHeaderCardH);
-    draw_text(dc, title, kCardX + 16, 10, kBackL - (kCardX + 16) - 8, 32,
+    draw_text(dc, title, kCardX + 16, 16, kBackL - (kCardX + 16) - 8, 32,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_header_font, g_theme.text);
-    draw_text(dc, g_status, kCardX + 16, 42, kBackL - (kCardX + 16) - 8, 16,
+    draw_text(dc, g_status, kCardX + 16, 47, kBackL - (kCardX + 16) - 8, 14,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
 
     COLORREF back_fill = g_back_pressed && g_back_hover ? g_theme.control_pressed
@@ -5037,9 +5037,9 @@ static void paint_settings(HDC dc)
                       g_update_btn_hover, g_update_btn_pressed, checking);
 
     draw_card_rect(dc, kCardX, kDiagCardY, kCardW, kDiagCardH);
-    draw_text(dc, "Diagnostics", 44, kDiagCardY + 9, 118, 22,
+    draw_text(dc, "Diagnostics", 44, kDiagCardY + 33, 118, 22,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
-    draw_text(dc, "Copy a system report to paste into bug reports.", 168, kDiagCardY + 9, 586, 22,
+    draw_text(dc, "Copy a system report to paste into bug reports.", 168, kDiagCardY + 33, 586, 22,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font,
               g_theme.text2);
     draw_plain_button(dc, kDiagBtnL, kDiagBtnT, kDiagBtnR, kDiagBtnB, "Copy report",
@@ -5368,24 +5368,24 @@ static void paint_recorder_module(HDC dc)
     bool recording = recorder_is_recording();
     bool paused = recorder_is_paused();
 
-    draw_text(dc, "Recorder", 44, kRecCardY + 8, 100, 20,
+    draw_text(dc, "Recorder", 44, kRecCardY + 20, 100, 20,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
     if (recording) {
-        draw_text(dc, paused ? "PAUSED" : "REC", 132, kRecCardY + 8, 100, 20,
+        draw_text(dc, paused ? "PAUSED" : "REC", 132, kRecCardY + 20, 100, 20,
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font,
                   paused ? g_theme.yellow : g_theme.red);
     }
     std::string src_label = recorder_source_name(g_rec_source);
     if (g_rec_source == RECORDER_SOURCE_BOTH)
         src_label += g_rec_auto_level ? " (auto-level)" : " (manual)";
-    draw_text(dc, src_label, 44, kRecCardY + 26, 240, 16,
+    draw_text(dc, src_label, 44, kRecCardY + 38, 240, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font, g_theme.text2);
     std::string last = recorder_last_file();
     size_t slash = last.find_last_of("\\/");
     if (slash != std::string::npos)
         last = last.substr(slash + 1);
     last = last.empty() ? "No recordings yet" : "Saved: " + last;
-    draw_text(dc, last, 44, kRecCardY + 42, 240, 16,
+    draw_text(dc, last, 44, kRecCardY + 54, 240, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
               g_small_font, g_theme.text2);
 
@@ -5465,7 +5465,7 @@ static void paint_recorder_module(HDC dc)
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font,
                   live_peak >= 1.0f ? g_theme.red : g_theme.text);
     }
-    int scale_y = kRecCardY + 164;
+    int scale_y = kRecCardY + 180;
     for (int i = 0; i < 5; i++) {
         int cx = kRecMeterBarL + (kRecMeterBarW * i) / 4;
         draw_text(dc, kMeterTicks[i], cx - 30, scale_y, 60, 14,
@@ -5605,9 +5605,9 @@ static UINT window_dpi(HWND hwnd)
     return dpi;
 }
 
-static SIZE window_size_for_client(DWORD style, UINT dpi)
+static SIZE window_size_for_client(DWORD style, UINT dpi, int client_h)
 {
-    RECT rc = { 0, 0, px((float)kClientW), px((float)kClientH) };
+    RECT rc = { 0, 0, px((float)kClientW), px((float)client_h) };
     typedef BOOL (WINAPI *Fn)(LPRECT, DWORD, BOOL, DWORD, UINT);
     Fn fn = reinterpret_cast<Fn>(user32_proc("AdjustWindowRectExForDpi"));
     if (fn)
@@ -6088,7 +6088,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             bool over = point_in_clip(x, y);
             if (over != g_clip_hover) {
                 g_clip_hover = over;
-                invalidate_logical(hwnd, 876, 500, 932, 536);
+                invalidate_logical(hwnd, 876, 532, 932, 568);
             }
         } else if (g_rec_pressed == REC_CTL_MIC_SLIDER) {
             update_rec_slider_from_x(hwnd, x, 0);
@@ -6469,7 +6469,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_scale = fit_scale(dpi, mi.rcWork);
         destroy_gdi_objects();
         create_gdi_objects();
-        SIZE s = window_size_for_client((DWORD)GetWindowLongA(hwnd, GWL_STYLE), dpi);
+        SIZE s = window_size_for_client((DWORD)GetWindowLongA(hwnd, GWL_STYLE), dpi,
+                                        kClientH);
         SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, s.cx, s.cy,
                      SWP_NOZORDER | SWP_NOACTIVATE);
         InvalidateRect(hwnd, nullptr, FALSE);
@@ -6885,7 +6886,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     UINT dpi = window_dpi(hwnd);
     g_scale = fit_scale(dpi, work);
     create_gdi_objects();
-    SIZE size = window_size_for_client(style, dpi);
+    SIZE size = window_size_for_client(style, dpi, kClientH);
     int x = work.left + (work.right - work.left - size.cx) / 2;
     int y = work.top + (work.bottom - work.top - size.cy) / 2;
     SetWindowPos(hwnd, nullptr, x, y, size.cx, size.cy, SWP_NOZORDER | SWP_NOACTIVATE);

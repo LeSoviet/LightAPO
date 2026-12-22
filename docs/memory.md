@@ -2,6 +2,13 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - v1.2.18 window layout polish
+
+- Fixed window size for all pages (`kClientH = 824`); removed the per-page resizing experiment (user disliked the window jumping).
+- More page: header title aligned with Back; Diagnostics card same internal padding as Updates (24 px, h=88, 40 px button); Updates/Diagnostics gaps even with ~16 px bottom margin.
+- Main page fills the window: peak meter card moved down (y=508, bars 532/552, scale 568, CLIP block+hit+text all consistent), recorder card y=600 h=208 with content shifted down (+12 px) and recorder meter scale below the L/R rows (no overlap with the "R" label).
+- Local-only iteration first, then released as v1.2.18.
+
 ## 2026-12-22 - v1.2.17 per-endpoint flat ring and optional signing
 
 - Release `v1.2.17` (CI workflow). PR #42 (fixes #4): APO reads `PKEY_AudioEndpoint_GUID` from `pAPOEndpointProperties` and uses `flat-<endpoint GUID>.bin` (`lighteq_flat_path_for_endpoint`), legacy `flat.bin` fallback; removed persistent `write_lock`/`ref_count` (magic `LEF3`); recorder opens default endpoint ring then legacy and falls back to WASAPI loopback if the tap sequence stalls >1.5 s; install/uninstall clear legacy and per-endpoint rings.
