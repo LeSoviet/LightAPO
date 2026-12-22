@@ -840,15 +840,15 @@ struct RegPinConfig {
     DWORD cfg = 0;
 };
 
-static bool parse_pin_configs(std::vector<RegPinConfig>* pins)
+static const wchar_t* kAudioDriverClassPath =
+    L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e96c-e325-11ce-bfc1-08002be10318}";
+
+static bool find_realtek_class_sub(std::wstring* out)
 {
-    pins->clear();
     HKEY cls = nullptr;
-    const wchar_t* cls_path =
-        L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e96c-e325-11ce-bfc1-08002be10318}";
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, cls_path, 0, KEY_READ, &cls) != ERROR_SUCCESS)
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kAudioDriverClassPath, 0, KEY_READ, &cls) != ERROR_SUCCESS)
         return false;
-    std::wstring realtek_sub;
+    bool found = false;
     for (DWORD i = 0;; i++) {
         wchar_t sub[64];
         DWORD len = 64;
@@ -859,19 +859,42 @@ static bool parse_pin_configs(std::vector<RegPinConfig>* pins)
             continue;
         wchar_t desc[256] = {};
         DWORD size = sizeof(desc), type = 0;
-        if (RegQueryValueExW(dev, L"DriverDesc", nullptr, &type, (BYTE*)desc, &size) == ERROR_SUCCESS &&
-            type == REG_SZ && wcsstr(desc, L"Realtek")) {
-            realtek_sub = sub;
-            RegCloseKey(dev);
+        bool match = RegQueryValueExW(dev, L"DriverDesc", nullptr, &type, (BYTE*)desc, &size) == ERROR_SUCCESS &&
+                     type == REG_SZ && wcsstr(desc, L"Realtek");
+        RegCloseKey(dev);
+        if (match) {
+            if (out)
+                *out = sub;
+            found = true;
             break;
         }
-        RegCloseKey(dev);
     }
     RegCloseKey(cls);
-    if (realtek_sub.empty())
+    return found;
+}
+
+bool rtk_pin_config_present()
+{
+    std::wstring realtek_sub;
+    if (!find_realtek_class_sub(&realtek_sub))
+        return false;
+    std::wstring path = std::wstring(kAudioDriverClassPath) + L"\\" + realtek_sub +
+                        L"\\PinConfigOverrideVerbs";
+    HKEY verbs = nullptr;
+    bool present = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.c_str(), 0, KEY_READ, &verbs) == ERROR_SUCCESS;
+    if (verbs)
+        RegCloseKey(verbs);
+    return present;
+}
+
+static bool parse_pin_configs(std::vector<RegPinConfig>* pins)
+{
+    pins->clear();
+    std::wstring realtek_sub;
+    if (!find_realtek_class_sub(&realtek_sub))
         return false;
 
-    std::wstring base = std::wstring(cls_path) + L"\\" + realtek_sub;
+    std::wstring base = std::wstring(kAudioDriverClassPath) + L"\\" + realtek_sub;
     HKEY verbs = nullptr;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, (base + L"\\PinConfigOverrideVerbs").c_str(), 0,
                       KEY_READ, &verbs) != ERROR_SUCCESS)
@@ -1015,11 +1038,14 @@ bool rtk_get_jack_pins(std::vector<RtkJackPin>* pins)
         return false;
     pins->clear();
     std::vector<RegPinConfig> configs;
-    if (!parse_pin_configs(&configs))
-        return false;
+    bool have_configs = parse_pin_configs(&configs);
 
-    // Live plug status from RtCOM64.
-    std::vector<std::pair<unsigned, bool>> plug_states;
+    struct ComJack {
+        unsigned widget;
+        unsigned def_device;
+        bool plugged;
+    };
+    std::vector<ComJack> com_jacks;
     {
         PropSetHandle ps;
         IRtkPropSet20155* jp = ps.query<IRtkPropSet20155>();
@@ -1030,13 +1056,14 @@ bool rtk_get_jack_pins(std::vector<RtkJackPin>* pins)
                     ULONG widget = 0, def = 0, plug = 0;
                     if (SUCCEEDED(jp->GetJackPinStatus(i, &widget, &def)) &&
                         SUCCEEDED(jp->GetJackPlugStatus(0, i, &plug)))
-                        plug_states.push_back(std::make_pair((unsigned)widget, plug != 0));
+                        com_jacks.push_back({ (unsigned)widget, (unsigned)def, plug != 0 });
                 }
             }
             jp->Release();
         }
     }
 
+    (void)have_configs;
     for (auto& rc : configs) {
         DWORD cfg = rc.cfg;
         unsigned conn = (cfg >> 30) & 3u;
@@ -1063,15 +1090,35 @@ bool rtk_get_jack_pins(std::vector<RtkJackPin>* pins)
         pin.role = role;
         pin.color = color;
         pin.plugged = false;
-        for (auto& ps : plug_states) {
-            if (ps.first == rc.widget) {
-                pin.plugged = ps.second;
+        for (auto& cj : com_jacks) {
+            if (cj.widget == rc.widget) {
+                pin.plugged = cj.plugged;
                 break;
             }
         }
         pin.supported_mask = default_mask_for_widget(rc.widget);
         pin.supported_mask |= (1u << role);
         pins->push_back(pin);
+    }
+    if (pins->empty()) {
+        // Fallback for drivers without PinConfigOverrideVerbs: use the RtCOM jack list.
+        for (const auto& cj : com_jacks) {
+            if (cj.widget < 0x10 || cj.widget > 0x2F)
+                continue;
+            unsigned role = override_role(cj.widget);
+            if (role > 7)
+                role = cj.def_device <= 7 ? cj.def_device : role_from_hda_device(cj.def_device);
+            if (role > 7)
+                continue;
+            RtkJackPin pin;
+            pin.widget = cj.widget;
+            pin.front = false;
+            pin.role = role;
+            pin.color = 0;
+            pin.plugged = cj.plugged;
+            pin.supported_mask = default_mask_for_widget(cj.widget) | (1u << role);
+            pins->push_back(pin);
+        }
     }
     std::sort(pins->begin(), pins->end(), [](const RtkJackPin& a, const RtkJackPin& b) {
         if (a.front != b.front)
