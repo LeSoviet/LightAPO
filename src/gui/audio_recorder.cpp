@@ -488,6 +488,16 @@ static HRESULT write_pcm_sample(IMFSinkWriter* writer, DWORD stream,
     return hr;
 }
 
+static std::string mf_init_error(const char* stage, HRESULT hr)
+{
+    char buf[320];
+    snprintf(buf, sizeof(buf),
+             "Could not initialize MP3 encoder: %s failed (HRESULT 0x%08lX). "
+             "On Windows N/KN, install the Media Feature Pack.",
+             stage, (unsigned long)hr);
+    return buf;
+}
+
 static void record_thread(int source)
 {
     std::string err;
@@ -512,7 +522,12 @@ static void record_thread(int source)
     bool use_stereo = (source == RECORDER_SOURCE_STEREO || source == RECORDER_SOURCE_BOTH);
 
     if (!mf_init) {
-        err = "Media Foundation is not available";
+        char buf[256];
+        snprintf(buf, sizeof(buf),
+                 "Media Foundation is not available (HRESULT 0x%08lX). "
+                 "On Windows N/KN, install the Media Feature Pack.",
+                 (unsigned long)mf_hr);
+        err = buf;
         ok = false;
     }
     if (ok && use_mic && !mic.open(false, &err))
@@ -528,26 +543,37 @@ static void record_thread(int source)
     if (ok) {
         std::wstring folder = save_folder_wide();
         out_path = make_recording_path(folder);
-        if (FAILED(MFCreateAttributes(&attrs, 1)))
-            ok = false;
-        else if (FAILED(attrs->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MP3)))
-            ok = false;
-        if (ok && FAILED(MFCreateSinkWriterFromURL(out_path.c_str(), nullptr, attrs, &writer)))
-            ok = false;
-        if (ok && FAILED(MFCreateMediaType(&out_type)))
-            ok = false;
-        if (ok) {
+        HRESULT hr = MFCreateAttributes(&attrs, 1);
+        if (FAILED(hr))
+            err = mf_init_error("creating encoder attributes", hr);
+        else if (FAILED(hr = attrs->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MP3)))
+            err = mf_init_error("setting MP3 container type", hr);
+        if (err.empty()) {
+            hr = MFCreateSinkWriterFromURL(out_path.c_str(), nullptr, attrs, &writer);
+            if (FAILED(hr))
+                err = mf_init_error("creating MP3 sink writer", hr);
+        }
+        if (err.empty()) {
+            hr = MFCreateMediaType(&out_type);
+            if (FAILED(hr))
+                err = mf_init_error("creating output media type", hr);
+        }
+        if (err.empty()) {
             out_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
             out_type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_MP3);
             out_type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
             out_type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kOutRate);
             out_type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16000);
-            if (FAILED(writer->AddStream(out_type, &stream)))
-                ok = false;
+            hr = writer->AddStream(out_type, &stream);
+            if (FAILED(hr))
+                err = mf_init_error("adding MP3 stream", hr);
         }
-        if (ok && FAILED(MFCreateMediaType(&in_type)))
-            ok = false;
-        if (ok) {
+        if (err.empty()) {
+            hr = MFCreateMediaType(&in_type);
+            if (FAILED(hr))
+                err = mf_init_error("creating input media type", hr);
+        }
+        if (err.empty()) {
             in_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
             in_type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
             in_type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
@@ -555,13 +581,16 @@ static void record_thread(int source)
             in_type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
             in_type->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 4);
             in_type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, kOutRate * 4);
-            if (FAILED(writer->SetInputMediaType(stream, in_type, nullptr)))
-                ok = false;
+            hr = writer->SetInputMediaType(stream, in_type, nullptr);
+            if (FAILED(hr))
+                err = mf_init_error("setting PCM input type", hr);
         }
-        if (ok && FAILED(writer->BeginWriting()))
-            ok = false;
-        if (!ok && err.empty())
-            err = "Could not initialize MP3 encoder";
+        if (err.empty()) {
+            hr = writer->BeginWriting();
+            if (FAILED(hr))
+                err = mf_init_error("starting MP3 encoder", hr);
+        }
+        ok = err.empty();
     }
 
     if (ok) {
