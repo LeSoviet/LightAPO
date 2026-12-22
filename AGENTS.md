@@ -122,3 +122,4 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 
 - `skills\lightapo-engineering\SKILL.md` - implementation and debugging guide for APO, GUI, recorder and installer changes.
 - `skills\lightapo-release\SKILL.md` - version bump, packaging, backup and release checklist.
+- `skills\lightapo-redesign\SKILL.md` - rules for the approved redesign (layout, equalizer modes, meter, devices, themes, weight limits). Design and plan are in `docs\redesign\`.
