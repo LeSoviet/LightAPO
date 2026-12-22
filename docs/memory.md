@@ -2,6 +2,11 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - v1.2.16 preset helpers module
+
+- Release `v1.2.16` (CI workflow). PR #41 (refs #16): extracted `trim_copy`, `valid_preset_name`, `history_date_key`, `history_label` from `eq_gui.cpp` into `src/common/preset_utils.{h,cpp}` with 9 new `test_engine` checks; `build.bat` compiles the module in GUI and test_engine targets.
+- Remaining open: #16 (more modules from `eq_gui.cpp`), #11 (Authenticode certificate), #4 (pagefile-backed per-endpoint shared ring replacing `flat.bin`).
+
 ## 2026-12-22 - v1.2.15 limiter smoothing, mixer and install wait
 
 - Release `v1.2.15` (published by Release CI workflow). Merged contributor PRs #38, #39, #40:
