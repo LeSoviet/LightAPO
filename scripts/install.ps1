@@ -226,8 +226,14 @@ foreach ($ep in $endpoints) {
     }
     Set-RegistryValue $fxSubKey $EfxName $ApoClsid ([Microsoft.Win32.RegistryValueKind]::String)
     # Windows only loads the EFX APO when it declares a streaming processing mode.
+    # Keep any existing modes and add DEFAULT instead of replacing them.
     if ($modes -notcontains $DefaultMode) {
-        Set-RegistryValue $fxSubKey $EfxModesName ([string[]]@($DefaultMode)) ([Microsoft.Win32.RegistryValueKind]::MultiString)
+        $newModes = @()
+        if ($modesHad) {
+            $newModes = @($modes | Where-Object { $_ -and ([string]$_).Trim().Length -gt 0 } | ForEach-Object { [string]$_ })
+        }
+        if ($newModes -notcontains $DefaultMode) { $newModes += $DefaultMode }
+        Set-RegistryValue $fxSubKey $EfxModesName ([string[]]$newModes) ([Microsoft.Win32.RegistryValueKind]::MultiString)
     }
     if ($names -contains $DisableSysFxName) {
         Set-RegistryValue $fxSubKey $DisableSysFxName 0 ([Microsoft.Win32.RegistryValueKind]::DWord)
