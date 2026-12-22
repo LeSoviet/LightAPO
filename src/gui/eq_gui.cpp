@@ -583,6 +583,8 @@ static bool mic_boost_down_hit(int x, int y)
 
 static int mic_control_at(int x, int y)
 {
+    if (!g_mic_available)
+        return MIC_CTL_NONE;
     if (point_in(x, y, kMicVolTrackL - 12, kMicVolY - 18, kMicVolTrackR + 12, kMicVolY + 18))
         return MIC_CTL_VOLUME;
     if (point_in(x, y, kMicMuteL, kMicMuteT, kMicMuteR, kMicMuteB))
@@ -627,6 +629,8 @@ static bool connector_jack_rect(int index, int* l, int* t, int* r, int* b)
 
 static int connector_control_at(int x, int y)
 {
+    if (!g_realtek_detected)
+        return CONN_CTL_NONE;
     if (point_in(x, y, 28, kConnPopupCardY + 2, 932, kConnPopupCardY + kConnPopupCardH - 2))
         return CONN_CTL_POPUP;
     if (point_in(x, y, 28, kConnRecTieT, 932, kConnRecTieT + kConnRecH))
@@ -1715,8 +1719,17 @@ static bool mic_format_same(const RtkCaptureFormat& a, const RtkCaptureFormat& b
 static void refresh_microphone_state()
 {
     g_mic_available = rtk_audio_init() && !rtk_mic_endpoint_id().empty();
-    if (!g_mic_available)
+    if (!g_mic_available) {
+        g_mic_boost_ok = false;
+        g_mic_ns_ok = false;
+        g_mic_aec_ok = false;
+        g_mic_format_ok = false;
+        g_mic_formats.clear();
+        g_mic_hover = MIC_CTL_NONE;
+        g_mic_pressed = MIC_CTL_NONE;
+        g_mic_dragging_volume = false;
         return;
+    }
     float scalar = 1.0f;
     bool muted = false;
     if (rtk_mic_read_volume(&scalar, &muted)) {
@@ -1757,6 +1770,15 @@ static void refresh_microphone_state()
 
 static void refresh_connectors_state()
 {
+    g_conn_hover = CONN_CTL_NONE;
+    g_conn_pressed = CONN_CTL_NONE;
+    if (!g_realtek_detected) {
+        g_conn_popup_disabled = false;
+        g_realtek_popup_disabled = false;
+        g_conn_rec_separate = false;
+        g_conn_pins.clear();
+        return;
+    }
     g_conn_popup_disabled = rtk_popup_disabled();
     g_realtek_popup_disabled = g_conn_popup_disabled;
     g_conn_rec_separate = false;
@@ -2280,6 +2302,11 @@ static void reset_mic_format(HWND hwnd)
 
 static void toggle_connector_popup(HWND hwnd)
 {
+    if (!g_realtek_detected) {
+        set_status("Realtek audio driver not detected");
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
     bool target = !rtk_popup_disabled();
     if (rtk_set_popup_disabled(target)) {
         g_conn_popup_disabled = target;
@@ -2293,6 +2320,11 @@ static void toggle_connector_popup(HWND hwnd)
 
 static void set_recording_separate(HWND hwnd, bool separate)
 {
+    if (!g_realtek_detected) {
+        set_status("Realtek audio driver not detected");
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
     if (rtk_set_recording_separate(separate)) {
         g_conn_rec_separate = separate;
         set_status(separate ? "Input jacks separated" : "Input jacks tied up");
@@ -3383,6 +3415,9 @@ static void paint_microphone(HDC dc)
         draw_card_rect(dc, kCardX, kDriverCardY, kCardW, 180);
         draw_text(dc, "No Realtek microphone detected", 44, kDriverCardY + 30, 840, 24,
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text2);
+        draw_text(dc, "A compatible Realtek audio driver is required.", 44,
+                  kDriverCardY + 60, 840, 18,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
         return;
     }
 
@@ -3535,7 +3570,8 @@ static void paint_connectors(HDC dc)
     draw_text(dc, "Connector Settings", 44, kConnPopupCardY + 8, 300, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
     draw_text(dc, "Disable front panel popup dialog", 44, kConnPopupCardY + 26, 760, 20,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font,
+              g_realtek_detected ? g_theme.text : g_theme.text2);
     draw_text(dc, "Keep front and rear outputs active without the jack popup.", 44,
               kConnPopupCardY + 48, 760, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
@@ -3593,9 +3629,11 @@ static void paint_connectors(HDC dc)
         COLORREF border = opt.selected ? g_theme.accent : g_theme.control_border;
         fill_circle(dc, (float)cx, (float)cy, 8.0f, g_theme.control, &border);
         if (opt.selected)
-            fill_circle(dc, (float)cx, (float)cy, 4.0f, g_theme.accent, nullptr);
+            fill_circle(dc, (float)cx, (float)cy, 4.0f,
+                        g_realtek_detected ? g_theme.accent : g_theme.text2, nullptr);
         draw_text(dc, opt.label, 82, opt.top, 830, kConnRecH,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font,
+                  g_realtek_detected ? g_theme.text : g_theme.text2);
     }
 }
 
