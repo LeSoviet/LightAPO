@@ -324,13 +324,21 @@ struct FlatTap {
     LightEqFlatShared* shared = nullptr;
     LONG last_seq = 0;
     int current_rate = 0;
+    ULONGLONG last_heartbeat = 0;
     StereoResampler resampler;
 
     ~FlatTap() { close(); }
 
     void close()
     {
-        if (shared) { UnmapViewOfFile(shared); shared = nullptr; }
+        if (shared) {
+            InterlockedExchange(&shared->reader_tick, 0);
+            MemoryBarrier();
+            memset(shared->samples, 0, sizeof(shared->samples));
+            InterlockedExchange(&shared->sequence, 0);
+            UnmapViewOfFile(shared);
+            shared = nullptr;
+        }
         if (map) { CloseHandle(map); map = nullptr; }
         if (file != INVALID_HANDLE_VALUE) {
             CloseHandle(file);
@@ -341,7 +349,7 @@ struct FlatTap {
     bool open()
     {
         close();
-        file = CreateFileW(lighteq_flat_path(), GENERIC_READ,
+        file = CreateFileW(lighteq_flat_path(), GENERIC_READ | GENERIC_WRITE,
                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE)
@@ -351,14 +359,15 @@ struct FlatTap {
             close();
             return false;
         }
-        map = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0,
+        map = CreateFileMappingW(file, nullptr, PAGE_READWRITE, 0,
                                  sizeof(LightEqFlatShared), nullptr);
         if (!map) {
             close();
             return false;
         }
         shared = reinterpret_cast<LightEqFlatShared*>(
-            MapViewOfFile(map, FILE_MAP_READ, 0, 0, sizeof(LightEqFlatShared)));
+            MapViewOfFile(map, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0,
+                          sizeof(LightEqFlatShared)));
         if (!shared) {
             close();
             return false;
@@ -373,6 +382,8 @@ struct FlatTap {
         current_rate = (int)rate;
         last_seq = shared->sequence;
         resampler.init(current_rate);
+        last_heartbeat = GetTickCount64();
+        InterlockedExchange(&shared->reader_tick, (LONG)GetTickCount());
         return true;
     }
 
@@ -380,6 +391,11 @@ struct FlatTap {
     {
         if (!shared)
             return false;
+        ULONGLONG now_tick = GetTickCount64();
+        if (now_tick - last_heartbeat >= 200) {
+            last_heartbeat = now_tick;
+            InterlockedExchange(&shared->reader_tick, (LONG)GetTickCount());
+        }
         LONG rate = shared->sample_rate;
         if (rate >= 8000 && rate <= 192000 && rate != current_rate) {
             current_rate = (int)rate;

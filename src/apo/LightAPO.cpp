@@ -213,6 +213,7 @@ void LightEqAPO::open_flat()
         InterlockedExchange(&flat_->update_tick, 0);
         InterlockedExchange(&flat_->write_lock, 0);
         InterlockedExchange(&flat_->ref_count, 0);
+        InterlockedExchange(&flat_->reader_tick, 0);
         memset(flat_->samples, 0, sizeof(flat_->samples));
         InterlockedExchange(&flat_->magic, LIGHTEQ_FLAT_MAGIC);
     }
@@ -247,6 +248,11 @@ void LightEqAPO::close_flat()
 void LightEqAPO::publish_flat(const float* frames, UINT32 frame_count, UINT32 ch, bool silent)
 {
     if (!flat_ || frame_count == 0 || ch == 0)
+        return;
+    // Only capture while the recorder is alive and actively recording.
+    LONG reader = flat_->reader_tick;
+    LONG age = (LONG)((DWORD)GetTickCount() - (DWORD)reader);
+    if (reader == 0 || age < 0 || age > (LONG)LIGHTEQ_FLAT_HEARTBEAT_MS)
         return;
     if (InterlockedCompareExchange(&flat_->write_lock, 1, 0) != 0)
         return;
