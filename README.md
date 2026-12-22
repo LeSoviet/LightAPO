@@ -29,6 +29,7 @@ A manual package (`LightAPO-v*-win64.zip`) is also available with the same setup
   - Flat stereo capture: records the system audio **before the EQ**, so replaying the MP3 does not double the EQ curve.
   - **Pause / Resume** and timer.
   - Optional **Auto-level mic + stereo mix** so the microphone matches the music level.
+  - Manual **Mic** and **Stereo** volume sliders (-24 dB to +24 dB); dragging either one turns auto-level off and switches to manual mode.
   - Live **L/R recording level meter** with dB scale.
   - Automatic MP3 save on Stop (44.1 kHz stereo, 128 kbps) to `Music\LightAPO Recordings`.
   - **Recordings** window listing recent files; click one to copy the file to the clipboard (`Ctrl+V` in Discord, WhatsApp or Explorer).

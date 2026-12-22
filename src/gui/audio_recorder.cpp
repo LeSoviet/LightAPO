@@ -35,6 +35,9 @@ static std::atomic<bool> g_paused{false};
 static std::atomic<ULONGLONG> g_pause_started{0};
 static std::atomic<ULONGLONG> g_paused_total_ms{0};
 static std::atomic<bool> g_init_ok{false};
+static std::atomic<bool> g_auto_level{false};
+static std::atomic<float> g_manual_mic_gain{1.0f};
+static std::atomic<float> g_manual_stereo_gain{1.0f};
 static HANDLE g_init_event = nullptr;
 static std::thread g_thread;
 static std::atomic<float> g_peak_l{0.0f};
@@ -422,7 +425,7 @@ static HRESULT write_pcm_sample(IMFSinkWriter* writer, DWORD stream,
     return hr;
 }
 
-static void record_thread(int source, bool auto_level)
+static void record_thread(int source)
 {
     std::string err;
     HRESULT com_hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -516,10 +519,11 @@ static void record_thread(int source, bool auto_level)
         LONGLONG frames_written = 0;
         ULONGLONG last_bar = GetTickCount64();
         float peak_l = 0.0f, peak_r = 0.0f;
-        float mic_gain = 1.0f, stereo_gain = 1.0f;
-        float mic_env = 0.0f, stereo_env = 0.0f;
         bool both_sources = use_mic && use_stereo;
-        bool auto_level_active = auto_level && both_sources;
+        bool start_auto = g_auto_level.load() && both_sources;
+        float mic_gain = start_auto ? 1.0f : g_manual_mic_gain.load();
+        float stereo_gain = start_auto ? 1.0f : g_manual_stereo_gain.load();
+        float mic_env = 0.0f, stereo_env = 0.0f;
         bool write_failed = false;
 
         while (!g_stop.load()) {
@@ -566,8 +570,12 @@ static void record_thread(int source, bool auto_level)
                 take = (size_t)kFramesPerChunk;
 
             if (take > 0) {
+                bool auto_now = g_auto_level.load() && both_sources;
                 float applied_mic_gain = mic_gain;
-                if (auto_level_active) {
+                float applied_stereo_gain = stereo_gain;
+                if (auto_now) {
+                    stereo_gain = 1.0f;
+                    applied_stereo_gain = 1.0f;
                     double mic_sq = 0.0, stereo_sq = 0.0;
                     size_t mic_n = 0, stereo_n = 0;
                     for (size_t i = 0; i < take; i++) {
@@ -593,8 +601,8 @@ static void record_thread(int source, bool auto_level)
 
                     // Keep the stereo mix as the reference and balance only the microphone.
                     float fast_down = 1.0f - std::exp(-dt / 0.05f);
-                    float slow_up = 1.0f - std::exp(-dt / 0.90f);
-                    if (mic_env > 0.0015f && stereo_env > 0.0015f) {
+                    float slow_up = 1.0f - std::exp(-dt / 0.35f);
+                    if (mic_env > 0.0003f && stereo_env > 0.0015f) {
                         float desired = stereo_env / mic_env;
                         if (desired < 0.2f) desired = 0.2f;
                         if (desired > 8.0f) desired = 8.0f;
@@ -614,9 +622,10 @@ static void record_thread(int source, bool auto_level)
                         }
                     }
                 } else {
-                    mic_gain = 1.0f;
-                    stereo_gain = 1.0f;
-                    applied_mic_gain = 1.0f;
+                    mic_gain = g_manual_mic_gain.load();
+                    stereo_gain = g_manual_stereo_gain.load();
+                    applied_mic_gain = mic_gain;
+                    applied_stereo_gain = stereo_gain;
                 }
                 for (size_t i = 0; i < take; i++) {
                     float l = 0.0f, r = 0.0f;
@@ -625,8 +634,8 @@ static void record_thread(int source, bool auto_level)
                         r += mic_buf[2 * i + 1] * applied_mic_gain;
                     }
                     if (use_stereo && i < fs) {
-                        l += stereo_buf[2 * i] * stereo_gain;
-                        r += stereo_buf[2 * i + 1] * stereo_gain;
+                        l += stereo_buf[2 * i] * applied_stereo_gain;
+                        r += stereo_buf[2 * i + 1] * applied_stereo_gain;
                     }
                     if (both_sources) {
                         l *= 0.8f;
@@ -725,13 +734,14 @@ bool recorder_start(int source, bool auto_level)
     g_paused.store(false);
     g_pause_started.store(0);
     g_paused_total_ms.store(0);
+    g_auto_level.store(auto_level);
     g_init_ok.store(false);
     g_init_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!g_init_event) {
         set_error("Could not initialize recorder");
         return false;
     }
-    g_thread = std::thread(record_thread, source, auto_level);
+    g_thread = std::thread(record_thread, source);
     DWORD wr = WaitForSingleObject(g_init_event, 5000);
     CloseHandle(g_init_event);
     g_init_event = nullptr;
@@ -746,6 +756,17 @@ bool recorder_start(int source, bool auto_level)
     g_start_ms = GetTickCount64();
     g_recording.store(true);
     return true;
+}
+
+void recorder_set_auto_level(bool enabled)
+{
+    g_auto_level.store(enabled);
+}
+
+void recorder_set_manual_gains(float mic_db, float stereo_db)
+{
+    g_manual_mic_gain.store(std::pow(10.0f, mic_db / 20.0f));
+    g_manual_stereo_gain.store(std::pow(10.0f, stereo_db / 20.0f));
 }
 
 void recorder_stop()

@@ -17,6 +17,8 @@ struct RecorderVisualizer {
 
 bool recorder_start(int source, bool auto_level);
 void recorder_stop();
+void recorder_set_auto_level(bool enabled);
+void recorder_set_manual_gains(float mic_db, float stereo_db);
 void recorder_pause();
 void recorder_resume();
 bool recorder_is_recording();

@@ -56,7 +56,7 @@ enum {
 
 // Layout in logical pixels (96 DPI). Everything is scaled by g_scale when drawn.
 static const int kClientW = 960;
-static const int kClientH = 716;
+static const int kClientH = 770;
 
 static const int kCardX = 16;
 static const int kCardW = 928;
@@ -167,7 +167,7 @@ static const int kConnRecH = 44;
 
 // Recorder module layout (main page, below peak meter).
 static const int kRecCardY = 568;
-static const int kRecCardH = 132;
+static const int kRecCardH = 186;
 static const int kRecButtonL = 300;
 static const int kRecButtonT = 584;
 static const int kRecButtonR = 430;
@@ -188,9 +188,17 @@ static const int kRecListBtnL = 800;
 static const int kRecListBtnT = 612;
 static const int kRecListBtnR = 916;
 static const int kRecListBtnB = 642;
+static const int kRecMicL = 44;
+static const int kRecMicR = 452;
+static const int kRecStereoL = 508;
+static const int kRecStereoR = 916;
+static const int kRecSliderLabelY = 646;
+static const int kRecSliderTrackY = 678;
+static const int kRecSliderHitT = 660;
+static const int kRecSliderHitB = 694;
 static const int kRecMeterBarL = 64;
-static const int kRecMeterBarY1 = 648;
-static const int kRecMeterBarY2 = 666;
+static const int kRecMeterBarY1 = 706;
+static const int kRecMeterBarY2 = 724;
 static const int kRecMeterBarW = 760;
 static const int kRecMeterBarH = 6;
 
@@ -256,6 +264,8 @@ static bool g_settings_hover = false;
 static bool g_settings_pressed = false;
 static int g_rec_source = RECORDER_SOURCE_STEREO;
 static bool g_rec_auto_level = true;
+static float g_rec_mic_db = 0.0f;
+static float g_rec_stereo_db = 0.0f;
 static float g_rec_meter_l = 0.0f;
 static float g_rec_meter_r = 0.0f;
 static bool g_minimize_on_close = true;
@@ -316,7 +326,9 @@ enum RecorderControl {
     REC_CTL_RECORD = 1,
     REC_CTL_SETTINGS = 2,
     REC_CTL_PAUSE = 3,
-    REC_CTL_LIST = 4
+    REC_CTL_LIST = 4,
+    REC_CTL_MIC_SLIDER = 5,
+    REC_CTL_STEREO_SLIDER = 6
 };
 
 static int g_mic_hover = MIC_CTL_NONE;
@@ -551,6 +563,10 @@ static int recorder_control_at(int x, int y)
         return REC_CTL_SETTINGS;
     if (point_in(x, y, kRecListBtnL, kRecListBtnT, kRecListBtnR, kRecListBtnB))
         return REC_CTL_LIST;
+    if (point_in(x, y, kRecMicL - 8, kRecSliderHitT, kRecMicR + 8, kRecSliderHitB))
+        return REC_CTL_MIC_SLIDER;
+    if (point_in(x, y, kRecStereoL - 8, kRecSliderHitT, kRecStereoR + 8, kRecSliderHitB))
+        return REC_CTL_STEREO_SLIDER;
     return REC_CTL_NONE;
 }
 
@@ -1557,6 +1573,14 @@ static void load_settings()
         rec_src = RECORDER_SOURCE_STEREO;
     g_rec_source = (int)rec_src;
     g_rec_auto_level = reg_get_dword(L"RecorderAutoLevel", 1) != 0;
+    int mic_tenths = (int)reg_get_dword(L"RecorderMicDb", 0);
+    int stereo_tenths = (int)reg_get_dword(L"RecorderStereoDb", 0);
+    if (mic_tenths < -240) mic_tenths = -240;
+    if (mic_tenths > 240) mic_tenths = 240;
+    if (stereo_tenths < -240) stereo_tenths = -240;
+    if (stereo_tenths > 240) stereo_tenths = 240;
+    g_rec_mic_db = (float)mic_tenths / 10.0f;
+    g_rec_stereo_db = (float)stereo_tenths / 10.0f;
 }
 
 static void refresh_settings_cache()
@@ -1898,8 +1922,9 @@ static void show_recorder_source_menu(HWND hwnd)
     } else if (cmd == REC_AUTO_ID) {
         g_rec_auto_level = !g_rec_auto_level;
         reg_set_dword(L"RecorderAutoLevel", g_rec_auto_level ? 1 : 0);
+        recorder_set_auto_level(g_rec_auto_level);
         set_status(g_rec_auto_level ? "Auto-level enabled for mic + stereo mix"
-                                    : "Auto-level disabled");
+                                    : "Auto-level disabled - manual levels");
         InvalidateRect(hwnd, nullptr, FALSE);
     }
 }
@@ -1923,6 +1948,7 @@ static void toggle_recording(HWND hwnd)
     } else {
         g_rec_meter_l = 0.0f;
         g_rec_meter_r = 0.0f;
+        recorder_set_manual_gains(g_rec_mic_db, g_rec_stereo_db);
         if (!recorder_start(g_rec_source, g_rec_auto_level)) {
             const char* err = recorder_last_error();
             prompt_alert(hwnd, "Recorder",
@@ -1946,6 +1972,33 @@ static void toggle_recording_pause(HWND hwnd)
         recorder_pause();
         set_status("Recording paused");
     }
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void update_rec_slider_from_x(HWND hwnd, int x, int which)
+{
+    int l = which == 0 ? kRecMicL : kRecStereoL;
+    int r = which == 0 ? kRecMicR : kRecStereoR;
+    double frac = clamp_d((double)(x - l) / (double)(r - l), 0.0, 1.0);
+    double db = snap_d(-24.0 + frac * 48.0, 0.5);
+    if (db < -24.0) db = -24.0;
+    if (db > 24.0) db = 24.0;
+    if (which == 0)
+        g_rec_mic_db = (float)db;
+    else
+        g_rec_stereo_db = (float)db;
+
+    bool was_auto = g_rec_auto_level;
+    g_rec_auto_level = false;
+    reg_set_dword(L"RecorderAutoLevel", 0);
+    if (which == 0)
+        reg_set_dword(L"RecorderMicDb", (DWORD)(int)std::lround(g_rec_mic_db * 10.0f));
+    else
+        reg_set_dword(L"RecorderStereoDb", (DWORD)(int)std::lround(g_rec_stereo_db * 10.0f));
+    recorder_set_auto_level(false);
+    recorder_set_manual_gains(g_rec_mic_db, g_rec_stereo_db);
+    if (was_auto)
+        set_status("Manual volume mode");
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
@@ -3376,8 +3429,8 @@ static void paint_recorder_module(HDC dc)
                   paused ? g_theme.yellow : g_theme.red);
     }
     std::string src_label = recorder_source_name(g_rec_source);
-    if (g_rec_source == RECORDER_SOURCE_BOTH && g_rec_auto_level)
-        src_label += " (auto-level)";
+    if (g_rec_source == RECORDER_SOURCE_BOTH)
+        src_label += g_rec_auto_level ? " (auto-level)" : " (manual)";
     draw_text(dc, src_label, 44, kRecCardY + 26, 240, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font, g_theme.text2);
     std::string last = recorder_last_file();
@@ -3408,6 +3461,28 @@ static void paint_recorder_module(HDC dc)
     snprintf(timer, sizeof(timer), "%02d:%02d:%02d", total / 3600, (total / 60) % 60, total % 60);
     draw_text(dc, timer, kRecTimerX, kRecTimerY, kRecTimerW, kRecTimerH,
               DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_header_font, g_theme.text);
+
+    // Manual source volumes (moving either slider switches auto-level off).
+    struct RecSlider { int l, r, ctl; const char* label; float db; };
+    RecSlider sliders[2] = {
+        { kRecMicL, kRecMicR, REC_CTL_MIC_SLIDER, "Mic", g_rec_mic_db },
+        { kRecStereoL, kRecStereoR, REC_CTL_STEREO_SLIDER, "Stereo", g_rec_stereo_db }
+    };
+    for (int i = 0; i < 2; i++) {
+        const RecSlider& sl = sliders[i];
+        draw_text(dc, sl.label, sl.l, kRecSliderLabelY, 80, 16,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+        char val[32];
+        snprintf(val, sizeof(val), sl.db >= 0.0f ? "+%.1f dB" : "%.1f dB", sl.db);
+        draw_text(dc, val, sl.r - 80, kRecSliderLabelY, 80, 16,
+                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text);
+        float frac = (float)clamp_d((sl.db + 24.0) / 48.0, 0.0, 1.0);
+        float x = (float)sl.l + frac * (float)(sl.r - sl.l);
+        float cy = (float)kRecSliderTrackY;
+        fill_round(dc, (float)sl.l, cy - 2.0f, (float)sl.r, cy + 2.0f, 2.0f, g_theme.track);
+        fill_round(dc, (float)sl.l, cy - 2.0f, x, cy + 2.0f, 2.0f, g_theme.accent);
+        draw_thumb(dc, x, cy, 8.0f, g_rec_hover == sl.ctl, g_rec_pressed == sl.ctl);
+    }
 
     // Recording level meter (L/R), same style as the peak meter.
     float peaks[2] = { g_rec_meter_l, g_rec_meter_r };
@@ -3441,7 +3516,7 @@ static void paint_recorder_module(HDC dc)
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font,
                   peak >= 1.0f ? g_theme.red : g_theme.text);
     }
-    int scale_y = kRecCardY + 106;
+    int scale_y = kRecCardY + 164;
     draw_text(dc, "-12", kRecMeterBarL + kRecMeterBarW / 4 - 20, scale_y, 40, 14,
               DT_CENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
     draw_text(dc, "-6", kRecMeterBarL + kRecMeterBarW / 2 - 20, scale_y, 40, 14,
@@ -3689,6 +3764,10 @@ static void hit_test_and_begin_drag(HWND hwnd, int x, int y)
     if (rec != REC_CTL_NONE) {
         g_rec_pressed = rec;
         g_rec_hover = rec;
+        if (rec == REC_CTL_MIC_SLIDER)
+            update_rec_slider_from_x(hwnd, x, 0);
+        else if (rec == REC_CTL_STEREO_SLIDER)
+            update_rec_slider_from_x(hwnd, x, 1);
         SetCapture(hwnd);
         InvalidateRect(hwnd, nullptr, FALSE);
         return;
@@ -3990,6 +4069,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_settings_hover = over;
                 invalidate_logical(hwnd, kSettingsL - 2, kSettingsT - 2, kSettingsR + 2, kSettingsB + 2);
             }
+        } else if (g_rec_pressed == REC_CTL_MIC_SLIDER) {
+            update_rec_slider_from_x(hwnd, x, 0);
+        } else if (g_rec_pressed == REC_CTL_STEREO_SLIDER) {
+            update_rec_slider_from_x(hwnd, x, 1);
         } else if (g_rec_pressed != REC_CTL_NONE) {
             int h = recorder_control_at(x, y);
             if (h != g_rec_pressed)
@@ -4163,6 +4246,14 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (g_rec_pressed != REC_CTL_NONE) {
             int ctl = g_rec_pressed;
+            if (ctl == REC_CTL_MIC_SLIDER || ctl == REC_CTL_STEREO_SLIDER) {
+                g_rec_pressed = REC_CTL_NONE;
+                update_rec_slider_from_x(hwnd, x, ctl == REC_CTL_MIC_SLIDER ? 0 : 1);
+                if (GetCapture() == hwnd)
+                    ReleaseCapture();
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
             g_rec_pressed = REC_CTL_NONE;
             bool click = recorder_control_at(x, y) == ctl;
             if (GetCapture() == hwnd)

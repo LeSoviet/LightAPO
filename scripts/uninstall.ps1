@@ -3,6 +3,9 @@ $ErrorActionPreference = "Stop"
 $InstallDir = "C:\Program Files\LightAPO"
 $DataDir = "C:\ProgramData\LightEQ"
 $ApoClsid = "{71D47AA9-D7AF-41F5-AE25-1C079DF0E33A}"
+$EqPreClsid = "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}"
+$EqPostClsid = "{EC1CC9CE-FAED-4822-828A-82A81A6F018F}"
+$FallbackChild = "{C9453E73-8C5C-4463-9984-AF8BAB2F5447}"
 $FxBase = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}"
 $SfxName = "$FxBase,5"
 $EfxName = "$FxBase,7"
@@ -60,11 +63,13 @@ if (Test-Path $backupPath) {
         if (-not (Test-Path $fxPath)) { continue }
         $entry = $p.Value
         $fxSubKey = "SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$guid\FxProperties"
-        if ($entry.value5) {
-            Set-RegistryValue $fxSubKey $SfxName ([string]$entry.value5) ([Microsoft.Win32.RegistryValueKind]::String)
+        $restore5 = if ($entry.value5 -ieq $EqPreClsid) { $FallbackChild } else { $entry.value5 }
+        $restore7 = if ($entry.value7 -ieq $EqPostClsid) { $null } else { $entry.value7 }
+        if ($restore5) {
+            Set-RegistryValue $fxSubKey $SfxName ([string]$restore5) ([Microsoft.Win32.RegistryValueKind]::String)
         }
-        if ($entry.value7) {
-            Set-RegistryValue $fxSubKey $EfxName ([string]$entry.value7) ([Microsoft.Win32.RegistryValueKind]::String)
+        if ($restore7) {
+            Set-RegistryValue $fxSubKey $EfxName ([string]$restore7) ([Microsoft.Win32.RegistryValueKind]::String)
         } else {
             Remove-RegistryValue $fxSubKey $EfxName
         }
