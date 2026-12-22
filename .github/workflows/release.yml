@@ -13,6 +13,9 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
+    env:
+      SIGN_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+      SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -26,6 +29,37 @@ jobs:
         run: |
           .\test_engine.exe
           .\test_com.exe
+
+      - name: Sign binaries
+        if: env.SIGN_PFX_BASE64 != ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pfx = Join-Path $env:RUNNER_TEMP 'LightAPO-sign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env.SIGN_PFX_BASE64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+              Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'signtool.exe not found' }
+          & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:SIGN_PFX_PASSWORD /tr http://timestamp.digicert.com /td SHA256 build\LightAPO.exe build\LightAPO.dll
+          if ($LASTEXITCODE -ne 0) { throw 'signtool failed for binaries' }
+
+      - name: Rebuild setup with signed binaries
+        if: env.SIGN_PFX_BASE64 != ''
+        shell: cmd
+        run: scripts\build.bat setup
+
+      - name: Sign setup
+        if: env.SIGN_PFX_BASE64 != ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pfx = Join-Path $env:RUNNER_TEMP 'LightAPO-sign.pfx'
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+              Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'signtool.exe not found' }
+          & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:SIGN_PFX_PASSWORD /tr http://timestamp.digicert.com /td SHA256 build\LightAPO-Setup.exe
+          if ($LASTEXITCODE -ne 0) { throw 'signtool failed for setup' }
+          Remove-Item $pfx -Force -ErrorAction SilentlyContinue
 
       - name: Package
         shell: pwsh
@@ -69,7 +103,6 @@ jobs:
           "setup=$(Get-Sha256 $setup)"
           "zip=$(Get-Sha256 $zip)"
 
-      # Requires a code-signing certificate; add a signtool step here once available.
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:

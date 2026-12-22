@@ -47,6 +47,7 @@ Visual Studio with **Desktop development with C++** (x64). Version is defined in
 
 - `.\scripts\build.bat` builds `build\LightAPO.dll`, `LightAPO.exe`, `LightAPO-Setup.exe`, test binaries.
 - `.\scripts\release-local.ps1 -BackupDir <dir>` builds, runs tests, packages the release zip, updates the backup and installs the same build locally (accept UAC). Add `-NoInstall` to skip local install.
+- Releases are built and published by the `Release` GitHub Actions workflow. Optional Authenticode signing: set repository secrets `WINDOWS_PFX_BASE64` (base64 PFX) and `WINDOWS_PFX_PASSWORD`; when present, the workflow signs `LightAPO.exe`/`LightAPO.dll`, rebuilds `LightAPO-Setup.exe` with the signed binaries, signs the setup, then packages, attests and publishes.
 
 ## License
 
