@@ -101,20 +101,20 @@ static const int kBassFreqY = 160;
 static const int kValueX = 852;
 static const int kProfileL = 404;
 static const int kProfileT = 19;
-static const int kProfileR = 576;
+static const int kProfileR = 656;
 static const int kProfileB = 51;
-static const int kIgnoreL = 584;
+static const int kIgnoreL = 664;
 static const int kIgnoreT = 19;
-static const int kIgnoreR = 640;
+static const int kIgnoreR = 720;
 static const int kIgnoreB = 51;
-static const int kSaveL = 648;
+static const int kSaveL = 728;
 static const int kSaveT = 19;
-static const int kSaveR = 704;
+static const int kSaveR = 784;
 static const int kSaveB = 51;
-static const int kMixerL = 712;
-static const int kMixerT = 19;
-static const int kMixerR = 784;
-static const int kMixerB = 51;
+static const int kMixerL = 36;
+static const int kMixerT = 536;
+static const int kMixerR = 120;
+static const int kMixerB = 564;
 static const int kSettingsL = 792;
 static const int kSettingsT = 19;
 static const int kSettingsR = 880;
@@ -3133,13 +3133,12 @@ static float meter_bar_fraction(float peak)
 
 static void draw_meter(HDC dc)
 {
-    draw_text(dc, "Peak meter", kTopLabelX, kMeterCardY + 32, 100, 20,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_title_font, g_theme.text);
+    draw_mixer_button(dc);
     if (g_cfg.limiter_enabled) {
         char gr_buf[40];
         snprintf(gr_buf, sizeof(gr_buf), "GR %.1f dB", g_limiter_gr_db);
-        draw_text(dc, gr_buf, kTopLabelX, kMeterCardY + 52, 112, 16,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+        draw_text(dc, gr_buf, kMixerL, kMeterCardY + 60, kMixerR - kMixerL, 18,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
     }
 
     float peaks[2] = { g_disp_l, g_disp_r };
@@ -3894,7 +3893,6 @@ static void paint_all(HDC dc)
     draw_header_panel(dc);
     draw_card_rect(dc, kPresetCardX, kHeaderCardY, kPresetCardW, kHeaderCardH);
     draw_profile_button(dc);
-    draw_mixer_button(dc);
     draw_save_button(dc);
     draw_ignore_button(dc);
     draw_settings_button(dc);
