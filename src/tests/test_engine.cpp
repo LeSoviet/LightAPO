@@ -979,8 +979,9 @@ static void run_flat_fallback_checks()
     f.loopback_heard(62000, 0.5f);
     check(!f.use_loopback, "flat fallback forgets audio heard before the tap advanced", 0.0);
 
-    // Broken tap: the output is audible and the tap does not move.
-    f.loopback_heard(62499, 0.5f);
+    // Broken tap: the output is audible continuously and the tap does not move.
+    for (unsigned long long t = 62020; t < 62500; t += 10)
+        f.loopback_heard(t, 0.5f);
     check(!f.use_loopback, "flat fallback waits before leaving the tap", 0.0);
     f.loopback_heard(62500, 0.5f);
     check(f.use_loopback, "flat fallback uses the loopback when the tap is broken", 0.0);
@@ -988,6 +989,15 @@ static void run_flat_fallback_checks()
     check(f.use_loopback, "flat fallback stays on the loopback in quiet parts", 0.0);
     f.flat_advanced(70000);
     check(!f.use_loopback, "flat fallback returns to the tap when it recovers", 0.0);
+
+    // A brief audible blip followed by silence must not count as continuous audio.
+    f.loopback_heard(71000, 0.5f);
+    f.loopback_heard(71200, 0.0f);
+    f.loopback_heard(72000, 0.5f);
+    check(!f.use_loopback, "flat fallback restarts confirmation after silence", 0.0);
+    for (unsigned long long t = 72010; t <= 72500; t += 10)
+        f.loopback_heard(t, 0.5f);
+    check(f.use_loopback, "flat fallback needs continuous audio before switching", 0.0);
 
     f.open_failed(80000);
     check(!f.should_open(81500) && f.should_open(81501),

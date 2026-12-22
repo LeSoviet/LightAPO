@@ -8,17 +8,21 @@
 
 static const unsigned long long kFlatStallMs = 1500;
 static const unsigned long long kFlatConfirmMs = 500;
+static const unsigned long long kFlatAudibleGapMs = 150;
 static const float kFlatAudiblePeak = 0.00001f; // -100 dBFS
 
 struct FlatFallback {
     unsigned long long last_try = 0;
     unsigned long long audible_since = 0;
+    unsigned long long last_audible = 0;
     bool audible = false;
     bool use_loopback = false;
 
     void start(unsigned long long now)
     {
         last_try = now;
+        audible_since = 0;
+        last_audible = 0;
         audible = false;
         use_loopback = false;
     }
@@ -33,13 +37,20 @@ struct FlatFallback {
     // The tap did not advance and the open loopback returned audio with this peak.
     void loopback_heard(unsigned long long now, float peak)
     {
-        if (use_loopback || peak < kFlatAudiblePeak)
+        if (use_loopback)
             return;
-        if (!audible) {
-            audible = true;
-            audible_since = now;
+        if (peak >= kFlatAudiblePeak) {
+            // A new audible stretch starts after a real silence gap; brief empty
+            // polls between packets do not restart the confirmation window.
+            if (!audible || now - last_audible > kFlatAudibleGapMs) {
+                audible = true;
+                audible_since = now;
+            }
+            last_audible = now;
+            if (now - audible_since >= kFlatConfirmMs)
+                use_loopback = true;
+        } else if (audible && now - last_audible > kFlatAudibleGapMs) {
+            audible = false;
         }
-        if (now - audible_since >= kFlatConfirmMs)
-            use_loopback = true;
     }
 };
