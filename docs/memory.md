@@ -2,6 +2,11 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - interaction direction rule
+
+- Added the interaction-direction rule (wheel up = increase value / scroll toward top; drag up/right = increase; scrollbar thumb moves with offset) to `AGENTS.md` and `skills\lightapo-engineering\SKILL.md`.
+- Audited LightAPO slider/knob drags, wheel handlers and list scrollbars (main EQ, mixer, presets/history, recordings): directions are consistent; LightMonitor native trackbar wheel was inverted and fixed in the LightMonitor repo.
+
 ## 2026-12-22 - v1.2.20 release
 
 - Release `v1.2.20` via the `Release` CI workflow. Includes README cleanup, UI spacing/text hierarchy rules, presets window scrollbars plus user/default sections (edited default detection), tray left-click status notification with `NIF_REALTIME` throttle, and installer auto-launch of LightAPO after install.

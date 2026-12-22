@@ -77,6 +77,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
   5. Hints, empty states and metadata - small regular font, secondary text color.
   6. Feedback / status - small semibold font, accent color (or primary when transient), never the same style as a hint.
 - Before finishing any UI change, capture and inspect a screenshot: check grid alignment, >= 8 px gutters, and that description, section headers, bodies, hints and status are distinguishable at a glance.
+- **Interaction direction**: mouse wheel up increases the value under the cursor (sliders/knobs) or scrolls lists toward the top; wheel down decreases the value or scrolls toward the end. Dragging up/right increases; scrollbar thumbs move down/right as the scroll offset grows. Never invert wheel, drag or scrollbar direction.
 
 ## Installer and Data Rules
 

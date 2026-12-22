@@ -32,6 +32,7 @@ description: Work safely on LightAPO's APO DSP, Win32 GUI, recorder pipeline, Re
 - Spacing: use the 4/8/12/16 px scale; >= 8 px between controls/buttons and between lists and scrollbars (center scrollbars in their gutter); never crowd card edges.
 - Text hierarchy: title (semibold largest, primary) > subtitle (small regular, secondary) > column/section headers (semibold, secondary/uppercase) > body/values (regular body, primary) > hints/metadata (small regular, secondary) > status feedback (small semibold, accent). Never render title, description, section header and status in the same style/color.
 - Always inspect a screenshot of the changed window for spacing and text hierarchy before finishing.
+- Interaction direction: wheel up increases slider/knob values or scrolls lists up; wheel down decreases or scrolls down; dragging up/right increases and scrollbars move down/right with increasing offset. Never invert wheel, drag or scroll direction.
 - Presets window reads `g_profiles`/`g_profile`, reloads history via `list_history_files`, and reuses existing `action_*` functions.
 - Recordings window uses per-row action hit-testing (Copy then Play/Stop), draggable scrollbar, wheel scrolling and `MCI` playback; timer `1` resets Play/Stop when playback ends.
 
