@@ -1,0 +1,415 @@
+#define _WIN32_WINNT 0x0601
+#include <windows.h>
+#include <shellapi.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cwchar>
+#include <string>
+
+#define IDR_PAYLOAD_EXE 101
+#define IDR_PAYLOAD_DLL 102
+#define IDR_PAYLOAD_INSTALL 103
+#define IDR_PAYLOAD_UNINSTALL 104
+#define IDR_PAYLOAD_CONFIG 105
+#define IDR_PAYLOAD_PROFILE_DEFAULT 106
+#define IDR_PAYLOAD_PROFILE_GPRO 107
+
+static const wchar_t* kInstallDir = L"C:\\Program Files\\LightAPO";
+static const wchar_t* kInstallExe = L"C:\\Program Files\\LightAPO\\LightAPO.exe";
+static const wchar_t* kUninstallExe = L"C:\\Program Files\\LightAPO\\Uninstall.exe";
+static const wchar_t* kUninstallKey = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\LightAPO";
+static const wchar_t* kAppVersion = L"1.0.1";
+static const wchar_t* kWaitClass = L"LightAPOInstallWait";
+static const wchar_t* g_waitText = L"";
+
+static bool is_admin()
+{
+    BOOL admin = FALSE;
+    SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
+    PSID sid = nullptr;
+    if (AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID,
+                                 DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &sid)) {
+        CheckTokenMembership(nullptr, sid, &admin);
+        FreeSid(sid);
+    }
+    return admin != FALSE;
+}
+
+static std::wstring module_path()
+{
+    wchar_t path[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    return std::wstring(path, n);
+}
+
+static bool ensure_dir(const std::wstring& dir)
+{
+    DWORD attr = GetFileAttributesW(dir.c_str());
+    if (attr != INVALID_FILE_ATTRIBUTES)
+        return (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    size_t pos = dir.find_last_of(L"\\/");
+    if (pos != std::wstring::npos && pos > 2) {
+        if (!ensure_dir(dir.substr(0, pos)))
+            return false;
+    }
+    return CreateDirectoryW(dir.c_str(), nullptr) != 0 ||
+           GetLastError() == ERROR_ALREADY_EXISTS;
+}
+
+static bool write_resource(UINT id, const std::wstring& path)
+{
+    HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(id), (LPCWSTR)RT_RCDATA);
+    if (!res)
+        return false;
+    DWORD size = SizeofResource(nullptr, res);
+    HGLOBAL handle = LoadResource(nullptr, res);
+    if (!handle)
+        return false;
+    const void* data = LockResource(handle);
+    if (!data && size)
+        return false;
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr,
+                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    DWORD written = 0;
+    bool ok = size == 0 ||
+              (WriteFile(file, data, size, &written, nullptr) && written == size);
+    CloseHandle(file);
+    return ok;
+}
+
+static bool extract_payload(const std::wstring& root)
+{
+    const wchar_t* dirs[] = {
+        L"\\build", L"\\resources", L"\\resources\\profiles", L"\\scripts"
+    };
+    for (const wchar_t* d : dirs) {
+        if (!ensure_dir(root + d))
+            return false;
+    }
+    return write_resource(IDR_PAYLOAD_EXE, root + L"\\build\\LightAPO.exe") &&
+           write_resource(IDR_PAYLOAD_DLL, root + L"\\build\\LightAPO.dll") &&
+           write_resource(IDR_PAYLOAD_INSTALL, root + L"\\scripts\\install.ps1") &&
+           write_resource(IDR_PAYLOAD_UNINSTALL, root + L"\\scripts\\uninstall.ps1") &&
+           write_resource(IDR_PAYLOAD_CONFIG, root + L"\\resources\\default_config.txt") &&
+           write_resource(IDR_PAYLOAD_PROFILE_DEFAULT,
+                          root + L"\\resources\\profiles\\Default.txt") &&
+           write_resource(IDR_PAYLOAD_PROFILE_GPRO,
+                          root + L"\\resources\\profiles\\GPRO Enero2025.txt");
+}
+
+static void remove_tree(const std::wstring& dir)
+{
+    WIN32_FIND_DATAW fd;
+    std::wstring pattern = dir + L"\\*";
+    HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L"..")) {
+                std::wstring path = dir + L"\\" + fd.cFileName;
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                    remove_tree(path);
+                } else {
+                    SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+                    DeleteFileW(path.c_str());
+                }
+            }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    SetFileAttributesW(dir.c_str(), FILE_ATTRIBUTE_DIRECTORY);
+    RemoveDirectoryW(dir.c_str());
+}
+
+static std::wstring temp_dir()
+{
+    wchar_t temp[MAX_PATH];
+    wchar_t path[MAX_PATH];
+    GetTempPathW(MAX_PATH, temp);
+    swprintf_s(path, MAX_PATH, L"%sLightAPO-Setup-%lu", temp, GetCurrentProcessId());
+    ensure_dir(path);
+    return path;
+}
+
+static LRESULT CALLBACK wait_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        HBRUSH bg = CreateSolidBrush(RGB(255, 255, 255));
+        FillRect(dc, &rc, bg);
+        DeleteObject(bg);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(32, 32, 32));
+        HFONT font = CreateFontW(-16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET,
+                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                 CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        HFONT old = (HFONT)SelectObject(dc, font);
+        DrawTextW(dc, g_waitText, -1, &rc,
+                  DT_CENTER | DT_VCENTER | DT_WORDBREAK | DT_NOPREFIX);
+        SelectObject(dc, old);
+        DeleteObject(font);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_CLOSE:
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static HWND show_wait(HINSTANCE inst, const wchar_t* text)
+{
+    WNDCLASSW wc = {};
+    wc.lpfnWndProc = wait_proc;
+    wc.hInstance = inst;
+    wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
+    wc.lpszClassName = kWaitClass;
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    RegisterClassW(&wc);
+    g_waitText = text;
+    int w = 420, h = 110;
+    int sw = GetSystemMetrics(SM_CXSCREEN);
+    int sh = GetSystemMetrics(SM_CYSCREEN);
+    HWND hwnd = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, kWaitClass,
+                                L"LightAPO Setup", WS_POPUP | WS_CAPTION | WS_VISIBLE,
+                                (sw - w) / 2, (sh - h) / 2, w, h,
+                                nullptr, nullptr, inst, nullptr);
+    if (hwnd) {
+        SetForegroundWindow(hwnd);
+        UpdateWindow(hwnd);
+    }
+    return hwnd;
+}
+
+static int run_script(HINSTANCE inst, const std::wstring& script,
+                      const std::wstring& workdir, const wchar_t* message)
+{
+    std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"" + script + L"\"";
+    STARTUPINFOW si = {};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, TRUE,
+                        CREATE_NO_WINDOW, nullptr, workdir.c_str(), &si, &pi)) {
+        return -1;
+    }
+    HWND wait = show_wait(inst, message);
+    MSG msg;
+    for (;;) {
+        DWORD wr = MsgWaitForMultipleObjects(1, &pi.hProcess, FALSE, 50, QS_ALLINPUT);
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if (wr == WAIT_OBJECT_0 || wr == WAIT_FAILED)
+            break;
+    }
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (wait)
+        DestroyWindow(wait);
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return (int)code;
+}
+
+static void set_reg_sz(HKEY root, const wchar_t* subkey, const wchar_t* name,
+                       const std::wstring& value)
+{
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(root, subkey, 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) !=
+        ERROR_SUCCESS)
+        return;
+    RegSetValueExW(key, name, 0, REG_SZ, (const BYTE*)value.c_str(),
+                   (DWORD)((value.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(key);
+}
+
+static void set_reg_dword(HKEY root, const wchar_t* subkey, const wchar_t* name, DWORD value)
+{
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(root, subkey, 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) !=
+        ERROR_SUCCESS)
+        return;
+    RegSetValueExW(key, name, 0, REG_DWORD, (const BYTE*)&value, sizeof(value));
+    RegCloseKey(key);
+}
+
+static void register_uninstall()
+{
+    std::wstring uninstall = L"\"" + std::wstring(kUninstallExe) + L"\" --uninstall";
+    std::wstring icon = std::wstring(kInstallExe) + L",0";
+    set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"DisplayName", L"LightAPO");
+    set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"DisplayVersion", kAppVersion);
+    set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"Publisher", L"LightAPO contributors");
+    set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"InstallLocation", kInstallDir);
+    set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"DisplayIcon", icon);
+    set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"UninstallString", uninstall);
+    set_reg_dword(HKEY_LOCAL_MACHINE, kUninstallKey, L"NoModify", 1);
+    set_reg_dword(HKEY_LOCAL_MACHINE, kUninstallKey, L"NoRepair", 1);
+}
+
+static void relaunch_elevated(const std::wstring& params)
+{
+    std::wstring self = module_path();
+    SHELLEXECUTEINFOW sei = {};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"runas";
+    sei.lpFile = self.c_str();
+    sei.lpParameters = params.empty() ? nullptr : params.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&sei)) {
+        if (GetLastError() != ERROR_CANCELLED) {
+            MessageBoxW(nullptr,
+                        L"LightAPO Setup needs administrator rights.",
+                        L"LightAPO Setup", MB_ICONERROR | MB_OK);
+        }
+        return;
+    }
+    if (sei.hProcess)
+        CloseHandle(sei.hProcess);
+}
+
+static int do_install(HINSTANCE inst)
+{
+    std::wstring tmp = temp_dir();
+    if (!extract_payload(tmp)) {
+        remove_tree(tmp);
+        MessageBoxW(nullptr, L"Could not extract the installer payload.",
+                    L"LightAPO Setup", MB_ICONERROR | MB_OK);
+        return 1;
+    }
+    int rc = run_script(inst, tmp + L"\\scripts\\install.ps1", tmp,
+                        L"Installing LightAPO...\n\nPlease wait while the audio service is configured.");
+    if (rc != 0) {
+        remove_tree(tmp);
+        MessageBoxW(nullptr,
+                    L"LightAPO installation failed.\n\n"
+                    L"Check C:\\ProgramData\\LightEQ\\install.log for details.",
+                    L"LightAPO Setup", MB_ICONERROR | MB_OK);
+        return rc;
+    }
+    remove_tree(tmp);
+
+    std::wstring self = module_path();
+    CopyFileW(self.c_str(), kUninstallExe, TRUE);
+    register_uninstall();
+
+    MessageBoxW(nullptr,
+                L"LightAPO was installed successfully.\n\n"
+                L"A LightAPO shortcut was created on the desktop.",
+                L"LightAPO Setup", MB_ICONINFORMATION | MB_OK);
+    return 0;
+}
+
+static int do_uninstall(HINSTANCE inst)
+{
+    std::wstring tmp = temp_dir();
+    if (!extract_payload(tmp)) {
+        remove_tree(tmp);
+        MessageBoxW(nullptr, L"Could not extract the uninstaller payload.",
+                    L"LightAPO Setup", MB_ICONERROR | MB_OK);
+        return 1;
+    }
+    int rc = run_script(inst, tmp + L"\\scripts\\uninstall.ps1", tmp,
+                        L"Uninstalling LightAPO...\n\nPlease wait while the audio service is restored.");
+    remove_tree(tmp);
+    if (rc != 0) {
+        MessageBoxW(nullptr,
+                    L"LightAPO uninstall failed.\n\n"
+                    L"Check the audio service and try again from an elevated prompt.",
+                    L"LightAPO Setup", MB_ICONERROR | MB_OK);
+        return rc;
+    }
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, kUninstallKey);
+    MessageBoxW(nullptr, L"LightAPO was uninstalled.", L"LightAPO Setup",
+                MB_ICONINFORMATION | MB_OK);
+    return 0;
+}
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
+{
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    bool uninstall = false;
+    bool extractOnly = false;
+    std::wstring extractDir;
+    DWORD waitPid = 0;
+    for (int i = 1; i < argc; i++) {
+        if (wcscmp(argv[i], L"--uninstall") == 0) {
+            uninstall = true;
+        } else if (wcscmp(argv[i], L"--extract") == 0 && i + 1 < argc) {
+            extractOnly = true;
+            extractDir = argv[++i];
+        } else if (wcscmp(argv[i], L"--wait-pid") == 0 && i + 1 < argc) {
+            waitPid = (DWORD)wcstoul(argv[++i], nullptr, 10);
+        }
+    }
+    if (argv)
+        LocalFree(argv);
+
+    if (extractOnly) {
+        return extract_payload(extractDir) ? 0 : 1;
+    }
+
+    if (waitPid) {
+        HANDLE parent = OpenProcess(SYNCHRONIZE, FALSE, waitPid);
+        if (parent) {
+            WaitForSingleObject(parent, 10000);
+            CloseHandle(parent);
+        }
+    }
+
+    if (!is_admin()) {
+        relaunch_elevated(uninstall ? L"--uninstall" : L"");
+        return 0;
+    }
+
+    if (uninstall) {
+        std::wstring self = module_path();
+        if (_wcsicmp(self.c_str(), kUninstallExe) == 0) {
+            wchar_t temp[MAX_PATH];
+            wchar_t copy[MAX_PATH];
+            GetTempPathW(MAX_PATH, temp);
+            swprintf_s(copy, MAX_PATH, L"%sLightAPO-Uninstall-%lu.exe", temp, GetCurrentProcessId());
+            if (CopyFileW(self.c_str(), copy, FALSE)) {
+                wchar_t args[96];
+                swprintf_s(args, 96, L"--uninstall --wait-pid %lu", GetCurrentProcessId());
+                std::wstring cmd = L"\"" + std::wstring(copy) + L"\" " + args;
+                STARTUPINFOW si = {};
+                si.cb = sizeof(si);
+                PROCESS_INFORMATION pi = {};
+                if (CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, 0,
+                                   nullptr, nullptr, &si, &pi)) {
+                    CloseHandle(pi.hThread);
+                    CloseHandle(pi.hProcess);
+                    return 0;
+                }
+            }
+        }
+        int rc = do_uninstall(inst);
+        if (_wcsicmp(self.c_str(), kUninstallExe) != 0) {
+            // Running from a temporary copy launched by Uninstall.exe: remove it shortly after exit.
+            std::wstring del = L"cmd.exe /c ping -n 2 127.0.0.1 >nul & del /f /q \"" + self + L"\"";
+            STARTUPINFOW si = {};
+            si.cb = sizeof(si);
+            PROCESS_INFORMATION pi = {};
+            if (CreateProcessW(nullptr, &del[0], nullptr, nullptr, FALSE,
+                               CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+            }
+        }
+        return rc;
+    }
+    return do_install(inst);
+}

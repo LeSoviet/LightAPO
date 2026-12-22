@@ -49,6 +49,17 @@ $configPath = Join-Path $DataDir "config.txt"
 if (-not (Test-Path $configPath)) {
     Copy-Item (Join-Path $SourceDir "resources\default_config.txt") $configPath -Force
 }
+$profilesSource = Join-Path $SourceDir "resources\profiles"
+$profilesDest = Join-Path $DataDir "profiles"
+New-Item -ItemType Directory -Force -Path $profilesDest | Out-Null
+if (Test-Path $profilesSource) {
+    Get-ChildItem $profilesSource -Filter "*.txt" | ForEach-Object {
+        $dst = Join-Path $profilesDest $_.Name
+        if (-not (Test-Path $dst)) {
+            Copy-Item $_.FullName $dst -Force
+        }
+    }
+}
 $meterPath = Join-Path $DataDir "meter.bin"
 if (-not (Test-Path $meterPath)) {
     New-Item -ItemType File -Path $meterPath | Out-Null
@@ -192,6 +203,20 @@ if ($changed -eq 0) {
 
 $json = $backup | ConvertTo-Json -Depth 5
 Set-Content -Path $backupPath -Value $json -Encoding UTF8
+
+$exePath = Join-Path $InstallDir "LightAPO.exe"
+$desktop = [Environment]::GetFolderPath("Desktop")
+if ($desktop) {
+    $linkPath = Join-Path $desktop "LightAPO.lnk"
+    $shell = New-Object -ComObject WScript.Shell
+    $sc = $shell.CreateShortcut($linkPath)
+    $sc.TargetPath = $exePath
+    $sc.WorkingDirectory = $InstallDir
+    $sc.IconLocation = "$exePath,0"
+    $sc.Description = "LightAPO"
+    $sc.Save()
+    Write-Output "Desktop shortcut: $linkPath"
+}
 
 Start-Service -Name Audiosrv
 Write-Output "Installed. Audio service restarted. Backup: $backupPath"

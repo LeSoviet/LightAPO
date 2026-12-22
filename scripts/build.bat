@@ -26,4 +26,12 @@ if errorlevel 1 (popd & exit /b 1)
 cl /nologo /O2 /Zi /EHsc /W3 /MT /D_CRT_SECURE_NO_WARNINGS /Fe:test_com.exe ..\src\tests\test_com.cpp /link /DEBUG /SUBSYSTEM:CONSOLE /MACHINE:X64 audiomediatypecrt.lib ole32.lib user32.lib
 if errorlevel 1 (popd & exit /b 1)
 popd
+pushd "%ROOT%"
+rc /nologo /fo "%ROOT%\build\LightAPO-Setup.res" "src\setup\setup.rc"
+if errorlevel 1 (popd & exit /b 1)
+popd
+pushd "%ROOT%\build"
+cl /nologo /O2 /Zi /EHsc /W3 /MT /D_CRT_SECURE_NO_WARNINGS /Fe:LightAPO-Setup.exe ..\src\setup\setup.cpp LightAPO-Setup.res /link /SUBSYSTEM:WINDOWS /MACHINE:X64 user32.lib gdi32.lib shell32.lib advapi32.lib ole32.lib
+if errorlevel 1 (popd & exit /b 1)
+popd
 echo BUILD_OK

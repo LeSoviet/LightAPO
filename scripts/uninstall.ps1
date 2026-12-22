@@ -14,6 +14,14 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     throw "Run this script as Administrator."
 }
 
+trap {
+    Write-Output ("ERROR: " + ($_ | Out-String))
+    try {
+        if ((Get-Service -Name Audiosrv).Status -ne "Running") { Start-Service -Name Audiosrv }
+    } catch {}
+    exit 1
+}
+
 function Set-RegistryValue([string]$subKey, [string]$name, $value, [Microsoft.Win32.RegistryValueKind]$kind) {
     $rights = [System.Security.AccessControl.RegistryRights]::SetValue -bor [System.Security.AccessControl.RegistryRights]::QueryValues
     $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
@@ -69,10 +77,25 @@ if (Test-Path $backupPath) {
     Write-Output "No backup.json found; skipping endpoint restoration."
 }
 
+$audioWasRunning = (Get-Service -Name Audiosrv).Status -eq "Running"
+if ($audioWasRunning) { Stop-Service -Name Audiosrv -Force }
 Get-Process LightAPO,LightEQ -ErrorAction SilentlyContinue | Stop-Process -Force
 $dll = Join-Path $InstallDir "LightAPO.dll"
 if (Test-Path $dll) {
     Start-Process -FilePath "$env:SystemRoot\System32\regsvr32.exe" -ArgumentList "/s /u `"$dll`"" -Wait | Out-Null
 }
+$desktop = [Environment]::GetFolderPath("Desktop")
+if ($desktop) {
+    $linkPath = Join-Path $desktop "LightAPO.lnk"
+    if (Test-Path $linkPath) { Remove-Item $linkPath -Force }
+}
+Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "LightAPO" -ErrorAction SilentlyContinue
+$uninstallKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LightAPO"
+if (Test-Path $uninstallKey) { Remove-Item $uninstallKey -Recurse -Force -ErrorAction SilentlyContinue }
+foreach ($file in @("LightAPO.exe", "LightAPO.dll", "Uninstall.exe")) {
+    $path = Join-Path $InstallDir $file
+    if (Test-Path $path) { Remove-Item $path -Force -ErrorAction SilentlyContinue }
+}
+if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force -ErrorAction SilentlyContinue }
 Restart-Service -Name Audiosrv -Force
 Write-Output "Uninstalled LightAPO APO. Audio service restarted."

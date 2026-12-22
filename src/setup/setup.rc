@@ -1,0 +1,38 @@
+#include <winresrc.h>
+
+1 ICON "resources\\lightapo.ico"
+
+101 RCDATA "build\\LightAPO.exe"
+102 RCDATA "build\\LightAPO.dll"
+103 RCDATA "scripts\\install.ps1"
+104 RCDATA "scripts\\uninstall.ps1"
+105 RCDATA "resources\\default_config.txt"
+106 RCDATA "resources\\profiles\\Default.txt"
+107 RCDATA "resources\\profiles\\GPRO Enero2025.txt"
+
+1 VERSIONINFO
+FILEVERSION 1,0,1,0
+PRODUCTVERSION 1,0,1,0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "CompanyName", "LightAPO contributors"
+      VALUE "FileDescription", "LightAPO Setup"
+      VALUE "FileVersion", "1.0.1"
+      VALUE "InternalName", "LightAPO-Setup"
+      VALUE "OriginalFilename", "LightAPO-Setup.exe"
+      VALUE "ProductName", "LightAPO"
+      VALUE "ProductVersion", "1.0.1"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
