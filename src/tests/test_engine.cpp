@@ -25,7 +25,8 @@
 #include "hit_test.h"
 #include "app_version.h"
 #include "ui_theme.h"
-#include "recordings_window_logic.h"
+#include "list_logic.h"
+#include "recordings_logic.h"
 
 static const double kTwoPi = 6.28318530717958647692;
 static int g_failures = 0;
@@ -467,63 +468,17 @@ static void run_mixer_checks()
 
 static void run_presets_checks()
 {
-    check(preset_close_hit(596, 14) && preset_close_hit(660, 44) && !preset_close_hit(595, 14) &&
-          !preset_close_hit(660, 45), "preset close button hit area", 0.0);
-    check(preset_btn_at(20, 482) == PA_SAVE && preset_btn_at(104, 514) == PA_SAVE &&
-          preset_btn_at(105, 514) == 0 && preset_btn_at(112, 482) == PA_SAVE_AS &&
-          preset_btn_at(230, 482) == PA_RENAME && preset_btn_at(422, 514) == PA_DELETE &&
-          preset_btn_at(430, 490) == 0, "preset action buttons hit area", 0.0);
-    check(preset_btn_disabled("Default", PA_RENAME) && preset_btn_disabled("Default", PA_DELETE) &&
-          !preset_btn_disabled("Default", PA_SAVE) && !preset_btn_disabled("Rock", PA_RENAME),
-          "preset buttons disabled on Default", 0.0);
-    check(preset_action_status(PA_SAVE, PresetActionResult::Done, "x") == "Preset saved" &&
-          preset_action_status(PA_SAVE_AS, PresetActionResult::Done, "x") == "Preset saved" &&
-          preset_action_status(PA_RENAME, PresetActionResult::Done, "x") == "Preset renamed" &&
-          preset_action_status(PA_DELETE, PresetActionResult::Done, "x") == "Preset deleted",
-          "preset status confirms completed actions", 0.0);
-    check(preset_action_status(PA_SAVE, PresetActionResult::Cancelled, "x").empty() &&
-          preset_action_status(PA_DELETE, PresetActionResult::Cancelled, "x").empty(),
-          "preset status stays empty after a cancelled action", 0.0);
-    check(preset_action_status(PA_RENAME, PresetActionResult::Failed, "Could not rename preset") ==
-          "Could not rename preset", "preset status shows why an action failed", 0.0);
-    check(preset_slot_at(20, kPresetListY, kPresetLeftX, kPresetLeftW) == 0 &&
-          preset_slot_at(326, kPresetListY + kPresetRowPitch, kPresetLeftX, kPresetLeftW) == 1 &&
-          preset_slot_at(327, kPresetListY, kPresetLeftX, kPresetLeftW) == -1 &&
-          preset_slot_at(100, kPresetListY + kPresetRowH, kPresetLeftX, kPresetLeftW) == 0 &&
-          preset_slot_at(100, kPresetListY + kPresetRowH + 1, kPresetLeftX, kPresetLeftW) == -1 &&
-          preset_slot_at(100, kPresetListY + 7 * kPresetRowPitch, kPresetLeftX, kPresetLeftW) == 7 &&
-          preset_slot_at(100, kPresetListY + 8 * kPresetRowPitch, kPresetLeftX, kPresetLeftW) == -1,
-          "preset list slots map click rows", 0.0);
-    check(preset_clamp_scroll(20, 99) == 12 && preset_clamp_scroll(20, -3) == 0 &&
-          preset_clamp_scroll(5, 4) == 0 && preset_clamp_scroll(8, 0) == 0,
-          "preset scroll clamps to list bounds", 0.0);
-    check(preset_scroll_thumb_h(20) == kPresetScrollH * kPresetVisibleRows / 20 &&
-          preset_scroll_thumb_h(4) == kPresetScrollH,
-          "preset scrollbar thumb scales with list length", 0.0);
-    check(preset_scroll_thumb_y(20, 0) == kPresetScrollTop &&
-          preset_scroll_thumb_y(20, 12) == kPresetScrollTop + kPresetScrollH - preset_scroll_thumb_h(20),
-          "preset scrollbar thumb follows scroll offset", 0.0);
-    check(preset_scrollbar_hit(kPresetScrollX, kPresetScrollTop + 10, 20, kPresetScrollX) &&
-          !preset_scrollbar_hit(kPresetScrollX, kPresetScrollTop + 10, 8, kPresetScrollX),
-          "preset scrollbar appears only when the list overflows", 0.0);
-    check(preset_scroll_from_y(kPresetScrollTop + kPresetScrollH, 20) == 12,
-          "preset scrollbar drag maps rows to scroll offset", 0.0);
-
     std::vector<std::string> paths = {
-        "C:\\h\\Rock\\20261222-101010.txt",
-        "C:\\h\\Rock\\20261222-111111.txt",
-        "C:\\h\\Rock\\20261221-090000.txt",
+        "C:\\h\\Rock\\20261222-111111.txt", "C:\\h\\Rock\\20261222-101010-2.txt", "C:\\h\\Rock\\old copy.txt"
     };
-    std::vector<PresetHistoryEntry> hist = build_preset_history("Rock", paths);
-    check(hist.size() == 3 && hist[0].path == paths[0] &&
-          hist[0].label == "Rock - 2026-12-22 *1" &&
-          hist[1].label == "Rock - 2026-12-22 *2" &&
-          hist[2].label == "Rock - 2026-12-21",
-          "preset history labels duplicate days", (double)hist.size());
+    const std::vector<PresetHistoryEntry> hist = build_preset_history(paths);
+    check(hist.size() == 3 && hist[0].label == "22 Dec 2026, 11:11" && hist[1].label == "22 Dec 2026, 10:10" &&
+              hist[2].label == "old copy.txt" && hist[1].path == paths[1],
+          "earlier versions say their date and time", (double)hist.size());
     std::vector<std::string> many(25);
     for (int i = 0; i < 25; i++)
         many[(size_t)i] = "C:\\h\\Rock\\20261222-1010" + std::to_string(i) + ".txt";
-    check(build_preset_history("Rock", many).size() == 20, "preset history caps at 20 entries", 0.0);
+    check(build_preset_history(many).size() == 20, "preset history caps at 20 entries", 0.0);
 
     std::vector<std::string> profiles = { "rock", "Default", "Ambient", "bass" };
     sort_profile_names(profiles);
@@ -542,13 +497,14 @@ static void run_presets_checks()
           user_flags == std::vector<char>{ 1, 1, 0, 0, 0 },
           "sectioned profile sort groups user presets before defaults", 0.0);
     std::vector<PresetListRow> rows = build_preset_rows(sectioned, user_flags);
-    check(rows.size() == 7 && rows[0].header && rows[0].label == "YOUR PRESETS (2)" &&
+    check(rows.size() == 7 && rows[0].header && rows[0].label == "Your presets" &&
           !rows[1].header && rows[1].label == "Alpha" && rows[1].profile_index == 0 &&
           rows[2].label == "GPRO" && rows[2].profile_index == 1 &&
-          rows[3].header && rows[3].label == "DEFAULT PRESETS (3)" &&
+          rows[3].header && rows[3].label == "Included" &&
           rows[4].label == "Default" && rows[4].profile_index == 2 &&
           rows[5].label == "Jazz" && rows[6].label == "Rock",
-          "preset window rows insert user and default section headers", 0.0);
+          "the list of presets names its two parts", 0.0);
+    check(build_preset_rows({ "Default" }, { 0 }).size() == 2, "a part without presets has no name", 0.0);
 
     std::vector<std::wstring> names = {
         L"20261221-090000.txt", L"20261222-101010.txt", L"20261222-111111.txt"
@@ -684,7 +640,7 @@ static void run_tray_checks()
     check(strcmp(item.label, "Pause") == 0 && !item.enabled,
           "tray menu pause disabled while idle", 0.0);
     item = tray_menu_item_state(TRAY_CMD_SOURCE, flags, 1);
-    check(strcmp(item.label, "Stereo mix (system audio)") == 0 && item.checked && item.enabled,
+    check(strcmp(item.label, "PC audio") == 0 && item.checked && item.enabled,
           "tray menu source item enabled when idle", 0.0);
 
     flags.recording = true;
@@ -743,8 +699,8 @@ static void run_tray_checks()
     cmd = tray_decode_command(999, 0);
     check(cmd.action == TRAY_CMD_NONE, "tray command rejects unknown id", 0.0);
     check(strcmp(tray_menu_item_state(TRAY_CMD_SHOW, flags, 0).label, "Open LightAPO") == 0 &&
-          strcmp(tray_menu_item_state(TRAY_CMD_MIXER, flags, 0).label, "Mixer...") == 0 &&
-          strcmp(tray_menu_item_state(TRAY_CMD_SETTINGS, flags, 0).label, "More...") == 0 &&
+          strcmp(tray_menu_item_state(TRAY_CMD_MIXER, flags, 0).label, "Mixer") == 0 &&
+          strcmp(tray_menu_item_state(TRAY_CMD_SETTINGS, flags, 0).label, "Settings") == 0 &&
           strcmp(tray_menu_item_state(TRAY_CMD_QUIT, flags, 0).label, "Quit") == 0,
           "tray menu static labels", 0.0);
 
@@ -757,117 +713,38 @@ static void run_tray_checks()
           "tray status summary falls back to Default preset", 0.0);
 }
 
-static void run_recordings_checks()
+static void run_list_checks()
 {
-    check(!recwin_has_scrollbar(kRecWinVisibleRows),
-          "recordings list hides the scrollbar when rows fit", 0.0);
-    check(recwin_has_scrollbar(kRecWinVisibleRows + 1),
-          "recordings list shows the scrollbar when rows overflow", 0.0);
-    check(recwin_scroll_thumb_h(kRecWinVisibleRows) == kRecWinScrollH,
-          "recordings thumb fills the track without overflow",
-          (double)recwin_scroll_thumb_h(kRecWinVisibleRows));
-    check(recwin_scroll_thumb_h(20) == kRecWinScrollH * kRecWinVisibleRows / 20,
-          "recordings thumb height scales with the item count",
-          (double)recwin_scroll_thumb_h(20));
-    check(recwin_scroll_thumb_h(10000) == 28,
-          "recordings thumb keeps a minimum height", (double)recwin_scroll_thumb_h(10000));
-
-    check(recwin_scroll_thumb_y(20, 0) == kRecWinScrollTop,
-          "recordings thumb starts at the top", (double)recwin_scroll_thumb_y(20, 0));
-    const int thumb20 = recwin_scroll_thumb_h(20);
-    check(recwin_scroll_thumb_y(20, 12) == kRecWinScrollTop + kRecWinScrollH - thumb20,
-          "recordings thumb ends at the bottom", (double)recwin_scroll_thumb_y(20, 12));
-    check(recwin_scroll_thumb_y(20, 6) == kRecWinScrollTop + (kRecWinScrollH - thumb20) / 2,
-          "recordings thumb follows the middle scroll offset",
-          (double)recwin_scroll_thumb_y(20, 6));
-    check(recwin_scroll_thumb_y(5, 3) == kRecWinScrollTop,
-          "recordings thumb stays at the top without overflow",
-          (double)recwin_scroll_thumb_y(5, 3));
-
-    check(recwin_scrollbar_hit(kRecWinScrollX, kRecWinScrollTop, 9),
-          "recordings scrollbar accepts a click on the track", 0.0);
-    check(!recwin_scrollbar_hit(kRecWinScrollX, kRecWinScrollTop, 8),
-          "recordings scrollbar ignores clicks when hidden", 0.0);
-    check(!recwin_scrollbar_hit(kRecWinScrollX - 5, kRecWinScrollTop, 9),
-          "recordings scrollbar rejects clicks left of the track", 0.0);
-    check(recwin_scrollbar_hit(kRecWinScrollX + kRecWinScrollW + 4,
-                               kRecWinScrollTop + kRecWinScrollH, 9),
-          "recordings scrollbar hit area is inclusive", 0.0);
-
-    check(recwin_scroll_from_y(kRecWinScrollTop, 20) == 0,
-          "recordings scroll from y maps the top to zero", 0.0);
-    check(recwin_scroll_from_y(kRecWinScrollTop + kRecWinScrollH, 20) == 12,
-          "recordings scroll from y maps the bottom to the end", 0.0);
-    const int mid_y = kRecWinScrollTop + thumb20 / 2 + (kRecWinScrollH - thumb20) / 2;
-    check(recwin_scroll_from_y(mid_y, 20) == 6,
-          "recordings scroll from y maps the middle", (double)recwin_scroll_from_y(mid_y, 20));
-    check(recwin_scroll_from_y(-1000, 20) == 0 &&
-          recwin_scroll_from_y(10000, 20) == 12,
-          "recordings scroll from y clamps out-of-range input", 0.0);
-    check(recwin_scroll_from_y(kRecWinScrollTop, 5) == 0,
-          "recordings scroll from y stays at zero without overflow", 0.0);
-
-    check(recwin_clamp_scroll(-3, 20) == 0, "recordings scroll clamps below zero", 0.0);
-    check(recwin_clamp_scroll(99, 20) == 12, "recordings scroll clamps past the end", 0.0);
-    check(recwin_clamp_scroll(5, 20) == 5, "recordings scroll keeps valid offsets", 0.0);
-    check(recwin_clamp_scroll(4, 5) == 0, "recordings scroll stays zero when rows fit", 0.0);
-
-    check(recwin_slot_row_y(2, 2) == kRecWinListY,
-          "recordings row y places the first visible row at the list top", 0.0);
-    check(recwin_slot_row_y(1, 2) == -1,
-          "recordings row y hides rows above the scroll offset", 0.0);
-    check(recwin_slot_row_y(9, 2) == kRecWinListY + 7 * kRecWinRowPitch,
-          "recordings row y places the last visible slot",
-          (double)recwin_slot_row_y(9, 2));
-    check(recwin_slot_row_y(10, 2) == -1,
-          "recordings row y hides rows below the visible slots", 0.0);
-
-    const int row_y = kRecWinListY + kRecWinRowPitch; // row 3 with scroll 2
-    check(recwin_play_hit(454, row_y + 8, 3, 2) && recwin_play_hit(530, row_y + 38, 3, 2),
-          "recordings play button hit area covers its row", 0.0);
-    check(!recwin_play_hit(453, row_y + 8, 3, 2) &&
-          !recwin_play_hit(454, row_y + 8, 1, 2),
-          "recordings play button rejects misses and hidden rows", 0.0);
-    check(recwin_copy_hit(390, row_y + 8, 3, 2) && recwin_copy_hit(446, row_y + 38, 3, 2),
-          "recordings copy button hit area covers its row", 0.0);
-    check(!recwin_copy_hit(447, row_y + 8, 3, 2) &&
-          !recwin_copy_hit(390, row_y + 8, 10, 2),
-          "recordings copy button rejects misses and hidden rows", 0.0);
-    check(recwin_close_hit(464, 14) && recwin_close_hit(540, 44) &&
-          !recwin_close_hit(541, 44) && !recwin_close_hit(464, 13),
-          "recordings close button hit area matches the frame", 0.0);
-
-    check(recwin_row_at(kRecWinRowX, kRecWinListY, 20, 2) == 2,
-          "recordings row hit testing accounts for scroll", 0.0);
-    check(recwin_row_at(kRecWinRowX + 10, kRecWinListY + 3 * kRecWinRowPitch + kRecWinRowH,
-                        20, 2) == 5,
-          "recordings row hit testing accepts the bottom of a row", 0.0);
-    check(recwin_row_at(kRecWinRowX + 10, kRecWinListY + 3 * kRecWinRowPitch + kRecWinRowH + 1,
-                        20, 2) == -1,
-          "recordings row hit testing rejects the gap between rows", 0.0);
-    check(recwin_row_at(kRecWinRowX - 1, kRecWinListY, 20, 2) == -1 &&
-          recwin_row_at(kRecWinRowX + kRecWinRowW, kRecWinListY, 20, 2) == 2 &&
-          recwin_row_at(kRecWinRowX + kRecWinRowW + 1, kRecWinListY, 20, 2) == -1,
-          "recordings row hit testing uses the row horizontal bounds", 0.0);
-    check(recwin_row_at(kRecWinRowX, kRecWinListY, 2, 2) == -1 &&
-          recwin_row_at(kRecWinRowX, kRecWinListY + kRecWinVisibleRows * kRecWinRowPitch,
-                        20, 2) == -1,
-          "recordings row hit testing rejects indices out of range", 0.0);
+    ListView v;
+    v.count = 20;
+    v.visible = 8;
+    v.move_to(99);
+    check(v.first == 12 && v.scrolls(), "a list stops at its last row", v.first);
+    v.move_to(-3);
+    check(v.first == 0, "and at its first row", v.first);
+    v.reveal(7);
+    check(v.first == 0, "a row on screen does not move the list", v.first);
+    v.reveal(8);
+    check(v.first == 1, "the next row moves it by one", v.first);
+    v.reveal(0);
+    check(v.first == 0, "and back", v.first);
+    check(v.thumb(400) == 160 && v.thumb(40) == 28, "the scroll bar shows how much is on screen", v.thumb(400));
+    v.count = 5;
+    v.move_to(4);
+    check(v.first == 0 && !v.scrolls() && v.thumb(400) == 400, "a short list does not move", v.first);
+    v.count = 0;
+    v.move_to(1);
+    check(v.first == 0 && !v.scrolls(), "an empty list neither", v.first);
 
     std::vector<RecordingEntry> items(3);
     items[0].name = "old";
-    items[0].mtime = recording_filetime(0, 10);
+    items[0].mtime = 10;
     items[1].name = "new";
-    items[1].mtime = recording_filetime(1, 0);
+    items[1].mtime = 1ULL << 32;
     items[2].name = "mid";
-    items[2].mtime = recording_filetime(0, 20);
+    items[2].mtime = 20;
     sort_recordings(items);
-    check(items[0].name == "new" && items[1].name == "mid" && items[2].name == "old",
-          "recordings list sorts newest first", 0.0);
-    check(recording_filetime(0x00000001u, 0x00000002u) == 0x0000000100000002ULL,
-          "recordings file time combines high and low parts", 0.0);
-    check(recording_list_should_add(false) && !recording_list_should_add(true),
-          "recordings list skips directories", 0.0);
+    check(items[0].name == "new" && items[1].name == "mid" && items[2].name == "old", "recordings go from new to old", 0.0);
 }
 
 static void run_flat_fallback_checks()
@@ -1309,7 +1186,7 @@ int main(int argc, char** argv)
     run_presets_checks();
     run_diagnostics_checks();
     run_tray_checks();
-    run_recordings_checks();
+    run_list_checks();
     run_flat_fallback_checks();
     run_row_hit_checks();
     run_accessibility_checks();

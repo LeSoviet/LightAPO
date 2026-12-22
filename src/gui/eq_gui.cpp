@@ -35,13 +35,13 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "app_version.h"
 #include "preset_utils.h"
 #include "presets_logic.h"
-#include "presets_window.h"
+#include "presets.h"
 #include "spectrum.h"
 #include "update_check.h"
 #include "diagnostics.h"
 #include "eq_modes.h"
 #include "tray.h"
-#include "recordings_window.h"
+#include "recordings.h"
 
 #ifdef _MSC_VER
 #pragma comment(lib, "gdiplus.lib")
@@ -64,6 +64,7 @@ enum {
     TIMER_CONFIG_WATCH = 7,
     TIMER_TIP = 8,
     TIMER_DEVICES = 9,
+    TIMER_PLAYBACK = 10,
     WM_UPDATE_RESULT = WM_APP + 11,
     WM_SHOW_EXISTING = WM_APP + 12,
     WM_ACC_ACTIVATE = WM_APP + 13,
@@ -96,7 +97,7 @@ static ULONGLONG g_status_until = 0;
 static ULONG_PTR g_gdiplus_token = 0;
 
 // For the windows of presets and recordings; ui_font() owns them.
-static HFONT g_font, g_small_font, g_small_bold_font, g_title_font, g_header_font;
+static HFONT g_font, g_small_font;
 
 static HANDLE g_meter_file = INVALID_HANDLE_VALUE;
 static HANDLE g_meter_map = nullptr;
@@ -124,8 +125,6 @@ static std::string g_driver_name;
 static std::string g_driver_version;
 static bool g_save_pending = false;
 
-static std::vector<std::string> g_profiles;
-static std::vector<std::string> g_history_files;
 
 static HICON g_icon_big = nullptr;
 static HICON g_icon_small = nullptr;
@@ -150,6 +149,7 @@ static int g_wheel_accum = 0;
 
 static void apply_title_bar(HWND hwnd);
 static bool write_engine_config();
+static bool save_now();
 static void maybe_auto_update_check(HWND hwnd);
 static void log_line(const char* fmt, ...);
 static std::vector<Control> page_items();
@@ -185,7 +185,7 @@ int popup_menu(int l, int b, const std::vector<std::string>& items, int checked)
     if (!menu)
         return -1;
     for (size_t i = 0; i < items.size(); i++)
-        AppendMenuW(menu, MF_STRING | ((int)i == checked ? MF_CHECKED : 0), i + 1, utf8_to_wide(items[i]).c_str());
+        AppendMenuW(menu, items[i].empty() ? MF_SEPARATOR : MF_STRING | ((int)i == checked ? MF_CHECKED : 0), i + 1, utf8_to_wide(items[i]).c_str());
     POINT pt = { px((float)l), px((float)b + 2) };
     ClientToScreen(g_main_hwnd, &pt);
     SetForegroundWindow(g_main_hwnd);
@@ -528,7 +528,7 @@ static bool run_prompt(HWND owner, const char* title, const char* label, const c
         EnableWindow(owner, FALSE);
 
     MSG msg;
-    while (IsWindow(dlg) && GetMessageA(&msg, nullptr, 0, 0) > 0) {
+    while (IsWindow(dlg) && GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (msg.message == WM_KEYDOWN && (msg.hwnd == dlg || IsChild(dlg, msg.hwnd))) {
             if (msg.wParam == VK_RETURN) {
                 SendMessageA(dlg, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), 0);
@@ -540,7 +540,7 @@ static bool run_prompt(HWND owner, const char* title, const char* label, const c
             }
         }
         TranslateMessage(&msg);
-        DispatchMessageA(&msg);
+        DispatchMessageW(&msg);
     }
     if (owner && owner_enabled && IsWindow(owner))
         EnableWindow(owner, TRUE);
@@ -578,200 +578,139 @@ static bool prompt_alert(HWND owner, const char* title, const char* message)
     return run_prompt(owner, title, message, "", false, "OK", true, nullptr);
 }
 
-static PresetActionResult action_save_preset(HWND hwnd)
+static void preset_failed(const char* text)
 {
-    if (g_profile.empty())
-        return PresetActionResult::Cancelled;
-    KillTimer(hwnd, TIMER_SAVE);
-    g_save_pending = false;
-    if (g_unsaved)
-        snapshot_profile(g_profile);
-    bool ok = write_engine_config();
-    if (ok && !save_profile_file(g_profile, g_cfg))
-        ok = false;
-    if (ok)
-        g_unsaved = false;
-    set_status(ok ? "Preset saved" : "Could not save preset");
-    InvalidateRect(hwnd, nullptr, FALSE);
-    return ok ? PresetActionResult::Done : PresetActionResult::Failed;
+    set_status(text);
+    repaint();
 }
 
-static PresetActionResult action_save_prompt(HWND hwnd)
+// Asks for a name. Empty when the user cancels or the name is not valid.
+static std::string ask_preset_name(const char* title, const std::string& initial)
 {
-    if (g_profile.empty())
-        return PresetActionResult::Cancelled;
-    std::string raw;
-    if (!prompt_text(hwnd, "Save preset", "Preset name:", g_profile.c_str(), &raw))
-        return PresetActionResult::Cancelled;
-    std::string name;
-    const char* err = "Invalid preset name";
-    if (!valid_preset_name(raw, &name, &err)) {
-        set_status(err);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return PresetActionResult::Failed;
+    std::string raw, name;
+    const char* error = "Invalid preset name";
+    if (!prompt_text(g_main_hwnd, title, "Preset name:", initial.c_str(), &raw))
+        return "";
+    if (!valid_preset_name(raw, &name, &error)) {
+        preset_failed(error);
+        return "";
     }
-    if (_stricmp(name.c_str(), g_profile.c_str()) == 0) {
-        return action_save_preset(hwnd);
-    }
-    if (profile_exists(name)) {
-        if (name == "Default") {
-            set_status("Preset already exists");
-            InvalidateRect(hwnd, nullptr, FALSE);
-            return PresetActionResult::Failed;
+    return name;
+}
+
+static void save_with_name(const std::string& initial)
+{
+    const std::string name = ask_preset_name("Save preset", initial);
+    if (name.empty())
+        return;
+    const bool same = _stricmp(name.c_str(), g_profile.c_str()) == 0, exists = profile_exists(name);
+    if (exists && !same) {
+        if (_stricmp(name.c_str(), "Default") == 0) {
+            preset_failed("Default already exists");
+            return;
         }
-        char q[320];
-        snprintf(q, sizeof(q), "Preset \"%s\" already exists. Overwrite?", name.c_str());
-        if (!prompt_confirm(hwnd, "Overwrite preset", q, "Overwrite"))
-            return PresetActionResult::Cancelled;
+        if (!prompt_confirm(g_main_hwnd, "Overwrite preset", format_text("Preset \"%s\" already exists. Overwrite?", name.c_str()).c_str(), "Overwrite"))
+            return;
     }
-    KillTimer(hwnd, TIMER_SAVE);
-    g_save_pending = false;
-    if (profile_exists(name))
+    if (exists && (!same || g_unsaved))
         snapshot_profile(name);
-    if (!save_profile_file(name, g_cfg)) {
-        set_status("Could not save preset");
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return PresetActionResult::Failed;
+    if (!save_profile_file(same ? g_profile : name, g_cfg) || !save_now()) {
+        preset_failed("The preset could not be saved");
+        return;
     }
-    g_profile = name;
+    if (!same)
+        g_profile = name;
     g_unsaved = false;
-    scan_profile_dir();
     save_active_profile_name();
-    write_engine_config();
-    char buf[200];
-    snprintf(buf, sizeof(buf), "Preset saved: %s", name.c_str());
-    set_status(buf);
-    InvalidateRect(hwnd, nullptr, FALSE);
-    return PresetActionResult::Done;
+    refresh_lists();
+    set_status("Preset saved");
+    repaint();
 }
 
-static PresetActionResult action_save_as(HWND hwnd)
+void save_preset()
 {
-    std::string initial = (g_profile.empty() || g_profile == "Default") ? "New preset" : g_profile;
-    std::string raw;
-    if (!prompt_text(hwnd, "Save preset", "Preset name:", initial.c_str(), &raw))
-        return PresetActionResult::Cancelled;
-    std::string name;
-    const char* err = "Invalid preset name";
-    if (!valid_preset_name(raw, &name, &err)) {
-        set_status(err);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return PresetActionResult::Failed;
+    save_with_name(g_profile);
+}
+
+void save_preset_as()
+{
+    save_with_name(g_profile == "Default" ? "New preset" : g_profile + " copy");
+}
+
+void rename_preset()
+{
+    const std::string name = ask_preset_name("Rename preset", g_profile);
+    if (name.empty() || name == g_profile)
+        return;
+    if (_stricmp(name.c_str(), g_profile.c_str()) != 0 && profile_exists(name)) {
+        preset_failed("There is a preset with that name");
+        return;
     }
-    if (profile_exists(name)) {
-        if (name == "Default") {
-            set_status("Preset already exists");
-            InvalidateRect(hwnd, nullptr, FALSE);
-            return PresetActionResult::Failed;
-        }
-        char q[320];
-        snprintf(q, sizeof(q), "Preset \"%s\" already exists. Overwrite?", name.c_str());
-        if (!prompt_confirm(hwnd, "Overwrite preset", q, "Overwrite"))
-            return PresetActionResult::Cancelled;
-    }
-    KillTimer(hwnd, TIMER_SAVE);
-    g_save_pending = false;
-    if (profile_exists(name))
-        snapshot_profile(name);
-    if (!save_profile_file(name, g_cfg)) {
-        set_status("Could not save preset");
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return PresetActionResult::Failed;
+    if (!rename_profile(g_profile, name)) {
+        preset_failed("The preset could not be renamed");
+        return;
     }
     g_profile = name;
-    g_unsaved = false;
-    scan_profile_dir();
     save_active_profile_name();
-    write_engine_config();
-    char buf[200];
-    snprintf(buf, sizeof(buf), "Preset saved: %s", name.c_str());
-    set_status(buf);
-    InvalidateRect(hwnd, nullptr, FALSE);
-    return PresetActionResult::Done;
+    refresh_lists();
+    set_status("Preset renamed");
+    repaint();
 }
 
-static PresetActionResult action_rename_preset(HWND hwnd)
+void delete_preset()
 {
-    if (g_profile == "Default") {
-        set_status("Default preset cannot be renamed");
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return PresetActionResult::Failed;
-    }
-    std::string raw;
-    if (!prompt_text(hwnd, "Rename preset", "New preset name:", g_profile.c_str(), &raw))
-        return PresetActionResult::Cancelled;
-    std::string name;
-    const char* err = "Invalid preset name";
-    if (!valid_preset_name(raw, &name, &err)) {
-        set_status(err);
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return PresetActionResult::Failed;
-    }
-    if (name == g_profile)
-        return PresetActionResult::Cancelled;
-    if (_stricmp(name.c_str(), "Default") == 0 || profile_exists(name)) {
-        set_status("Preset already exists");
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return PresetActionResult::Failed;
-    }
-    wchar_t old_path[MAX_PATH], new_path[MAX_PATH];
-    if (!profile_path_for(g_profile, old_path) || !profile_path_for(name, new_path) ||
-        !MoveFileExW(old_path, new_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        set_status("Could not rename preset");
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return PresetActionResult::Failed;
-    }
-    g_profile = name;
-    scan_profile_dir();
-    save_active_profile_name();
-    char buf[200];
-    snprintf(buf, sizeof(buf), "Preset renamed: %s", name.c_str());
-    set_status(buf);
-    InvalidateRect(hwnd, nullptr, FALSE);
-    return PresetActionResult::Done;
-}
-
-static PresetActionResult action_delete_preset(HWND hwnd)
-{
-    if (g_profile == "Default") {
-        set_status("Default preset cannot be deleted");
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return PresetActionResult::Failed;
-    }
-    std::string del = g_profile;
-    char q[320];
-    snprintf(q, sizeof(q), "Delete preset \"%s\"?", del.c_str());
-    if (!prompt_confirm(hwnd, "Delete preset", q, "Delete"))
-        return PresetActionResult::Cancelled;
-    snapshot_profile(del);
+    if (!prompt_confirm(g_main_hwnd, "Delete preset", format_text("Delete preset \"%s\"?", g_profile.c_str()).c_str(), "Delete"))
+        return;
     wchar_t path[MAX_PATH];
-    if (!profile_path_for(del, path) || !DeleteFileW(path)) {
-        set_status("Could not delete preset");
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return PresetActionResult::Failed;
+    snapshot_profile(g_profile);
+    if (!profile_path_for(g_profile, path) || !DeleteFileW(path)) {
+        preset_failed("The preset could not be deleted");
+        return;
     }
-    scan_profile_dir();
-    g_profile = profile_exists("Default") ? "Default"
-               : (g_profiles.empty() ? "Default" : g_profiles[0]);
-    g_unsaved = false;
+    select_profile(g_main_hwnd, "Default");
+    refresh_lists();
+    set_status("Preset deleted");
+}
+
+// Everything but the switch: turning the equalizer off is not part of a preset.
+static bool use_config(const LightEqConfig& cfg)
+{
+    const bool enabled = g_cfg.enabled;
+    g_cfg = cfg;
+    g_cfg.enabled = enabled;
+    return save_now();
+}
+
+bool select_profile(HWND, const std::string& name)
+{
     LightEqConfig cfg;
-    bool was_enabled = g_cfg.enabled;
-    if (load_profile_file(g_profile, &cfg)) {
-        g_cfg = cfg;
-        g_cfg.enabled = was_enabled;
-    } else {
-        g_cfg = default_lighteq_config();
-        g_cfg.enabled = was_enabled;
+    if (!load_profile_file(name, &cfg)) {
+        log_line("profile load failed: %s", name.c_str());
+        preset_failed("The preset could not be opened");
+        return false;
     }
-    KillTimer(hwnd, TIMER_SAVE);
-    g_save_pending = false;
+    const bool ok = use_config(cfg);
+    g_profile = name;
+    g_unsaved = false;
     save_active_profile_name();
-    write_engine_config();
-    char buf[200];
-    snprintf(buf, sizeof(buf), "Preset deleted: %s", del.c_str());
-    set_status(buf);
-    InvalidateRect(hwnd, nullptr, FALSE);
-    return PresetActionResult::Done;
+    if (ok)
+        set_status(("Preset: " + name).c_str());
+    repaint();
+    return ok;
+}
+
+void load_earlier_version(const std::string& path)
+{
+    LightEqConfig cfg;
+    if (!load_lighteq_config(utf8_to_wide(path).c_str(), &cfg)) {
+        preset_failed("That version could not be opened");
+        return;
+    }
+    const bool ok = use_config(cfg);
+    g_unsaved = true;
+    if (ok)
+        set_status("Loaded. Press Save to keep it");
+    repaint();
 }
 
 static DWORD reg_get_dword(const wchar_t* name, DWORD def)
@@ -1544,6 +1483,7 @@ static void finish_recording(HWND hwnd, bool copy_to_clipboard, bool notify)
 
 static void recording_changed()
 {
+    refresh_lists();
     update_tray_icon(g_main_hwnd, g_cfg.enabled, recorder_is_recording());
     repaint();
 }
@@ -1620,30 +1560,19 @@ static void draw_plain_button(HDC dc, int l, int t, int r, int b, const char* te
     draw_text(dc, text, l, t, r - l, b - t, DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_font, disabled ? g_theme.text2 : g_theme.text);
 }
 
-static void draw_action_button(HDC dc, int l, int t, int r, int b, const char* text, COLORREF base, bool hover, bool pressed)
-{
-    const COLORREF fill = pressed && hover ? mix_color(base, RGB(0, 0, 0), 0.18) : hover ? mix_color(base, RGB(255, 255, 255), 0.14) : base;
-    fill_round(dc, (float)l, (float)t, (float)r, (float)b, (float)g_theme.radius_in, fill);
-    draw_text(dc, text, l, t, r - l, b - t, DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.on_green);
-}
-
 void open_recordings()
 {
-    RecordingsHost host;
-    host.icon_big = g_icon_big;
-    host.icon_small = g_icon_small;
-    host.theme = &g_theme;
-    host.scale = &g_scale;
-    host.font = &g_font;
-    host.small_font = &g_small_font;
-    host.header_font = &g_header_font;
-    host.fill_round = fill_round;
-    host.draw_text = draw_text;
-    host.draw_plain_button = draw_plain_button;
-    host.draw_action_button = draw_action_button;
-    host.style_title_bar = apply_title_bar;
-    host.wide_to_utf8 = wide_to_utf8;
-    open_recordings_window(g_main_hwnd, host);
+    show_page(PAGE_RECORDINGS);
+}
+
+// The timer only runs while something plays, to notice its end.
+void playback_changed()
+{
+    if (playing_recording().empty())
+        KillTimer(g_main_hwnd, TIMER_PLAYBACK);
+    else
+        SetTimer(g_main_hwnd, TIMER_PLAYBACK, 250, nullptr);
+    repaint();
 }
 
 void open_recordings_folder()
@@ -1652,16 +1581,6 @@ void open_recordings_folder()
 }
 
 // ---- Equalizer and output ----
-
-void open_presets()
-{
-    open_presets_window(g_main_hwnd);
-}
-
-void save_preset()
-{
-    action_save_prompt(g_main_hwnd);
-}
 
 void revert_preset()
 {
@@ -1766,7 +1685,7 @@ static void present_tray_menu(HWND hwnd)
     host.set_limiter_enabled = [](HWND, bool on) { g_cfg.limiter_enabled = on; g_unsaved = true; save_now(); repaint(); };
     host.set_limiter_ceiling = [](HWND, double db) { g_cfg.limiter_ceiling_db = db; g_unsaved = true; save_now(); repaint(); };
     host.set_limiter_release = [](HWND, double ms) { g_cfg.limiter_release_ms = ms; g_unsaved = true; save_now(); repaint(); };
-    host.open_presets = open_presets_window;
+    host.open_presets = [](HWND h) { show_page(PAGE_PRESETS); show_window(h); };
     host.open_mixer = [](HWND h) {
         show_page(PAGE_MAIN);
         if (!g_mixer_open)
@@ -1774,7 +1693,7 @@ static void present_tray_menu(HWND hwnd)
         show_window(h);
     };
     host.open_settings = [](HWND h) { show_page(PAGE_GENERAL); show_window(h); };
-    host.open_recordings = [](HWND) { open_recordings(); };
+    host.open_recordings = [](HWND h) { open_recordings(); show_window(h); };
     host.toggle_record = [](HWND h) {
         if (recorder_is_recording()) {
             finish_recording(h, true, true);
@@ -1904,9 +1823,6 @@ static void load_fonts()
     ui_fonts_reset();
     g_font = ui_font(14);
     g_small_font = ui_font(11);
-    g_small_bold_font = ui_font(11, true);
-    g_title_font = ui_font(14, true);
-    g_header_font = ui_font(24, true);
 }
 
 // Title bar matching the window. Loaded at run time; ignored on older Windows.
@@ -2008,6 +1924,10 @@ static void build_page(Ui& ui)
 {
     if (g_page == PAGE_MAIN)
         main_page(ui);
+    else if (g_page == PAGE_PRESETS)
+        presets_page(ui);
+    else if (g_page == PAGE_RECORDINGS)
+        recordings_page(ui);
     else
         settings_page(ui);
 }
@@ -2025,7 +1945,7 @@ static std::vector<AccControl> page_list(bool boxes)
 {
     std::vector<AccControl> out;
     for (const Control& c : page_items())
-        if ((c.look != Look::Node || c.on) && (c.look != Look::Window || boxes)) // the keyboard moves only the chosen point
+        if (!c.hidden && (c.look != Look::Node || c.on) && (c.look != Look::Window || boxes)) // the keyboard moves only the chosen point
             out.push_back(c);
     if (g_status[0]) {
         const int l = kClientW / 2 - 150, t = kClientH - 50;
@@ -2094,6 +2014,11 @@ static void focus_control(HWND hwnd, int id)
         c->press();
 }
 
+void focus_key(const std::string& key)
+{
+    focus_control(g_main_hwnd, control_id(key));
+}
+
 void text_box_focused(int id)
 {
     if (id == g_focus_id && g_focus_visible)
@@ -2117,14 +2042,20 @@ void show_page(int page)
     const int from = g_page;
     g_page = page;
     refresh_devices();
+    refresh_lists();
+    if (page != PAGE_RECORDINGS && from == PAGE_RECORDINGS) {
+        stop_playback();
+        playback_changed();
+    }
     if (page != PAGE_MAIN && from == PAGE_MAIN) {
         refresh_settings_cache();
         maybe_auto_update_check(g_main_hwnd);
     }
     // The keyboard continues from the page just opened, or from the button that led to it.
     if (page == PAGE_MAIN) {
-        g_focus_id = control_id("settings");
+        g_focus_id = control_id(from == PAGE_PRESETS ? "preset" : from == PAGE_RECORDINGS ? "recordings" : "settings");
     } else {
+        g_focus_id = control_id("back");
         for (const Control& c : page_items())
             if (c.look == Look::Nav && c.on)
                 g_focus_id = c.id;
@@ -2176,6 +2107,15 @@ static bool handle_control_key(HWND hwnd, WPARAM key, bool repeated)
         c->remove();
         return true;
     }
+    if (c->move) {
+        const int rows = key == VK_UP ? -1 : key == VK_DOWN ? 1 : key == VK_PRIOR ? -10 : key == VK_NEXT ? 10
+                         : key == VK_HOME ? -100000 : key == VK_END ? 100000 : 0;
+        if (rows) {
+            const std::function<void(int)> move = c->move;
+            move(rows);
+            return true;
+        }
+    }
     if (c->role != AccRole::Slider) {
         if (key != VK_RETURN && key != VK_SPACE)
             return false;
@@ -2218,7 +2158,10 @@ static POINT mouse_position(LPARAM lp)
 static double fraction_at(const Control& c, int x, int y, double* travel)
 {
     double from = 0.0, length = 1.0, at = 0.0;
-    if (c.look == Look::Slider) {
+    if (c.look == Look::Scroll) { // down is more
+        length = c.b - c.t - c.thumb;
+        at = (y - c.t - c.thumb / 2.0) / length;
+    } else if (c.look == Look::Slider) {
         from = c.l + 8.0;
         length = c.r - c.l - 16.0;
         at = (x - from) / length;
@@ -2234,7 +2177,7 @@ static double fraction_at(const Control& c, int x, int y, double* travel)
 
 static bool follows_mouse(const Control& c)
 {
-    return c.look == Look::Fader || c.look == Look::Slider || c.look == Look::Band;
+    return c.look == Look::Fader || c.look == Look::Slider || c.look == Look::Band || c.look == Look::Scroll;
 }
 
 static void drag_to(int x, int y)
@@ -2297,7 +2240,7 @@ static void mouse_down(HWND hwnd, POINT p, bool twice)
         // Taking the thumb must not move it; pressing elsewhere brings it to the mouse.
         double travel;
         const double offset = control_fraction(*c, c->value) - fraction_at(*c, p.x, p.y, &travel);
-        g_drag_fraction = std::fabs(offset * travel) <= 9.0 ? offset : 0.0;
+        g_drag_fraction = std::fabs(offset * travel) <= (c->look == Look::Scroll ? c->thumb / 2.0 : 9.0) ? offset : 0.0;
         if (g_drag_fraction == 0.0)
             drag_to(p.x, p.y);
     } else if (c->press && c->drag) {
@@ -2538,6 +2481,10 @@ static void handle_timer(HWND hwnd, WPARAM id)
     case TIMER_RECORDER:
         update_recorder(hwnd);
         break;
+    case TIMER_PLAYBACK:
+        if (playing_recording().empty())
+            playback_changed();
+        break;
     case TIMER_DEVICES:
         KillTimer(hwnd, id);
         refresh_devices();
@@ -2624,6 +2571,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (LOWORD(wp) != WA_INACTIVE) {
             refresh_settings_cache();
             refresh_devices();
+            refresh_lists();
             if (g_page != PAGE_MAIN)
                 InvalidateRect(hwnd, nullptr, FALSE);
         }
@@ -2827,6 +2775,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         mixer_shutdown();
         spectrum_stop();
         mic_level_stop();
+        stop_playback();
         for (UINT_PTR id : { TIMER_METER, TIMER_RECORDER, TIMER_UPDATE_START, TIMER_UPDATE_POLL, TIMER_CONFIG_WATCH })
             KillTimer(hwnd, id);
         close_meter_shared();
@@ -2864,45 +2813,6 @@ static bool claim_single_instance(bool show_existing)
     return false;
 }
 
-static void bind_presets_host()
-{
-    PresetsHost host;
-    host.theme = &g_theme;
-    host.font = &g_font;
-    host.small_font = &g_small_font;
-    host.small_bold_font = &g_small_bold_font;
-    host.title_font = &g_title_font;
-    host.header_font = &g_header_font;
-    host.icon_big = &g_icon_big;
-    host.icon_small = &g_icon_small;
-    host.profiles = &g_profiles;
-    host.profile = &g_profile;
-    host.cfg = &g_cfg;
-    host.unsaved = &g_unsaved;
-    host.save_pending = &g_save_pending;
-    host.history_files = &g_history_files;
-    host.main_hwnd = &g_main_hwnd;
-    host.save_timer = TIMER_SAVE;
-    host.px = px;
-    host.logical_x = [](int v) { return (int)std::floor(v / g_scale); };
-    host.text = draw_text;
-    host.fill_round = fill_round;
-    host.plain_button = draw_plain_button;
-    host.title_bar = apply_title_bar;
-    host.invalidate = [](HWND hwnd) { InvalidateRect(hwnd, nullptr, FALSE); };
-    host.set_status = set_status;
-    host.last_status = g_status;
-    host.log = log_line;
-    host.write_engine_config = write_engine_config;
-    host.save_prompt = action_save_prompt;
-    host.save_as = action_save_as;
-    host.rename_preset = action_rename_preset;
-    host.delete_preset = action_delete_preset;
-    host.wide_to_utf8 = wide_to_utf8;
-    host.utf8_to_wide = utf8_to_wide;
-    presets_set_host(host);
-}
-
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
 {
     (void)prev;
@@ -2916,7 +2826,6 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     if (g_start_minimized)
         start_hidden = true;
 
-    bind_presets_host();
     init_profiles();
     LightEqConfig saved_cfg = {};
     bool have_cfg = load_lighteq_config(lighteq_config_path(), &saved_cfg);

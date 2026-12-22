@@ -115,7 +115,7 @@ static class Program
             r.Offset(-area.X, -area.Y);
             Mouse(0x200, r.Left + r.Width / 2, r.Top + r.Height / 2);
             r.Inflate(3, 3);
-            bool open = Pages.Contains(c.AutomationId) && c.Patterns.Toggle.Pattern.ToggleState.Value == ToggleState.On;
+            bool open = (Pages.Contains(c.AutomationId) || c.AutomationId.StartsWith("preset-")) && c.Patterns.Toggle.Pattern.ToggleState.Value == ToggleState.On;
             bool inside = false, outside = false;
             var changed = Rectangle.Empty;
             // What Windows shows can be one picture behind, so look again before complaining.
@@ -176,6 +176,8 @@ static class Program
     static int Main(string[] args)
     {
         string root = Path.GetFullPath(args.FirstOrDefault(a => !a.StartsWith("--")) ?? ".");
+        shots = Path.Combine(root, "build", "ui-shots");
+        Directory.CreateDirectory(shots);
         if (args.Contains("--weight"))
         {
             Weight(root);
@@ -188,8 +190,6 @@ static class Program
                 self += $"\"{typeof(Program).Assembly.Location}\" ";
             return Native.RunOnHiddenDesktop(self + $"\"{root}\" --visible" + (args.Contains("--tour") ? " --tour" : ""));
         }
-        shots = Path.Combine(root, "build", "ui-shots");
-        Directory.CreateDirectory(shots);
         bool tour = args.Contains("--tour");
         Session(root, 0, 100, (app, config, automation) => Run(app, config, automation, tour));
         Session(root, 1, 125, (_, _, _) => Look("125", 1));
@@ -791,6 +791,98 @@ static class Program
         Shot(Path.Combine(shots, "help-focus.png")).Dispose();
         Native.PostMessage(what, 0x100, 0x09, 1);
         Check(Until(() => Find("report-log").Properties.HasKeyboardFocus.Value), "Tab leaves the text box");
+        Click("back");
+        Until(() => window.FindFirstChild("preset") != null);
+
+        // Presets and recordings: more of them than fit.
+        string folder = Path.GetDirectoryName(config)!, presets = Path.Combine(folder, "profiles");
+        string recordings = Path.Combine(Path.GetDirectoryName(folder)!, "Recordings"), versions = Path.Combine(folder, "history", "Preset 3");
+        Directory.CreateDirectory(versions);
+        Directory.CreateDirectory(recordings);
+        for (int i = 1; i <= 9; i++)
+            File.Copy(Path.Combine(presets, "Rock.txt"), Path.Combine(presets, $"Preset {i}.txt"));
+        for (int i = 0; i < 18; i++)
+        {
+            File.WriteAllText(Path.Combine(versions, $"202612{i + 1:00}-1530{i:00}.txt"), File.ReadAllText(Path.Combine(presets, "Jazz.txt")));
+            File.WriteAllBytes(Path.Combine(recordings, $"LightAPO-202612{i + 1:00}-153000.mp3"), new byte[1000 * i]);
+        }
+        void PresetMenu(int key, int times)
+        {
+            Find("preset").Patterns.Invoke.Pattern.Invoke();
+            Until(() => Native.FindWindow("#32768", null) != IntPtr.Zero);
+            for (int i = 0; i < times; i++)
+                Press(key);
+            Press(0x0D);
+        }
+        PresetMenu(0x28, 3);
+        Check(Until(() => Find("preset").Name == "Preset: Preset 3"), "the menu of the main page chooses a preset");
+        PresetMenu(0x26, 1);
+        Check(OnPage("Presets"), "its last line opens the page of presets");
+        problems = Problems();
+        Check(problems == "", "presets have a name, their own id and fit in the window " + problems);
+        Shot(Path.Combine(shots, "presets.png")).Dispose();
+        problems = WrongHover();
+        Check(problems == "", "the mouse lights up only the control under it in presets " + problems);
+        Check(State("preset-3") == ToggleState.On && !Find("save").IsEnabled, "the preset in use is marked");
+        Native.SendMessage(hwnd, 0x20A, -240 << 16, Native.Pack(origin.X + 200, origin.Y + 300));
+        Check(Until(() => window.FindFirstChild("preset-1") == null && window.FindFirstChild("preset-15") != null), "the wheel moves the list");
+        Mouse(0x201, 544, 200, 1);
+        Mouse(0x200, 544, 700, 1);
+        Mouse(0x202, 544, 700);
+        Check(Until(() => window.FindFirstChild("preset-19") != null), "the scroll bar reaches the last preset");
+        Find("preset-19").Focus();
+        Press(0x24);
+        Check(Until(() => window.FindFirstChild("preset-1")?.Properties.HasKeyboardFocus.Value == true), "Home goes to the first preset");
+        Press(0x26);
+        Press(0x23);
+        Check(Until(() => window.FindFirstChild("preset-19")?.Properties.HasKeyboardFocus.Value == true), "End goes to the last one");
+        Press(0x0D);
+        Check(Until(() => State("preset-19") == ToggleState.On), "Enter uses it");
+        Press(0x24);
+        Until(() => window.FindFirstChild("preset-3") != null);
+        Click("preset-3");
+        Check(Until(() => window.FindFirstChild("earlier-0") != null), "a preset shows its earlier versions");
+        Check(Find("earlier-0").Name == "18 Dec 2026, 15:30", "the newest version is the first");
+        Click("earlier-0");
+        Check(Until(() => Find("save").IsEnabled && Find("preset-3").Name.EndsWith("(unsaved)")), "an earlier version waits for Save");
+        void Prompt(string id, string text) // the click is posted, because the app waits for the answer
+        {
+            var at = Center(id);
+            Native.PostMessage(hwnd, 0x201, 1, Native.Pack(at.X, at.Y));
+            Native.PostMessage(hwnd, 0x202, 0, Native.Pack(at.X, at.Y));
+            IntPtr prompt = IntPtr.Zero;
+            Until(() => (prompt = Native.FindWindow("LightAPOPrompt", null)) != IntPtr.Zero && Native.Focused(prompt) != IntPtr.Zero);
+            foreach (char c in text)
+                Native.PostMessage(Native.Focused(prompt), 0x102, c, 1);
+            Native.PostMessage(Native.Focused(prompt), 0x100, 0x0D, 1);
+            Until(() => Native.FindWindow("LightAPOPrompt", null) == IntPtr.Zero);
+        }
+        Prompt("save-as", "Canción Ω");
+        Check(Until(() => File.Exists(Path.Combine(presets, "Canción Ω.txt")) && State("preset-1") == ToggleState.On && Find("preset-1").Name == "Canción Ω"),
+              "Save as makes a preset with any letters");
+        Click("preset-4");
+        Until(() => State("preset-4") == ToggleState.On);
+        Prompt("rename", "Aaa");
+        Check(Until(() => File.Exists(Path.Combine(presets, "Aaa.txt")) && !File.Exists(Path.Combine(presets, "Preset 3.txt")) &&
+                          window.FindFirstChild("earlier-0") != null), "a renamed preset keeps its earlier versions");
+        Prompt("delete", "");
+        Check(Until(() => !File.Exists(Path.Combine(presets, "Aaa.txt")) && !Find("delete").IsEnabled), "a deleted preset leaves Default in use");
+        Press(0x1B);
+        Until(() => window.FindFirstChild("recordings") != null);
+        Click("recordings");
+        Check(OnPage("Recordings"), "recordings opens");
+        problems = Problems();
+        Check(problems == "", "recordings have a name, their own id and fit in the window " + problems);
+        Shot(Path.Combine(shots, "recordings.png")).Dispose();
+        problems = WrongHover();
+        Check(problems == "", "the mouse lights up only the control under it in recordings " + problems);
+        Find("play-0").Focus();
+        Press(0x23);
+        Check(Until(() => window.FindFirstChild("play-18")?.Properties.HasKeyboardFocus.Value == true), "End goes to the oldest recording");
+        Press(0x0D);
+        Check(Until(() => window.FindFirstChild("status")?.Name == "Could not play the recording"), "a damaged recording says that it cannot be played");
+        Press(0x1B);
+        Until(() => window.FindFirstChild("settings") != null);
         OpenPage("appearance");
         Check(Until(() => Box("What happened") == null), "the text boxes leave with their page");
         for (int theme = 5; theme >= 0; theme--)
@@ -805,6 +897,16 @@ static class Program
                 OpenPage(page);
                 Shot(Path.Combine(shots, $"theme{theme}-{page}.png")).Dispose();
             }
+            Click("back");
+            Until(() => window.FindFirstChild("preamp") != null);
+            Click("recordings");
+            OnPage("Recordings");
+            Shot(Path.Combine(shots, $"theme{theme}-recordings.png")).Dispose();
+            Click("back");
+            Until(() => window.FindFirstChild("preamp") != null);
+            PresetMenu(0x26, 1);
+            OnPage("Presets");
+            Shot(Path.Combine(shots, $"theme{theme}-presets.png")).Dispose();
             Click("back");
             Until(() => window.FindFirstChild("preamp") != null);
             Shot(Path.Combine(shots, $"theme{theme}-main.png")).Dispose();

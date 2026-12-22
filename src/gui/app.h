@@ -25,6 +25,8 @@ enum Page {
     PAGE_APPEARANCE,
     PAGE_GENERAL,
     PAGE_HELP,
+    PAGE_PRESETS,
+    PAGE_RECORDINGS,
     PAGE_COUNT
 };
 
@@ -48,10 +50,11 @@ extern bool g_unsaved;
 
 void repaint();
 void show_page(int page);
+void focus_key(const std::string& key); // moves the keyboard to that control
 void set_status(const char* text);
 void eq_changed();                 // after changing g_cfg: marks the preset and writes the file soon
 bool ask(const std::string& title, const std::string& message, const char* yes, const char* no);
-int popup_menu(int l, int b, const std::vector<std::string>& items, int checked); // index or -1
+int popup_menu(int l, int b, const std::vector<std::string>& items, int checked); // index or -1; an empty item is a line
 
 bool read_setting(int setting);
 void toggle_setting(int setting);
@@ -70,8 +73,13 @@ int simple_bands();
 void set_simple_bands(int count);  // asks first when bands with changes would go
 
 // Main page
-void open_presets();
+void open_presets();               // the menu of the main page
 void save_preset();
+void save_preset_as();
+void rename_preset();
+void delete_preset();
+bool select_profile(HWND hwnd, const std::string& name);
+void load_earlier_version(const std::string& path);
 void revert_preset();
 void toggle_eq();
 void toggle_auto_clip();
@@ -116,6 +124,7 @@ void set_rec_gain(bool mic, double db);
 extern std::wstring g_rec_mic;      // id of the microphone to record, empty for the one of Windows
 void set_rec_microphone(const std::wstring& id);
 void open_recordings();
+void playback_changed();
 void open_recordings_folder();
 
 // Microphone and connectors
@@ -170,3 +179,6 @@ void text_box_focused(int id);     // the keyboard went to a text box by itself
 // The pages
 void main_page(Ui& ui);
 void settings_page(Ui& ui);
+void presets_page(Ui& ui);
+void recordings_page(Ui& ui);
+void refresh_lists();              // reads again what the page on screen lists

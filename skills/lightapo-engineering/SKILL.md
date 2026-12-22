@@ -27,14 +27,14 @@ description: Work safely on LightAPO's APO DSP, Win32 GUI, recorder pipeline, Re
 
 - Main window is custom painted; all coordinates are logical 96 DPI values scaled by `g_scale`.
 - Use existing helpers and theme fields; never hardcode colors unless matching an existing state pattern.
-- When adding a clickable area, update all five places: paint/hover, `hit_test_and_begin_drag` or view mouse-down, `WM_MOUSEMOVE`, `WM_LBUTTONUP`, `WM_MOUSELEAVE`/`WM_CAPTURECHANGED` resets.
+- To add a control, put it on its page with `Ui::put()`. Paint, hover, click, keyboard, screen reader and tests come from that one step.
 - Keep text labels short and English; avoid literal tutorial text in footers.
 - Spacing: use the 4/8/12/16 px scale; >= 8 px between controls/buttons and between lists and scrollbars (center scrollbars in their gutter); never crowd card edges.
 - Text hierarchy: title (semibold largest, primary) > subtitle (small regular, secondary) > column/section headers (semibold, secondary/uppercase) > body/values (regular body, primary) > hints/metadata (small regular, secondary) > status feedback (small semibold, accent). Never render title, description, section header and status in the same style/color.
 - Always inspect a screenshot of the changed window for spacing and text hierarchy before finishing.
 - Interaction direction: wheel up increases slider/knob values or scrolls lists up; wheel down decreases or scrolls down; dragging up/right increases and scrollbars move down/right with increasing offset. Never invert wheel, drag or scroll direction.
-- Presets window reads `g_profiles`/`g_profile`, reloads history via `list_history_files`, and reuses existing `action_*` functions.
-- Recordings window uses per-row action hit-testing (Copy then Play/Stop), draggable scrollbar, wheel scrolling and `MCI` playback; timer `1` resets Play/Stop when playback ends.
+- Lists (`page_lists.cpp`): `place_list()` gives the wheel and the scroll bar, `in_list()` the keys of each row. `refresh_lists()` reads the files again when the page opens and when the window comes back.
+- `TIMER_PLAYBACK` runs only while a recording plays.
 
 ### Recorder
 

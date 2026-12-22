@@ -76,8 +76,8 @@ inline const char* tray_source_label(int source)
 {
     switch (source) {
     case 0: return "Microphone";
-    case 1: return "Stereo mix (system audio)";
-    case 2: return "Microphone + Stereo mix";
+    case 1: return "PC audio";
+    case 2: return "Microphone and PC audio";
     default: return "";
     }
 }
@@ -214,16 +214,16 @@ inline TrayMenuItemState tray_menu_item_state(TrayCommandAction action, const Tr
         item.checked = std::fabs(flags.limiter_release_ms - tray_limiter_release_ms(index)) < 0.5;
         break;
     case TRAY_CMD_PRESETS:
-        item.label = "Manage presets...";
+        item.label = "Manage presets";
         break;
     case TRAY_CMD_MIXER:
-        item.label = "Mixer...";
+        item.label = "Mixer";
         break;
     case TRAY_CMD_SETTINGS:
-        item.label = "More...";
+        item.label = "Settings";
         break;
     case TRAY_CMD_RECORDINGS:
-        item.label = "Recent recordings...";
+        item.label = "Recordings";
         break;
     case TRAY_CMD_RECORD:
         item.label = flags.recording ? "Stop" : "Record";
@@ -233,7 +233,7 @@ inline TrayMenuItemState tray_menu_item_state(TrayCommandAction action, const Tr
         item.enabled = flags.recording;
         break;
     case TRAY_CMD_AUTOLEVEL:
-        item.label = "Auto-level mic + stereo mix";
+        item.label = "Auto level";
         item.checked = flags.auto_level;
         break;
     case TRAY_CMD_SOURCE:

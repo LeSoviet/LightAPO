@@ -378,6 +378,7 @@ Control make_control(Look look, const std::string& key, const std::string& name,
         c.role = AccRole::Toggle;
         break;
     case Look::Knob: case Look::Fader: case Look::Slider: case Look::Band: case Look::Node:
+    case Look::Scroll:
         c.role = AccRole::Slider;
         break;
     case Look::Text: c.role = AccRole::Text; break;
@@ -586,6 +587,12 @@ static void draw_control(HDC dc, const Control& c, bool hot, bool down)
         fill_round(dc, l, cy - 4, r, cy + 4, 4, g_theme.disp, &g_theme.mark);
         fill_round(dc, l, cy - 4, x, cy + 4, 4, g_theme.fill);
         fill_circle(dc, x, cy, 8.0f, shade(g_theme.fill, hot, down), &g_theme.card);
+        break;
+    }
+    case Look::Scroll: {
+        const float y = t + (float)control_fraction(c, c.value) * (b - t - c.thumb);
+        fill_round(dc, l + 4, t, r - 4, b, 4, g_theme.disp);
+        fill_round(dc, l + 4, y, r - 4, y + c.thumb, 4, hot || down ? g_theme.text : g_theme.text2);
         break;
     }
     case Look::Band: {

@@ -69,6 +69,7 @@ enum class Look {
     Field,   // opens a menu
     Choice,  // big card, painted by the page
     Header,  // the line that opens and closes the mixer
+    Scroll,  // bar of a list, for the mouse
     Window,  // a text box of Windows placed there, with its own screen reader support
     Plain,   // painted by the page; a ring appears under the mouse
     Text     // only read aloud and by tests
@@ -84,7 +85,8 @@ struct Control : AccControl {
     bool log = false;        // frequency: equal steps are equal ratios
     bool dim = false;        // works, but has no effect now
     double def = NAN;        // double-click goes back here
-    int thumb = 12;          // height of a fader's thumb
+    bool hidden = false;     // for the mouse only: the keyboard and screen readers do not see it
+    int thumb = 12;          // height of a fader's or scroll bar's thumb
     double fine = 0.0;       // a drag moves in steps of this size, when it is not "step"
     std::function<void()> press;
     std::function<void(double)> set;
@@ -92,6 +94,7 @@ struct Control : AccControl {
     std::function<void(double, double)> twice;   // double-click, with its position in the page
     std::function<void(int)> wheel;              // when the wheel does something else than set
     std::function<void(int)> side;               // Left and Right keys
+    std::function<void(int)> move;               // Up, Down, Page, Home and End keys: rows of a list
     std::function<void()> menu;                  // right click
     std::function<void()> remove;                // Delete key
 };

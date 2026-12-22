@@ -41,6 +41,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 - `src/gui/ui_kit.*` - drawing helpers, fonts and the look of every control. `src/gui/ui_theme.*` - the colors of the themes.
   - Update check: background WinHTTP GET to GitHub Releases `latest` (max once per 24 h, cached in `HKCU\Software\LightAPO`, toggle `UpdateCheckEnabled`), never downloads or executes anything; only opens the release page via `ShellExecuteW`.
   - Help in Settings (`src/gui/page_help.cpp`, text in `diagnostics_logic.*`) shows the report as a GitHub issue; Copy and Send report use exactly that text. Folders of any user become `%USERPROFILE%`. Its two text boxes are real `EDIT` windows that exist only while the page is open. `kReportEmail` is empty until the project defines an address, and then there is no Send report button; it only opens a draft in the mail app. `log_line()` appends to `%ProgramData%\LightAPO\lightapo.log` (rotated at 512 KB).
+- `src/gui/page_lists.cpp` - the pages Presets and Recordings, and the preset menu of the main page. `list_logic.h` holds how a list moves. `src/gui/presets.*` and `src/gui/recordings.*` work with the files (and play one recording at a time); they draw nothing.
 - `src/gui/page_eq.cpp` - the equalizer card in its three modes: `Original` (31 faders), `Simple` and `Advanced` (points on a curve). The math is in `src/common/eq_modes.*`, without Windows calls and covered by `test_engine`.
 - `src/gui/spectrum.cpp`, `src/gui/spectrum_logic.h` - the sound behind the curve of `Advanced`. It reads `flat.bin` with the heartbeat of the recorder, only while it is on screen, and erases the sound when it stops, unless a recording is running.
 - `src/gui/page_mixer.cpp` - the folding mixer of the main page: one strip per app (volume, balance, mute, solo) and the limiter. Closing it ends any solo.
@@ -63,9 +64,9 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 - Stereo recording must remain **flat**: use the APO pre-EQ ring buffer (`flat.bin`) when active; fall back to WASAPI loopback only if the tap is unavailable. A tap that does not advance may just mean silence: switch only while the loopback is audible and the tap is still, and return when the tap advances (`src/gui/flat_fallback.h`). Never record post-EQ output for stereo mix.
 - MP3 output: 44.1 kHz stereo, 128 kbps via Media Foundation SinkWriter, saved to `Music\LightAPO Recordings`.
 - Pause must freeze the timer and discard captured audio while paused; Resume continues in the same file.
-- Auto-level only applies when source is Microphone + Stereo mix. Moving a manual Mic/Stereo slider turns auto-level off and applies manual gains immediately, including while recording.
+- Auto level only applies when the source is Both. Moving a manual Mic/Stereo slider turns auto-level off and applies manual gains immediately, including while recording.
 - Auto-level keeps stereo as reference and adjusts only the mic with fast attenuation, slow boost and an RMS limiter; do not raise max gain aggressively without re-testing quiet-microphone cases.
-- Recent recordings: per-row **Copy** then **Play/Stop**; Copy uses `CF_HDROP` with copy drop effect so `Ctrl+V` works in Explorer/Discord/WhatsApp. Playback uses MCI (`winmm.lib`), one file at a time.
+- Recordings page: per-row **Copy** then **Play/Stop**; leaving the page stops the playback. Copy uses `CF_HDROP` with copy drop effect so `Ctrl+V` works in Explorer/Discord/WhatsApp. Playback uses MCI (`winmm.lib`), one file at a time.
 
 ## UI Rules
 
@@ -73,7 +74,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 - Preserve theme colors, hover/pressed states and live-state reads (never cache toggle state without reading system state).
 - Top bar order: preset, Save, Revert, mode selector, Settings, On. On is green when the processing is on and neutral when it is off. Red is only for clipping and recording.
 - Tray icon states: green = EQ on, grayscale = EQ off, red dot overlay = recording (combined states supported).
-- Tray menu: Open LightAPO, EQ Enabled, Auto clip, Presets submenu, Recorder submenu (Record/Stop, Pause/Resume, Auto-level, Source, Recent recordings), Settings, Quit. Tray left click shows a Windows notification with EQ On/Off and the active preset; right click opens the menu.
+- Tray menu: Open LightAPO, EQ Enabled, Auto clip, Presets submenu, Recorder submenu (Record/Stop, Pause/Resume, Auto level, Source, Recordings), Mixer, Settings, Quit. Presets, Recordings, Mixer and Settings open their page in the main window; there are no other windows. Tray left click shows a Windows notification with EQ On/Off and the active preset; right click opens the menu.
 - Do not add literal tutorial text where concise labels suffice; keep status feedback contextual.
 
 ### UI Spacing and Text Hierarchy (required for every UI change)

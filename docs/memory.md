@@ -2,6 +2,15 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - redesign stage 10: Presets and Recordings inside the window
+
+- Branch `redesign/10-windows`. The last two separate windows are now pages, so everything is in one window and works with the keyboard and screen readers. About 900 lines less.
+- The preset field of the main page opens a menu to change the preset without leaving the equalizer; its last line opens the page.
+- `presets_window.*` is `presets.*` and `recordings_window.*` is `recordings.*`, without drawing. New `page_lists.cpp` and `list_logic.h`.
+- Renaming a preset keeps its earlier versions (before, they stayed with the old name). Names with letters of any language work in the prompts.
+- Tray texts match the window: PC audio, Auto level, Settings, Recordings.
+- Verified: engine and UI tests, the six themes, playback with a silent file. Not verified: Copy into other programs (the code did not change).
+
 ## 2026-12-22 - redesign stage 9: report of a problem
 
 - Branch `redesign/09-diagnostics`. Settings, Help has a field for what happened, a preview and Copy, which gives a GitHub issue ready to paste. The log can be left out.

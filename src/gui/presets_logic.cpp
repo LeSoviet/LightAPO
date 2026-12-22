@@ -8,138 +8,26 @@
 
 #include "preset_utils.h"
 
-static bool preset_point_in(int x, int y, int l, int t, int r, int b)
+// "20261222-101010-2.txt" is "22 Dec 2026, 10:10"
+static std::string history_label(const std::string& path)
 {
-    return x >= l && x <= r && y >= t && y <= b;
+    static const char* const kMonths[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    const std::string name = path.substr(path.find_last_of("\\/") + 1);
+    int year, month, day, hour, minute;
+    if (sscanf_s(name.c_str(), "%4d%2d%2d-%2d%2d", &year, &month, &day, &hour, &minute) != 5 || month < 1 || month > 12)
+        return name;
+    char out[48];
+    snprintf(out, sizeof(out), "%d %s %d, %02d:%02d", day, kMonths[month - 1], year, hour, minute);
+    return out;
 }
 
-bool preset_close_hit(int x, int y)
-{
-    return preset_point_in(x, y, 596, 14, 660, 44);
-}
-
-int preset_btn_at(int x, int y)
-{
-    if (preset_point_in(x, y, 20, 482, 104, 514)) return PA_SAVE;
-    if (preset_point_in(x, y, 112, 482, 222, 514)) return PA_SAVE_AS;
-    if (preset_point_in(x, y, 230, 482, 330, 514)) return PA_RENAME;
-    if (preset_point_in(x, y, 338, 482, 422, 514)) return PA_DELETE;
-    return 0;
-}
-
-bool preset_btn_disabled(const std::string& profile, int btn)
-{
-    return profile == "Default" && (btn == PA_RENAME || btn == PA_DELETE);
-}
-
-std::string preset_action_status(int btn, PresetActionResult result, const std::string& error)
-{
-    if (result == PresetActionResult::Cancelled)
-        return std::string();
-    if (result == PresetActionResult::Failed)
-        return error;
-    switch (btn) {
-    case PA_SAVE:
-    case PA_SAVE_AS: return "Preset saved";
-    case PA_RENAME: return "Preset renamed";
-    case PA_DELETE: return "Preset deleted";
-    }
-    return std::string();
-}
-
-int preset_slot_at(int x, int y, int list_x, int list_w)
-{
-    if (x < list_x || x > list_x + list_w)
-        return -1;
-    if (y < kPresetListY)
-        return -1;
-    int rel = y - kPresetListY;
-    int slot = rel / kPresetRowPitch;
-    int off = rel % kPresetRowPitch;
-    if (slot < 0 || slot >= kPresetVisibleRows || off > kPresetRowH)
-        return -1;
-    return slot;
-}
-
-int preset_clamp_scroll(int count, int scroll)
-{
-    int max_scroll = count - kPresetVisibleRows;
-    if (max_scroll < 0) max_scroll = 0;
-    if (scroll > max_scroll) scroll = max_scroll;
-    if (scroll < 0) scroll = 0;
-    return scroll;
-}
-
-bool preset_scrollbar_hit(int x, int y, int count, int scroll_x)
-{
-    return count > kPresetVisibleRows &&
-           preset_point_in(x, y, scroll_x - 4, kPresetScrollTop,
-                           scroll_x + kPresetScrollW + 4, kPresetScrollTop + kPresetScrollH);
-}
-
-int preset_scroll_thumb_h(int count)
-{
-    if (count <= kPresetVisibleRows)
-        return kPresetScrollH;
-    int h = kPresetScrollH * kPresetVisibleRows / count;
-    if (h < 28)
-        h = 28;
-    if (h > kPresetScrollH)
-        h = kPresetScrollH;
-    return h;
-}
-
-int preset_scroll_thumb_y(int count, int scroll)
-{
-    int range = count - kPresetVisibleRows;
-    if (range <= 0)
-        return kPresetScrollTop;
-    int travel = kPresetScrollH - preset_scroll_thumb_h(count);
-    return kPresetScrollTop + (travel * scroll + range / 2) / range;
-}
-
-int preset_scroll_from_y(int y, int count)
-{
-    int range = count - kPresetVisibleRows;
-    if (range <= 0)
-        return 0;
-    int thumb_h = preset_scroll_thumb_h(count);
-    int travel = kPresetScrollH - thumb_h;
-    if (travel <= 0)
-        return 0;
-    int pos = y - kPresetScrollTop - thumb_h / 2;
-    if (pos < 0) pos = 0;
-    if (pos > travel) pos = travel;
-    int scroll = (pos * range + travel / 2) / travel;
-    return preset_clamp_scroll(count, scroll);
-}
-
-std::vector<PresetHistoryEntry> build_preset_history(const std::string& profile,
-                                                     const std::vector<std::string>& paths,
-                                                     int max_entries)
+std::vector<PresetHistoryEntry> build_preset_history(const std::vector<std::string>& paths, int max_entries)
 {
     std::vector<PresetHistoryEntry> out;
-    int max_count = (int)paths.size();
-    if (max_count > max_entries)
-        max_count = max_entries;
-    if (max_count < 0)
-        max_count = 0;
-    std::vector<std::string> keys((size_t)max_count);
-    for (int i = 0; i < max_count; i++)
-        keys[(size_t)i] = history_date_key(paths[(size_t)i]);
-    for (int i = 0; i < max_count; i++) {
-        int ordinal = 1, same_day = 0;
-        for (int j = 0; j < max_count; j++) {
-            if (keys[(size_t)j] == keys[(size_t)i]) {
-                same_day++;
-                if (j < i)
-                    ordinal++;
-            }
-        }
-        PresetHistoryEntry e;
-        e.path = paths[(size_t)i];
-        e.label = history_label(profile, keys[(size_t)i], ordinal, same_day);
-        out.push_back(e);
+    for (const std::string& path : paths) {
+        if ((int)out.size() >= max_entries)
+            break;
+        out.push_back({ path, history_label(path) });
     }
     return out;
 }
@@ -198,30 +86,16 @@ void sort_profile_names_sectioned(std::vector<std::string>& names, std::vector<c
 std::vector<PresetListRow> build_preset_rows(const std::vector<std::string>& profiles,
                                              const std::vector<char>& user_flags)
 {
-    int user_count = 0;
-    for (size_t i = 0; i < profiles.size(); i++) {
-        if (i < user_flags.size() && user_flags[i])
-            user_count++;
-    }
-    int default_count = (int)profiles.size() - user_count;
     std::vector<PresetListRow> rows;
-    rows.reserve(profiles.size() + 2);
-    if (user_count > 0) {
-        char label[64];
-        snprintf(label, sizeof(label), "YOUR PRESETS (%d)", user_count);
-        rows.push_back({ true, label, -1 });
+    for (int own = 1; own >= 0; own--) {
+        bool first = true;
         for (size_t i = 0; i < profiles.size(); i++) {
-            if (i < user_flags.size() && user_flags[i])
-                rows.push_back({ false, profiles[i], (int)i });
-        }
-    }
-    if (default_count > 0) {
-        char label[64];
-        snprintf(label, sizeof(label), "DEFAULT PRESETS (%d)", default_count);
-        rows.push_back({ true, label, -1 });
-        for (size_t i = 0; i < profiles.size(); i++) {
-            if (!(i < user_flags.size() && user_flags[i]))
-                rows.push_back({ false, profiles[i], (int)i });
+            if ((i < user_flags.size() && user_flags[i]) != (own == 1))
+                continue;
+            if (first)
+                rows.push_back({ true, own ? "Your presets" : "Included", -1 });
+            first = false;
+            rows.push_back({ false, profiles[i], (int)i });
         }
     }
     return rows;
