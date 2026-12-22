@@ -46,6 +46,7 @@ enum {
     TIMER_CONFIG_WATCH = 7,
     WM_TRAY_CALLBACK = WM_APP + 10,
     WM_UPDATE_RESULT = WM_APP + 11,
+    WM_SHOW_EXISTING = WM_APP + 12,
     TRAY_ID_ENABLED = 2001,
     TRAY_ID_QUIT = 2002,
     TRAY_ID_RECORD = 2003,
@@ -5883,6 +5884,11 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
 
+    case WM_SHOW_EXISTING:
+        ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+        SetForegroundWindow(hwnd);
+        return 0;
+
     case WM_SYSCOMMAND:
         if ((wp & 0xFFF0) == SC_MINIMIZE) {
             ShowWindow(hwnd, SW_HIDE);
@@ -6795,10 +6801,39 @@ static void destroy_tray_state_icons()
     }
 }
 
+// Returns false when another instance is already running in this session.
+// The mutex is held until the process exits.
+static bool claim_single_instance(bool show_existing)
+{
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\LightAPO.SingleInstance");
+    if (!mutex || GetLastError() != ERROR_ALREADY_EXISTS)
+        return true;
+    // The other instance may still be starting or closing, so retry for a moment.
+    for (int i = 0; i < 30; i++) {
+        HWND existing = FindWindowA("LightAPOWindow", nullptr);
+        if (existing) {
+            if (show_existing) {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(existing, &pid);
+                AllowSetForegroundWindow(pid);
+                PostMessageA(existing, WM_SHOW_EXISTING, 0, 0);
+            }
+            break;
+        }
+        DWORD wait = WaitForSingleObject(mutex, 100);
+        if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED)
+            return true;
+    }
+    CloseHandle(mutex);
+    return false;
+}
+
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
 {
     (void)prev;
     bool start_hidden = (cmdline && strstr(cmdline, "--minimized") != nullptr);
+    if (!claim_single_instance(!start_hidden))
+        return 0;
     load_settings();
     rtk_audio_init();
     load_audio_driver_info();
