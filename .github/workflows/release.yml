@@ -1,0 +1,90 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        shell: cmd
+        run: scripts\build.bat
+
+      - name: Test
+        shell: cmd
+        working-directory: build
+        run: |
+          .\test_engine.exe
+          .\test_com.exe
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $header = Get-Content src\common\app_version.h -Raw
+          if ($header -notmatch 'LIGHTAPO_VERSION_ANSI\s+"([^"]+)"') {
+              throw 'Could not read LIGHTAPO_VERSION_ANSI from app_version.h'
+          }
+          $version = $Matches[1]
+          $tag = "${{ github.ref_name }}"
+          if ($tag -ne "v$version") {
+              throw "Tag $tag does not match app_version.h v$version"
+          }
+          $stage = Join-Path $env:RUNNER_TEMP "LightAPO-release-$version"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          foreach ($dir in @('build', 'scripts', 'resources', 'docs\screenshots', 'src')) {
+              New-Item -ItemType Directory -Force -Path (Join-Path $stage $dir) | Out-Null
+          }
+          Copy-Item build\LightAPO-Setup.exe $stage
+          Copy-Item build\LightAPO.exe, build\LightAPO.dll (Join-Path $stage 'build')
+          Copy-Item scripts\* (Join-Path $stage 'scripts')
+          Copy-Item resources\* (Join-Path $stage 'resources') -Recurse
+          Copy-Item docs\screenshots\* (Join-Path $stage 'docs\screenshots')
+          Copy-Item src\* (Join-Path $stage 'src') -Recurse
+          Copy-Item README.md, LICENSE $stage
+          $zip = "LightAPO-v$version-win64.zip"
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
+          Copy-Item build\LightAPO-Setup.exe . -Force
+          $setup = 'LightAPO-Setup.exe'
+          function Get-Sha256([string]$path) {
+              $sha = [System.Security.Cryptography.SHA256]::Create()
+              try {
+                  return ([BitConverter]::ToString($sha.ComputeHash([System.IO.File]::ReadAllBytes($path))) -replace '-', '').ToLowerInvariant()
+              } finally {
+                  $sha.Dispose()
+              }
+          }
+          "$(Get-Sha256 $setup)  $setup" | Set-Content "$setup.sha256" -Encoding ASCII
+          "$(Get-Sha256 $zip)  $zip" | Set-Content "$zip.sha256" -Encoding ASCII
+          "setup=$(Get-Sha256 $setup)"
+          "zip=$(Get-Sha256 $zip)"
+
+      # Requires a code-signing certificate; add a signtool step here once available.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            LightAPO-Setup.exe
+            LightAPO-v*-win64.zip
+
+      - name: Create GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "${{ github.ref_name }}"
+          $zip = Get-ChildItem 'LightAPO-v*-win64.zip' | Select-Object -First 1 -ExpandProperty Name
+          gh release create $tag LightAPO-Setup.exe LightAPO-Setup.exe.sha256 $zip "$zip.sha256" `
+              --repo "${{ github.repository }}" --title "LightAPO $tag" --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
