@@ -23,6 +23,7 @@ if not defined VCVARS (
 call "%VCVARS%" >nul
 if errorlevel 1 exit /b 1
 if not exist "%ROOT%\build" mkdir "%ROOT%\build"
+if /I "%~1"=="setup" goto setup_only
 pushd "%ROOT%\resources"
 rc /nologo /fo "%ROOT%\build\LightAPO.res" LightAPO.rc
 if errorlevel 1 (popd & exit /b 1)
@@ -37,6 +38,8 @@ if errorlevel 1 (popd & exit /b 1)
 cl /nologo /O2 /Zi /EHsc /W3 /MT /D_CRT_SECURE_NO_WARNINGS /I..\src\common /Fe:test_com.exe ..\src\tests\test_com.cpp /link /DEBUG /SUBSYSTEM:CONSOLE /MACHINE:X64 /NODEFAULTLIB:atls.lib audiomediatypecrt.lib ole32.lib user32.lib
 if errorlevel 1 (popd & exit /b 1)
 popd
+
+:setup_only
 pushd "%ROOT%"
 rc /nologo /fo "%ROOT%\build\LightAPO-Setup.res" "src\setup\setup.rc"
 if errorlevel 1 (popd & exit /b 1)
