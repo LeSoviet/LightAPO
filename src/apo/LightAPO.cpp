@@ -23,6 +23,11 @@ static const GUID kLightEqApoClsid = {
     0x71D47AA9, 0xD7AF, 0x41F5, { 0xAE, 0x25, 0x1C, 0x07, 0x9D, 0xF0, 0xE3, 0x3A }
 };
 
+// PKEY_AudioEndpoint_GUID
+static const PROPERTYKEY kPkeyAudioEndpointGuid = {
+    { 0x1da5d803, 0xd492, 0x4edd, { 0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e } }, 4
+};
+
 class INonDelegatingUnknown {
 public:
     virtual HRESULT __stdcall NonDelegatingQueryInterface(const IID& iid, void** ppv) = 0;
@@ -118,6 +123,7 @@ private:
     HANDLE flat_file_;
     HANDLE flat_map_;
     LightEqFlatShared* flat_;
+    std::wstring flat_path_;
     std::atomic<bool> flat_dirty_;
 
     FILETIME last_write_;
@@ -185,7 +191,9 @@ LightEqAPO::~LightEqAPO()
 void LightEqAPO::open_flat()
 {
     close_flat();
-    flat_file_ = CreateFileW(lighteq_flat_path(),
+    const std::wstring path = flat_path_.empty()
+        ? std::wstring(lighteq_flat_path()) : flat_path_;
+    flat_file_ = CreateFileW(path.c_str(),
                              GENERIC_READ | GENERIC_WRITE,
                              FILE_SHARE_READ | FILE_SHARE_WRITE,
                              nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -214,8 +222,6 @@ void LightEqAPO::open_flat()
         InterlockedExchange(&flat_->channels, 2);
         InterlockedExchange(&flat_->sequence, 0);
         InterlockedExchange(&flat_->update_tick, 0);
-        InterlockedExchange(&flat_->write_lock, 0);
-        InterlockedExchange(&flat_->ref_count, 0);
         InterlockedExchange(&flat_->recorder_tick, 0);
         memset(flat_->samples, 0, sizeof(flat_->samples));
         InterlockedExchange(&flat_->magic, LIGHTEQ_FLAT_MAGIC);
@@ -225,7 +231,6 @@ void LightEqAPO::open_flat()
     clear_flat_if_idle();
     InterlockedExchange(&flat_->sample_rate, (LONG)sample_rate_);
     InterlockedExchange(&flat_->channels, 2);
-    InterlockedIncrement(&flat_->ref_count);
     InterlockedExchange(&flat_->active, 1);
 }
 
@@ -233,12 +238,8 @@ void LightEqAPO::close_flat()
 {
     if (flat_) {
         clear_flat_if_idle();
-        LONG ref = InterlockedDecrement(&flat_->ref_count);
-        if (ref <= 0) {
-            InterlockedExchange(&flat_->ref_count, 0);
-            InterlockedExchange(&flat_->active, 0);
-            InterlockedExchange(&flat_->update_tick, (LONG)GetTickCount());
-        }
+        InterlockedExchange(&flat_->active, 0);
+        InterlockedExchange(&flat_->update_tick, (LONG)GetTickCount());
         UnmapViewOfFile(flat_);
         flat_ = nullptr;
     }
@@ -264,8 +265,6 @@ void LightEqAPO::publish_flat(const float* frames, UINT32 frame_count, UINT32 ch
 {
     if (!flat_ || frame_count == 0 || ch == 0 || !leqf_recording(flat_))
         return;
-    if (InterlockedCompareExchange(&flat_->write_lock, 1, 0) != 0)
-        return;
     LONG seq = flat_->sequence;
     UINT32 start = (UINT32)seq % (UINT32)LIGHTEQ_FLAT_RING_FRAMES;
     for (UINT32 i = 0; i < frame_count; i++) {
@@ -283,7 +282,6 @@ void LightEqAPO::publish_flat(const float* frames, UINT32 frame_count, UINT32 ch
     MemoryBarrier();
     InterlockedExchange(&flat_->sequence, seq + (LONG)frame_count);
     InterlockedExchange(&flat_->update_tick, (LONG)GetTickCount());
-    InterlockedExchange(&flat_->write_lock, 0);
 }
 
 void LightEqAPO::open_meter()
@@ -481,13 +479,26 @@ HRESULT LightEqAPO::Initialize(UINT32 cbDataSize, BYTE* pbyData)
     drain_engines();
     have_file_stamp_ = false;
 
+    flat_path_.clear();
     if (cbDataSize >= sizeof(APOInitSystemEffects)) {
+        const APOInitSystemEffects* se =
+            reinterpret_cast<const APOInitSystemEffects*>(pbyData);
+        if (se->pAPOEndpointProperties) {
+            PROPVARIANT pv;
+            memset(&pv, 0, sizeof(pv));
+            if (SUCCEEDED(se->pAPOEndpointProperties->GetValue(kPkeyAudioEndpointGuid, &pv)) &&
+                pv.vt == VT_LPWSTR && pv.pwszVal)
+                flat_path_ = lighteq_flat_path_for_endpoint(pv.pwszVal);
+            PropVariantClear(&pv);
+        }
         HRESULT hr = CBaseAudioProcessingObject::Initialize(cbDataSize, pbyData);
         if (FAILED(hr))
             return hr;
     } else {
         m_bIsInitialized = true;
     }
+    if (flat_path_.empty())
+        flat_path_ = lighteq_flat_path();
     return S_OK;
 }
 

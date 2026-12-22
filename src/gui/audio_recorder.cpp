@@ -10,6 +10,7 @@
 #include <mfreadwrite.h>
 #include <mferror.h>
 #include <shlobj.h>
+#include <propsys.h>
 
 #include <algorithm>
 #include <atomic>
@@ -24,6 +25,36 @@
 #include "audio_recorder.h"
 #include "config_format.h"
 #include "meter_shared.h"
+
+// PKEY_AudioEndpoint_GUID
+static const PROPERTYKEY kPkeyAudioEndpointGuid = {
+    { 0x1da5d803, 0xd492, 0x4edd, { 0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e } }, 4
+};
+
+static std::wstring default_output_flat_path()
+{
+    IMMDeviceEnumerator* en = nullptr;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                IID_PPV_ARGS(&en))) || !en)
+        return std::wstring();
+    std::wstring result;
+    IMMDevice* dev = nullptr;
+    if (SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, eConsole, &dev)) && dev) {
+        IPropertyStore* store = nullptr;
+        if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &store)) && store) {
+            PROPVARIANT pv;
+            memset(&pv, 0, sizeof(pv));
+            if (SUCCEEDED(store->GetValue(kPkeyAudioEndpointGuid, &pv)) &&
+                pv.vt == VT_LPWSTR && pv.pwszVal)
+                result = lighteq_flat_path_for_endpoint(pv.pwszVal);
+            PropVariantClear(&pv);
+            store->Release();
+        }
+        dev->Release();
+    }
+    en->Release();
+    return result;
+}
 
 static const int kOutRate = 44100;
 static const int kBars = 64;
@@ -348,9 +379,16 @@ struct FlatTap {
     bool open()
     {
         close();
-        file = CreateFileW(lighteq_flat_path(), GENERIC_READ | GENERIC_WRITE,
+        std::wstring path = default_output_flat_path();
+        if (path.empty())
+            path = lighteq_flat_path();
+        file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE && path != lighteq_flat_path())
+            file = CreateFileW(lighteq_flat_path(), GENERIC_READ | GENERIC_WRITE,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE)
             return false;
         LARGE_INTEGER size = {};
@@ -550,6 +588,7 @@ static void record_thread(int source)
         float stereo_gain = start_auto ? 1.0f : g_manual_stereo_gain.load();
         float mic_env = 0.0f, stereo_env = 0.0f;
         bool write_failed = false;
+        ULONGLONG flat_last_seq_tick = GetTickCount64();
 
         while (!g_stop.load()) {
             if (g_paused.load()) {
@@ -579,15 +618,27 @@ static void record_thread(int source)
             HRESULT poll_hr = S_OK;
             if (use_mic)
                 poll_hr = mic.poll(mic_buf);
+            bool flat_advanced = false;
             if (SUCCEEDED(poll_hr) && use_stereo) {
                 if (use_flat)
-                    flat.poll(stereo_buf);
+                    flat_advanced = flat.poll(stereo_buf);
                 else
                     poll_hr = stereo.poll(stereo_buf);
             }
             if (FAILED(poll_hr)) {
                 set_error("Audio device disconnected");
                 break;
+            }
+            if (use_flat && flat_advanced)
+                flat_last_seq_tick = GetTickCount64();
+            if (use_flat && GetTickCount64() - flat_last_seq_tick > 1500) {
+                std::string fallback_err;
+                if (stereo.open(true, &fallback_err)) {
+                    use_flat = false;
+                    flat.close();
+                } else {
+                    flat_last_seq_tick = GetTickCount64();
+                }
             }
 
             size_t fm = mic_buf.size() / 2;

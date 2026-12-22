@@ -17,7 +17,9 @@ struct LightEqMeterShared {
 };
 
 static const LONG LIGHTEQ_METER_MAGIC = 0x4C45514D; // 'LEQM'
-static const LONG LIGHTEQ_FLAT_MAGIC = 0x4C454632; // 'LEF2' (added recorder_tick)
+// Bump the magic when the shared layout changes so old files are reinitialized.
+// One ring per endpoint; no persistent write lock or reference count.
+static const LONG LIGHTEQ_FLAT_MAGIC = 0x4C454633; // 'LEF3'
 static const int LIGHTEQ_FLAT_RING_FRAMES = 240000; // 5 s at 48 kHz
 static const DWORD LIGHTEQ_FLAT_HEARTBEAT_MS = 2000;
 
@@ -28,8 +30,6 @@ struct LightEqFlatShared {
     volatile LONG channels;
     volatile LONG sequence;
     volatile LONG update_tick;
-    volatile LONG write_lock;
-    volatile LONG ref_count;
     volatile LONG recorder_tick; // recorder heartbeat, 0 = not recording
     float samples[LIGHTEQ_FLAT_RING_FRAMES * 2];
 };
