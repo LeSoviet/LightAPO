@@ -2,6 +2,11 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - v1.2.21 release
+
+- Release `v1.2.21` via the `Release` CI workflow. Docs/rules follow-up: interaction-direction guidance in `AGENTS.md`/skills and this memory; binaries retain the v1.2.20 feature set with the version stamp updated.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine` and `test_com` exit 0, local install hash matches build.
+
 ## 2026-12-22 - interaction direction rule
 
 - Added the interaction-direction rule (wheel up = increase value / scroll toward top; drag up/right = increase; scrollbar thumb moves with offset) to `AGENTS.md` and `skills\lightapo-engineering\SKILL.md`.
