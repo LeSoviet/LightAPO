@@ -77,40 +77,9 @@ static bool load_bundled_profile_data(const std::string& name, std::string* out)
     return true;
 }
 
-static std::string normalize_profile_text(std::string s)
-{
-    std::string out;
-    out.reserve(s.size());
-    for (char c : s) {
-        if (c != '\r')
-            out.push_back(c);
-    }
-    while (!out.empty() && (out.back() == '\n' || out.back() == ' ' || out.back() == '\t'))
-        out.pop_back();
-    return out;
-}
-
 static bool profile_is_user(const std::string& name)
 {
-    int id = bundled_profile_id(name);
-    if (!id)
-        return true;
-    std::string bundled;
-    if (!load_bundled_profile_data(name, &bundled))
-        return false;
-    wchar_t path[MAX_PATH];
-    if (!profile_path_for(name, path))
-        return true;
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, path, L"rb") != 0 || !f)
-        return false;
-    std::string data;
-    char buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
-        data.append(buf, n);
-    fclose(f);
-    return normalize_profile_text(data) != normalize_profile_text(bundled);
+    return bundled_profile_id(name) == 0;
 }
 
 static bool write_bundled_profile(const std::string& name)
