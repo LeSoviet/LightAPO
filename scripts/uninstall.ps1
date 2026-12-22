@@ -1,3 +1,5 @@
+param([switch]$RemoveData)
+
 $ErrorActionPreference = "Stop"
 
 $InstallDir = Join-Path $env:ProgramFiles "LightAPO"
@@ -55,48 +57,101 @@ function Remove-RegistryValue([string]$subKey, [string]$name) {
     }
 }
 
+# Deletes a file or folder. A junction or symbolic link is removed without following it.
+function Remove-Tree([string]$path) {
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    $isLink = ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0
+    if (-not $item.PSIsContainer) {
+        if (-not $isLink) { $item.Attributes = [System.IO.FileAttributes]::Normal }
+        [System.IO.File]::Delete($path)
+        return
+    }
+    if (-not $isLink) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $path -Force)) { Remove-Tree $child.FullName }
+    }
+    [System.IO.Directory]::Delete($path)
+}
+
+# The audio service can hold the DLL for a moment after it stops.
+function Remove-TreeWithRetry([string]$path) {
+    for ($try = 1; ; $try++) {
+        try {
+            Remove-Tree $path
+            return
+        } catch {
+            if ($try -ge 20) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
+
+# backup.json is in a folder any user can write, so only identifiers are accepted from it.
+function Test-GuidText($text) {
+    return [string]$text -match '^\{[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$'
+}
+
 $backupPath = Join-Path $DataDir "backup.json"
 if (-not (Test-Path -LiteralPath $backupPath)) {
     $legacyBackup = Join-Path $LegacyDataDir "backup.json"
     if (Test-Path -LiteralPath $legacyBackup) { $backupPath = $legacyBackup }
 }
+$renderRoot = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render"
+$backup = $null
 if (Test-Path $backupPath) {
-    $backup = Get-Content $backupPath -Raw | ConvertFrom-Json
-    $renderRoot = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render"
+    try {
+        $backup = Get-Content $backupPath -Raw | ConvertFrom-Json
+    } catch {
+        Write-Output "backup.json is damaged; endpoints will only be detached."
+    }
+}
+if ($backup) {
     foreach ($p in $backup.PSObject.Properties) {
         $guid = $p.Name
-        $fxPath = Join-Path $renderRoot "$guid\FxProperties"
-        if (-not (Test-Path $fxPath)) { continue }
-        $entry = $p.Value
-        $fxSubKey = "SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$guid\FxProperties"
-        $restore5 = if ($entry.value5 -ieq $EqPreClsid) { $FallbackChild } else { $entry.value5 }
-        $restore7 = if (($entry.value7 -ieq $EqPostClsid) -or ($entry.value7 -ieq $ApoClsid)) { $null } else { $entry.value7 }
-        if ($restore5) {
-            Set-RegistryValue $fxSubKey $SfxName ([string]$restore5) ([Microsoft.Win32.RegistryValueKind]::String)
-        }
-        if ($restore7) {
-            Set-RegistryValue $fxSubKey $EfxName ([string]$restore7) ([Microsoft.Win32.RegistryValueKind]::String)
-        } else {
-            Remove-RegistryValue $fxSubKey $EfxName
-        }
-        # Backups from older versions have no efxModesHad; leave the value untouched.
-        if ($entry.PSObject.Properties.Name -contains "efxModesHad") {
-            if ($entry.efxModesHad) {
-                $modesKind = [Microsoft.Win32.RegistryValueKind]$entry.efxModesKind
-                $modesValue = [string]@($entry.efxModes)[0]
-                if ($modesKind -eq "MultiString") { $modesValue = [string[]]@($entry.efxModes) }
-                Set-RegistryValue $fxSubKey $EfxModesName $modesValue $modesKind
-            } else {
-                Remove-RegistryValue $fxSubKey $EfxModesName
+        if (-not (Test-GuidText $guid)) { continue }
+        try {
+            $fxPath = Join-Path $renderRoot "$guid\FxProperties"
+            if (-not (Test-Path $fxPath)) { continue }
+            $entry = $p.Value
+            $fxSubKey = "SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$guid\FxProperties"
+            $restore5 = if ($entry.value5 -ieq $EqPreClsid) { $FallbackChild } else { $entry.value5 }
+            $restore7 = if (($entry.value7 -ieq $EqPostClsid) -or ($entry.value7 -ieq $ApoClsid)) { $null } else { $entry.value7 }
+            if (Test-GuidText $restore5) {
+                Set-RegistryValue $fxSubKey $SfxName ([string]$restore5) ([Microsoft.Win32.RegistryValueKind]::String)
             }
+            if (Test-GuidText $restore7) {
+                Set-RegistryValue $fxSubKey $EfxName ([string]$restore7) ([Microsoft.Win32.RegistryValueKind]::String)
+            } else {
+                Remove-RegistryValue $fxSubKey $EfxName
+            }
+            # Backups from older versions have no efxModesHad; leave the value untouched.
+            if ($entry.PSObject.Properties.Name -contains "efxModesHad") {
+                if ($entry.efxModesHad) {
+                    $modesKind = [Microsoft.Win32.RegistryValueKind]$entry.efxModesKind
+                    $modesValue = [string]@($entry.efxModes)[0]
+                    if ($modesKind -eq "MultiString") { $modesValue = [string[]]@($entry.efxModes) }
+                    Set-RegistryValue $fxSubKey $EfxModesName $modesValue $modesKind
+                } else {
+                    Remove-RegistryValue $fxSubKey $EfxModesName
+                }
+            }
+            if ($entry.disableSysFxHad) {
+                Set-RegistryValue $fxSubKey $DisableSysFxName ([int]$entry.disableSysFx) ([Microsoft.Win32.RegistryValueKind]::DWord)
+            }
+            Write-Output "Restored endpoint $guid"
+        } catch {
+            Write-Output "Endpoint $guid could not be fully restored: $($_.Exception.Message)"
         }
-        if ($entry.disableSysFxHad) {
-            Set-RegistryValue $fxSubKey $DisableSysFxName ([int]$entry.disableSysFx) ([Microsoft.Win32.RegistryValueKind]::DWord)
-        }
-        Write-Output "Restored endpoint $guid"
     }
-} else {
-    Write-Output "No backup.json found; skipping endpoint restoration."
+}
+# Endpoints missing from the backup must not keep pointing to a component that is going away.
+foreach ($ep in @(Get-ChildItem $renderRoot -ErrorAction SilentlyContinue)) {
+    $guid = $ep.PSChildName
+    $fx = Get-Item (Join-Path $ep.PSPath "FxProperties") -ErrorAction SilentlyContinue
+    if ($fx -and ([string]$fx.GetValue($EfxName) -ieq $ApoClsid)) {
+        Remove-RegistryValue "SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$guid\FxProperties" $EfxName
+        Write-Output "Detached endpoint $guid"
+    }
 }
 
 $audioWasRunning = (Get-Service -Name Audiosrv).Status -eq "Running"
@@ -111,19 +166,44 @@ if ($desktop) {
     $linkPath = Join-Path $desktop "LightAPO.lnk"
     if (Test-Path $linkPath) { Remove-Item $linkPath -Force }
 }
-Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "LightAPO" -ErrorAction SilentlyContinue
+
+# Settings of every signed-in user, because the administrator may be a different account.
+$users = [Microsoft.Win32.Registry]::Users
+$mpoByApp = $false
+foreach ($sid in @($users.GetSubKeyNames() | Where-Object { $_ -match '^S-1-(5-21|12-1)-[\d-]+$' })) {
+    $appKey = $users.OpenSubKey("$sid\Software\LightAPO")
+    if ($appKey) {
+        if ($appKey.GetValue("MpoDisabledByApp") -eq 1) { $mpoByApp = $true }
+        $appKey.Close()
+        $users.DeleteSubKeyTree("$sid\Software\LightAPO", $false)
+    }
+    $runKey = $users.OpenSubKey("$sid\Software\Microsoft\Windows\CurrentVersion\Run", $true)
+    if ($runKey) {
+        $runKey.DeleteValue("LightAPO", $false)
+        $runKey.Close()
+    }
+}
+$dwmKey = "HKLM:\SOFTWARE\Microsoft\Windows\Dwm"
+if ($mpoByApp -and (Get-ItemProperty $dwmKey -ErrorAction SilentlyContinue).OverlayTestMode -eq 5) {
+    Remove-ItemProperty $dwmKey -Name OverlayTestMode
+    Write-Output "MPO restored; it applies after restarting Windows."
+}
+
+Remove-TreeWithRetry $InstallDir
+if ($RemoveData) {
+    Remove-TreeWithRetry $DataDir
+    Remove-TreeWithRetry $LegacyDataDir
+} else {
+    # Keep presets, history and settings. flat*.bin files hold captured audio.
+    foreach ($dir in @($DataDir, $LegacyDataDir)) {
+        foreach ($pattern in @("flat*.bin", "meter.bin", "*.log", "*.log.old", "*.tmp", "backup.json")) {
+            Get-ChildItem -LiteralPath $dir -Filter $pattern -Force -ErrorAction SilentlyContinue |
+                ForEach-Object { Remove-Tree $_.FullName }
+        }
+    }
+}
+Remove-Tree (Join-Path $env:SystemRoot "Logs\LightAPO-install.log")
 $uninstallKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LightAPO"
-if (Test-Path $uninstallKey) { Remove-Item $uninstallKey -Recurse -Force -ErrorAction SilentlyContinue }
-foreach ($file in @("LightAPO.exe", "LightAPO.dll", "Uninstall.exe")) {
-    $path = Join-Path $InstallDir $file
-    if (Test-Path $path) { Remove-Item $path -Force -ErrorAction SilentlyContinue }
-}
-if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force -ErrorAction SilentlyContinue }
-# flat*.bin files hold captured audio; config and presets are kept.
-foreach ($dir in @($DataDir, $LegacyDataDir)) {
-    Remove-Item -LiteralPath (Join-Path $dir "flat.bin") -Force -ErrorAction SilentlyContinue
-    Get-ChildItem -LiteralPath $dir -Filter "flat-*.bin" -Force -ErrorAction SilentlyContinue |
-        Remove-Item -Force -ErrorAction SilentlyContinue
-}
-Restart-Service -Name Audiosrv -Force
+if (Test-Path $uninstallKey) { Remove-Item $uninstallKey -Recurse -Force }
+if ($audioWasRunning) { Start-Service -Name Audiosrv }
 Write-Output "Uninstalled LightAPO APO. Audio service restarted."

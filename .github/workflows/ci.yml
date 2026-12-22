@@ -20,3 +20,12 @@ jobs:
         working-directory: build
         shell: cmd
         run: .\test_com.exe
+      - name: Run uninstaller helper tests
+        shell: powershell
+        run: .\src\tests\test_uninstaller.ps1
+      - name: Install, uninstall and check that nothing is left
+        shell: powershell
+        run: |
+          Set-Service Audiosrv -StartupType Automatic
+          Start-Service Audiosrv
+          .\src\tests\test_setup.ps1
