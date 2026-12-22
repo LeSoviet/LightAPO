@@ -29,6 +29,9 @@ description: Work safely on LightAPO's APO DSP, Win32 GUI, recorder pipeline, Re
 - Use existing helpers and theme fields; never hardcode colors unless matching an existing state pattern.
 - When adding a clickable area, update all five places: paint/hover, `hit_test_and_begin_drag` or view mouse-down, `WM_MOUSEMOVE`, `WM_LBUTTONUP`, `WM_MOUSELEAVE`/`WM_CAPTURECHANGED` resets.
 - Keep text labels short and English; avoid literal tutorial text in footers.
+- Spacing: use the 4/8/12/16 px scale; >= 8 px between controls/buttons and between lists and scrollbars (center scrollbars in their gutter); never crowd card edges.
+- Text hierarchy: title (semibold largest, primary) > subtitle (small regular, secondary) > column/section headers (semibold, secondary/uppercase) > body/values (regular body, primary) > hints/metadata (small regular, secondary) > status feedback (small semibold, accent). Never render title, description, section header and status in the same style/color.
+- Always inspect a screenshot of the changed window for spacing and text hierarchy before finishing.
 - Presets window reads `g_profiles`/`g_profile`, reloads history via `list_history_files`, and reuses existing `action_*` functions.
 - Recordings window uses per-row action hit-testing (Copy then Play/Stop), draggable scrollbar, wheel scrolling and `MCI` playback; timer `1` resets Play/Stop when playback ends.
 

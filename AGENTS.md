@@ -63,8 +63,20 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 - Preserve theme colors, hover/pressed states and live-state reads (never cache toggle state without reading system state).
 - Header order: profile button, Save icon, Ignore icon, Settings, power-icon Bypass. Bypass/EQ: green = on, neutral = off. CLIP: green = auto-clip on, neutral = off, red only while clipping.
 - Tray icon states: green = EQ on, grayscale = EQ off, red dot overlay = recording (combined states supported).
-- Tray menu: Open LightAPO, EQ Enabled, Auto clip, Presets submenu, Recorder submenu (Record/Stop, Pause/Resume, Auto-level, Source, Recent recordings), Settings, Quit.
+- Tray menu: Open LightAPO, EQ Enabled, Auto clip, Presets submenu, Recorder submenu (Record/Stop, Pause/Resume, Auto-level, Source, Recent recordings), Settings, Quit. Tray left click shows a Windows notification with EQ On/Off and the active preset; right click opens the menu.
 - Do not add literal tutorial text where concise labels suffice; keep status feedback contextual.
+
+### UI Spacing and Text Hierarchy (required for every UI change)
+
+- **Spacing scale**: use 4/8/12/16 logical px steps. Card padding 12-16 px; 8 px gap between cards; at least 8 px between controls or buttons; at least 8 px between a list/card and its scrollbar on both sides (center scrollbars in their gutter). Never leave a control closer than 8 px to a card edge, another control, or the window edge.
+- **Text hierarchy (never flat)**: every screen must visually distinguish these levels with font size, weight, and color:
+  1. Page title - largest semibold font, primary text color.
+  2. Subtitle / description - small regular font, secondary text color, directly under the title.
+  3. Column / section headers - semibold font (uppercase eyebrow for list sections), secondary text color.
+  4. Body, controls and values - regular body font, primary text color.
+  5. Hints, empty states and metadata - small regular font, secondary text color.
+  6. Feedback / status - small semibold font, accent color (or primary when transient), never the same style as a hint.
+- Before finishing any UI change, capture and inspect a screenshot: check grid alignment, >= 8 px gutters, and that description, section headers, bodies, hints and status are distinguishable at a glance.
 
 ## Installer and Data Rules
 

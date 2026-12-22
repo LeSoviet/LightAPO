@@ -1,39 +1,58 @@
 # LightAPO
 
-A lightweight native Windows audio toolkit that replaces **Equalizer APO + Peace + Realtek Audio Console + Free PC Audio Recorder** in one app: 31-band EQ, presets, Realtek controls and a flat MP3 recorder with tray integration.
+Native Windows audio toolkit for sound control: 31-band graphic EQ, presets, per-app mixer, output limiter, flat MP3 recorder and Realtek controls in one lightweight Win32 app.
 
 ## Demo
 
 ![LightAPO demo](docs/screenshots/demo.gif)
 
-## Download
-
-Download `LightAPO-Setup.exe` from [Releases](https://github.com/LeSoviet/LightAPO/releases/latest), run it and accept the UAC prompt. It installs to `%ProgramFiles%\LightAPO`, creates a desktop shortcut and adds an **Installed apps** entry. Data is stored in `%ProgramData%\LightAPO` (legacy `%ProgramData%\LightEQ` is migrated automatically).
-
-Manual package: `LightAPO-v*-win64.zip` (setup, binaries, scripts, resources, screenshots, source).
-
 ## Features
 
-- **EQ**: 31-band graphic EQ, preamp, bass gain/frequency, live peak meter, history.
-- **Presets**: dedicated window to apply, save, save as, rename, delete and restore snapshots; standard and tuned presets.
-- **Bypass & Clip**: power-icon bypass for instant A/B; auto-clip guard that lowers preamp while clipping.
-- **Mixer**: per-app volume, pan, mute and solo (Ctrl+click for several apps), plus a soft output limiter with adjustable ceiling, lookahead and release (off by default).
-- **Recorder**: Microphone / Stereo mix / Both, flat stereo capture before EQ, Pause/Resume, auto-level or manual Mic/Stereo sliders, L/R meter, automatic MP3 save to `Music\LightAPO Recordings`.
-- **Recordings**: recent files window with Play/Stop playback, Copy to clipboard (`Ctrl+V` in Discord/WhatsApp/Explorer) and scrollbar.
-- **Tray**: Open app, EQ, Auto clip, Presets manager, Recorder submenu (Record/Stop, Pause/Resume, source, auto-level, recent recordings), Settings and Quit; record stop auto-copies the MP3 and shows a native notification; icon reflects EQ on/off and recording state.
-- **Realtek**: front panel popup, mic volume/mute/boost/NS/AEC/format, jack retasking and recording mode.
-- **Settings**: startup, minimize to tray, always on top, remember position, MPO toggle.
-- **UI**: Windows 11-style light/dark, per-monitor DPI aware, native C++/Win32.
+### EQ and output
+- 31-band graphic EQ with preamp and low-shelf bass control.
+- Live peak meter, power-icon bypass and automatic clip guard.
+- Built-in and custom presets with snapshot history.
+
+### Mixer
+- Per-app volume, pan, mute and solo on the default output.
+- Master soft limiter (off by default): ceiling, 1.5/3/6 ms lookahead and automatic or manual release.
+
+### Recorder
+- Sources: microphone, stereo mix or both.
+- Flat stereo capture taken before the EQ, with pause/resume and MP3 output to `Music\LightAPO Recordings`.
+- Auto-level or manual microphone/stereo levels, L/R meter and a recent recordings window with play/stop and copy to clipboard.
+
+### Realtek
+- Microphone volume, mute, boost, noise suppression, echo cancellation and format.
+- Front-panel popup, jack retasking and recording-device mode. Requires a compatible Realtek driver.
+
+### Desktop integration
+- Light and dark Windows 11-style UI, per-monitor DPI aware.
+- Tray icon and menu for EQ, presets, recorder, limiter, mixer, settings and updates; left-clicking the tray icon shows EQ state and the active preset in a notification.
+- Settings: start with Windows, start minimized, always on top, remember window position and MPO toggle.
+- More page: update check (GitHub Releases, at most once per day) and diagnostics report.
+
+## Download
+
+Download `LightAPO-Setup.exe` from [Releases](https://github.com/LeSoviet/LightAPO/releases/latest) and run it. UAC is required; LightAPO opens automatically after installation.
+
+- Installs to `%ProgramFiles%\LightAPO` with a desktop shortcut and an **Installed apps** entry.
+- Data is stored in `%ProgramData%\LightAPO`; legacy `%ProgramData%\LightEQ` is migrated automatically.
+- The manual package `LightAPO-v*-win64.zip` contains the setup, binaries, scripts, resources, screenshots and source.
 
 ## Installation
 
-- **Install**: run `LightAPO-Setup.exe` (admin). Upgrades preserve data.
-- **Manual install**: elevated PowerShell: `.\scripts\install.ps1`.
-- **Uninstall**: Settings > Apps, `%ProgramFiles%\LightAPO\Uninstall.exe --uninstall`, or `.\scripts\uninstall.ps1`.
+| Action | How |
+| --- | --- |
+| Install or upgrade | Run `LightAPO-Setup.exe` |
+| Manual install (elevated) | `.\scripts\install.ps1` |
+| Uninstall | Settings > Apps, or `.\scripts\uninstall.ps1` |
 
 ## Requirements
 
-Windows 10/11 x64. Admin/UAC required for install/uninstall. Compatible Realtek driver required for Microphone and Connectors pages. MPO toggle requires admin and a reboot.
+- Windows 10 or 11 x64.
+- Administrator rights for installation/uninstall and the MPO toggle (reboot required); the app itself runs without elevation.
+- Compatible Realtek audio driver for the Microphone and Connectors pages.
 
 ## Screenshots
 
@@ -41,13 +60,13 @@ Windows 10/11 x64. Admin/UAC required for install/uninstall. Compatible Realtek 
 
 ![LightAPO settings, microphone and connectors pages](docs/screenshots/collage-pages.png)
 
-## Build
+## Building
 
-Visual Studio with **Desktop development with C++** (x64). Version is defined in `src\common\app_version.h`.
+Visual Studio with **Desktop development with C++** (x64). The version is defined in `src\common\app_version.h`.
 
-- `.\scripts\build.bat` builds `build\LightAPO.dll`, `LightAPO.exe`, `LightAPO-Setup.exe`, test binaries.
-- `.\scripts\release-local.ps1 -BackupDir <dir>` builds, runs tests, packages the release zip, updates the backup and installs the same build locally (accept UAC). Add `-NoInstall` to skip local install.
-- Releases are built and published by the `Release` GitHub Actions workflow. Optional Authenticode signing: set repository secrets `WINDOWS_PFX_BASE64` (base64 PFX) and `WINDOWS_PFX_PASSWORD`; when present, the workflow signs `LightAPO.exe`/`LightAPO.dll`, rebuilds `LightAPO-Setup.exe` with the signed binaries, signs the setup, then packages, attests and publishes.
+- `.\scripts\build.bat` builds `LightAPO.dll`, `LightAPO.exe`, `LightAPO-Setup.exe` and the test binaries.
+- `.\scripts\release-local.ps1 -BackupDir <dir>` builds, runs tests, packages the release zip, writes SHA-256 files and installs the build locally (add `-NoInstall` to skip the install).
+- Pushing a `v*` tag runs the `Release` workflow: build, tests, packaging, build provenance attestation and GitHub release. Optional Authenticode signing uses the `WINDOWS_PFX_BASE64` and `WINDOWS_PFX_PASSWORD` repository secrets.
 
 ## License
 
