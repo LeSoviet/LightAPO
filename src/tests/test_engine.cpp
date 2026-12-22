@@ -8,6 +8,7 @@
 #include "apo_engine.h"
 #include "config_format.h"
 #include "preset_utils.h"
+#include "presets_logic.h"
 #include "update_check.h"
 #include "mixer_logic.h"
 
@@ -428,11 +429,82 @@ static void run_mixer_checks()
     check(!s.should_mute(L"b"), "closing the soloed app ends the solo", 0.0);
 }
 
+static void run_presets_checks()
+{
+    check(preset_close_hit(596, 14) && preset_close_hit(660, 44) && !preset_close_hit(595, 14) &&
+          !preset_close_hit(660, 45), "preset close button hit area", 0.0);
+    check(preset_btn_at(20, 482) == PA_SAVE && preset_btn_at(104, 514) == PA_SAVE &&
+          preset_btn_at(105, 514) == 0 && preset_btn_at(112, 482) == PA_SAVE_AS &&
+          preset_btn_at(230, 482) == PA_RENAME && preset_btn_at(422, 514) == PA_DELETE &&
+          preset_btn_at(430, 490) == 0, "preset action buttons hit area", 0.0);
+    check(preset_btn_disabled("Default", PA_RENAME) && preset_btn_disabled("Default", PA_DELETE) &&
+          !preset_btn_disabled("Default", PA_SAVE) && !preset_btn_disabled("Rock", PA_RENAME),
+          "preset buttons disabled on Default", 0.0);
+    check(preset_slot_at(20, kPresetListY, kPresetLeftX, kPresetLeftW) == 0 &&
+          preset_slot_at(326, kPresetListY + kPresetRowPitch, kPresetLeftX, kPresetLeftW) == 1 &&
+          preset_slot_at(327, kPresetListY, kPresetLeftX, kPresetLeftW) == -1 &&
+          preset_slot_at(100, kPresetListY + kPresetRowH, kPresetLeftX, kPresetLeftW) == 0 &&
+          preset_slot_at(100, kPresetListY + kPresetRowH + 1, kPresetLeftX, kPresetLeftW) == -1 &&
+          preset_slot_at(100, kPresetListY + 7 * kPresetRowPitch, kPresetLeftX, kPresetLeftW) == 7 &&
+          preset_slot_at(100, kPresetListY + 8 * kPresetRowPitch, kPresetLeftX, kPresetLeftW) == -1,
+          "preset list slots map click rows", 0.0);
+    check(preset_clamp_scroll(20, 99) == 12 && preset_clamp_scroll(20, -3) == 0 &&
+          preset_clamp_scroll(5, 4) == 0 && preset_clamp_scroll(8, 0) == 0,
+          "preset scroll clamps to list bounds", 0.0);
+
+    std::vector<std::string> paths = {
+        "C:\\h\\Rock\\20261222-101010.txt",
+        "C:\\h\\Rock\\20261222-111111.txt",
+        "C:\\h\\Rock\\20261221-090000.txt",
+    };
+    std::vector<PresetHistoryEntry> hist = build_preset_history("Rock", paths);
+    check(hist.size() == 3 && hist[0].path == paths[0] &&
+          hist[0].label == "Rock - 2026-12-22 *1" &&
+          hist[1].label == "Rock - 2026-12-22 *2" &&
+          hist[2].label == "Rock - 2026-12-21",
+          "preset history labels duplicate days", (double)hist.size());
+    std::vector<std::string> many(25);
+    for (int i = 0; i < 25; i++)
+        many[(size_t)i] = "C:\\h\\Rock\\20261222-1010" + std::to_string(i) + ".txt";
+    check(build_preset_history("Rock", many).size() == 20, "preset history caps at 20 entries", 0.0);
+
+    std::vector<std::string> profiles = { "rock", "Default", "Ambient", "bass" };
+    sort_profile_names(profiles);
+    check(profiles.size() == 4 && profiles[0] == "Default" && profiles[1] == "Ambient" &&
+          profiles[2] == "bass" && profiles[3] == "rock",
+          "profile names sort case-insensitively with Default first", 0.0);
+    profiles = { "zeta", "Alpha" };
+    sort_profile_names(profiles);
+    check(profiles.size() == 3 && profiles[0] == "Default" && profiles[1] == "Alpha" &&
+          profiles[2] == "zeta", "missing Default profile is inserted first", 0.0);
+
+    std::vector<std::wstring> names = {
+        L"20261221-090000.txt", L"20261222-101010.txt", L"20261222-111111.txt"
+    };
+    sort_history_file_names(names);
+    check(names[0] == L"20261222-111111.txt" && names[1] == L"20261222-101010.txt" &&
+          names[2] == L"20261221-090000.txt", "history files sort newest first", 0.0);
+
+    std::wstring path;
+    check(!profile_file_path(L"C:\\data\\profiles", L"", &path) &&
+          profile_file_path(L"C:\\data\\profiles", L"Rock", &path) &&
+          path == L"C:\\data\\profiles\\Rock.txt" &&
+          profile_file_path(L"C:\\data\\profiles", L"\u00dc", &path) &&
+          path == L"C:\\data\\profiles\\\u00dc.txt",
+          "profile path resolves name to profiles folder", 0.0);
+    check(history_snapshot_file_name(L"C:\\data\\history\\Rock", 2026, 12, 22, 10, 10, 10, 0) ==
+              L"C:\\data\\history\\Rock\\20261222-101010.txt" &&
+          history_snapshot_file_name(L"C:\\data\\history\\Rock", 2026, 12, 22, 10, 10, 10, 2) ==
+              L"C:\\data\\history\\Rock\\20261222-101010-2.txt",
+          "history snapshot names carry timestamp and collision suffix", 0.0);
+}
+
 int main(int argc, char** argv)
 {
     run_checks();
     run_limiter_checks();
     run_mixer_checks();
+    run_presets_checks();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

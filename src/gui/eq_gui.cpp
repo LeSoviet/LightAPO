@@ -29,6 +29,8 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "mixer_window.h"
 #include "app_version.h"
 #include "preset_utils.h"
+#include "presets_logic.h"
+#include "presets_window.h"
 #include "update_check.h"
 
 #ifdef _MSC_VER
@@ -417,6 +419,7 @@ static bool g_save_pending = false;
 
 static std::vector<std::string> g_profiles;
 static std::string g_profile;
+static std::vector<std::string> g_history_files;
 
 static HICON g_icon_big = nullptr;
 static HICON g_icon_small = nullptr;
@@ -702,7 +705,6 @@ static bool copy_file_to_clipboard(HWND owner, const std::wstring& path);
 static void update_tray_icon(HWND hwnd);
 static void open_mixer(HWND hwnd);
 static void open_recordings_window(HWND owner);
-static void open_presets_window(HWND owner);
 static void maybe_auto_update_check(HWND hwnd);
 static void log_line(const char* fmt, ...);
 static std::string wide_to_utf8(const std::wstring& w);
@@ -770,249 +772,6 @@ static bool save_atomic(const LightEqConfig& cfg)
         return false;
     return MoveFileExW(tmp_path, final_path,
                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-}
-
-static bool profile_path_for(const std::string& name, wchar_t* out)
-{
-    std::wstring wname = utf8_to_wide(name);
-    if (wname.empty())
-        return false;
-    return swprintf_s(out, MAX_PATH, L"%s\\%s.txt", lighteq_profiles_dir(), wname.c_str()) > 0;
-}
-
-static bool profile_exists(const std::string& name)
-{
-    wchar_t path[MAX_PATH];
-    if (!profile_path_for(name, path))
-        return false;
-    return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
-}
-
-static bool load_profile_file(const std::string& name, LightEqConfig* out)
-{
-    wchar_t path[MAX_PATH];
-    if (!profile_path_for(name, path))
-        return false;
-    return load_lighteq_config(path, out);
-}
-
-static bool save_profile_file(const std::string& name, const LightEqConfig& cfg)
-{
-    wchar_t final_path[MAX_PATH];
-    if (!profile_path_for(name, final_path))
-        return false;
-    wchar_t tmp_path[MAX_PATH];
-    wcscpy_s(tmp_path, final_path);
-    wcscat_s(tmp_path, L".tmp");
-    if (!save_lighteq_config(tmp_path, cfg))
-        return false;
-    return MoveFileExW(tmp_path, final_path,
-                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-}
-
-static void save_active_profile_name()
-{
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, lighteq_active_profile_path(), L"wb") == 0 && f) {
-        fwrite(g_profile.c_str(), 1, g_profile.size(), f);
-        fwrite("\n", 1, 1, f);
-        fclose(f);
-    }
-}
-
-static std::string read_active_profile_name()
-{
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, lighteq_active_profile_path(), L"rb") != 0 || !f)
-        return "";
-    char buf[256] = {};
-    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
-    fclose(f);
-    std::string s(buf, n);
-    while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ' || s.back() == '\t'))
-        s.pop_back();
-    size_t start = 0;
-    while (start < s.size() && (s[start] == ' ' || s[start] == '\t'))
-        start++;
-    s = s.substr(start);
-    if (s.empty())
-        return s;
-    // New files are UTF-8; old active_profile.txt files may still be in the ANSI code page.
-    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.c_str(), (int)s.size(), nullptr, 0) > 0)
-        return s;
-    int nw = MultiByteToWideChar(CP_ACP, 0, s.c_str(), (int)s.size(), nullptr, 0);
-    if (nw <= 0)
-        return s;
-    std::wstring ws((size_t)nw, L'\0');
-    MultiByteToWideChar(CP_ACP, 0, s.c_str(), (int)s.size(), &ws[0], nw);
-    return wide_to_utf8(ws);
-}
-
-static void scan_profile_dir()
-{
-    CreateDirectoryW(lighteq_data_dir(), nullptr);
-    CreateDirectoryW(lighteq_profiles_dir(), nullptr);
-    if (!profile_exists("Default"))
-        save_profile_file("Default", default_lighteq_config());
-
-    g_profiles.clear();
-    std::wstring pattern = std::wstring(lighteq_profiles_dir()) + L"\\*.txt";
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-                continue;
-            std::wstring wname = fd.cFileName;
-            if (wname.size() > 4 && _wcsicmp(wname.c_str() + wname.size() - 4, L".txt") == 0) {
-                std::string n = wide_to_utf8(wname);
-                if (n.size() > 4)
-                    g_profiles.push_back(n.substr(0, n.size() - 4));
-            }
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
-    }
-    std::sort(g_profiles.begin(), g_profiles.end(),
-              [](const std::string& a, const std::string& b) { return _stricmp(a.c_str(), b.c_str()) < 0; });
-    auto def_it = std::find(g_profiles.begin(), g_profiles.end(), "Default");
-    if (def_it != g_profiles.end()) {
-        std::rotate(g_profiles.begin(), def_it, def_it + 1);
-    } else {
-        g_profiles.insert(g_profiles.begin(), "Default");
-    }
-}
-
-static void init_profiles()
-{
-    scan_profile_dir();
-    std::string active = read_active_profile_name();
-    if (!active.empty() && profile_exists(active)) {
-        g_profile = active;
-    } else {
-        g_profile = "Default";
-    }
-}
-
-static void select_profile(HWND hwnd, const std::string& name)
-{
-    LightEqConfig cfg;
-    if (!load_profile_file(name, &cfg)) {
-        log_line("profile load failed: %s", name.c_str());
-        set_status("Could not load profile");
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return;
-    }
-    KillTimer(hwnd, TIMER_SAVE);
-    g_save_pending = false;
-    bool was_enabled = g_cfg.enabled;
-    g_cfg = cfg;
-    g_cfg.enabled = was_enabled;
-    g_profile = name;
-    g_unsaved = false;
-    save_active_profile_name();
-    if (write_engine_config()) {
-        char buf[160];
-        snprintf(buf, sizeof(buf), "Profile: %s", name.c_str());
-        set_status(buf);
-    } else {
-        set_status("Could not write config.txt");
-    }
-    InvalidateRect(hwnd, nullptr, FALSE);
-}
-
-static std::vector<std::string> g_history_files;
-
-static void history_dir_w(const std::string& profile, wchar_t* out, int cch)
-{
-    std::wstring wprofile = utf8_to_wide(profile);
-    swprintf_s(out, cch, L"%s\\%s", lighteq_history_dir(), wprofile.c_str());
-}
-
-static void snapshot_profile(const std::string& profile)
-{
-    wchar_t src[MAX_PATH];
-    if (!profile_path_for(profile, src) || GetFileAttributesW(src) == INVALID_FILE_ATTRIBUTES)
-        return;
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, src, L"rb") != 0 || !f)
-        return;
-    std::string data;
-    char buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
-        data.append(buf, n);
-    fclose(f);
-
-    CreateDirectoryW(lighteq_history_dir(), nullptr);
-    wchar_t dir[MAX_PATH];
-    history_dir_w(profile, dir, MAX_PATH);
-    CreateDirectoryW(dir, nullptr);
-
-    SYSTEMTIME st;
-    GetLocalTime(&st);
-    wchar_t base[MAX_PATH];
-    swprintf_s(base, MAX_PATH, L"%s\\%04d%02d%02d-%02d%02d%02d",
-               dir, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    wchar_t dst[MAX_PATH];
-    swprintf_s(dst, MAX_PATH, L"%s.txt", base);
-    for (int i = 1; GetFileAttributesW(dst) != INVALID_FILE_ATTRIBUTES && i < 100; i++)
-        swprintf_s(dst, MAX_PATH, L"%s-%d.txt", base, i);
-
-    FILE* o = nullptr;
-    if (_wfopen_s(&o, dst, L"wb") == 0 && o) {
-        fwrite(data.data(), 1, data.size(), o);
-        fclose(o);
-    }
-}
-
-static void list_history_files(const std::string& profile)
-{
-    g_history_files.clear();
-    wchar_t dir[MAX_PATH];
-    history_dir_w(profile, dir, MAX_PATH);
-    wchar_t pattern[MAX_PATH];
-    swprintf_s(pattern, MAX_PATH, L"%s\\*.txt", dir);
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW(pattern, &fd);
-    if (h == INVALID_HANDLE_VALUE)
-        return;
-    std::vector<std::wstring> names;
-    do {
-        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-            names.push_back(fd.cFileName);
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
-    std::sort(names.begin(), names.end(),
-              [](const std::wstring& a, const std::wstring& b) {
-                  return _wcsicmp(a.c_str(), b.c_str()) > 0;
-              });
-    for (const auto& wn : names) {
-        wchar_t full[MAX_PATH];
-        swprintf_s(full, MAX_PATH, L"%s\\%s", dir, wn.c_str());
-        g_history_files.push_back(wide_to_utf8(full));
-    }
-}
-
-static void apply_history_file(HWND hwnd, const std::string& path)
-{
-    std::wstring wpath = utf8_to_wide(path);
-    LightEqConfig cfg;
-    if (wpath.empty() || !load_lighteq_config(wpath.c_str(), &cfg)) {
-        set_status("Could not load history");
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return;
-    }
-    bool enabled = g_cfg.enabled;
-    g_cfg = cfg;
-    g_cfg.enabled = enabled;
-    g_unsaved = true;
-    KillTimer(hwnd, TIMER_SAVE);
-    g_save_pending = false;
-    if (write_engine_config())
-        set_status("History loaded - Save to keep");
-    else
-        set_status("Could not write config.txt");
-    InvalidateRect(hwnd, nullptr, FALSE);
 }
 
 struct PromptState {
@@ -1536,23 +1295,9 @@ static void show_profile_menu(HWND hwnd)
         if (g_history_files.empty()) {
             AppendMenuA(hist_menu, MF_STRING | MF_GRAYED, 0, "(no history)");
         } else {
-            int max_entries = (int)g_history_files.size();
-            if (max_entries > 20)
-                max_entries = 20;
-            std::string entry_date_key[20];
-            for (int i = 0; i < max_entries; i++)
-                entry_date_key[i] = history_date_key(g_history_files[i]);
-            for (int i = 0; i < max_entries; i++) {
-                int ordinal = 1, same_day = 0;
-                for (int j = 0; j < max_entries; j++) {
-                    if (entry_date_key[j] == entry_date_key[i]) {
-                        same_day++;
-                        if (j < i)
-                            ordinal++;
-                    }
-                }
-                std::string label = history_label(g_profile, entry_date_key[i], ordinal, same_day);
-                std::wstring wlabel = utf8_to_wide(label);
+            std::vector<PresetHistoryEntry> entries = build_preset_history(g_profile, g_history_files);
+            for (int i = 0; i < (int)entries.size(); i++) {
+                std::wstring wlabel = utf8_to_wide(entries[i].label);
                 AppendMenuW(hist_menu, MF_STRING, HISTORY_ID_BASE + i, wlabel.c_str());
             }
         }
@@ -4400,450 +4145,6 @@ static void open_recordings_window(HWND owner)
     SetTimer(dlg, 1, 250, nullptr);
 }
 
-struct PresetHistoryEntry {
-    std::string path;
-    std::string label;
-};
-
-struct PresetsWindowState {
-    HWND hwnd = nullptr;
-    HWND owner = nullptr;
-    int hover_profile = -1;
-    int pressed_profile = -1;
-    int hover_history = -1;
-    int pressed_history = -1;
-    int hover_btn = 0;
-    int pressed_btn = 0;
-    bool close_hover = false;
-    bool close_pressed = false;
-    int profile_scroll = 0;
-    int history_scroll = 0;
-    std::vector<PresetHistoryEntry> history;
-    std::string status;
-};
-
-static PresetsWindowState g_presets;
-static const int kPresetWinW = 680;
-static const int kPresetWinH = 568;
-static const int kPresetListY = 86;
-static const int kPresetLeftX = 20;
-static const int kPresetLeftW = 306;
-static const int kPresetRightX = 354;
-static const int kPresetRightW = 306;
-static const int kPresetRowH = 42;
-static const int kPresetRowPitch = 48;
-static const int kPresetVisibleRows = 8;
-static const int PA_SAVE = 1;
-static const int PA_SAVE_AS = 2;
-static const int PA_RENAME = 3;
-static const int PA_DELETE = 4;
-
-static bool preset_close_hit(int x, int y)
-{
-    return point_in(x, y, 596, 14, 660, 44);
-}
-
-static int preset_btn_at(int x, int y)
-{
-    if (point_in(x, y, 20, 482, 104, 514)) return PA_SAVE;
-    if (point_in(x, y, 112, 482, 222, 514)) return PA_SAVE_AS;
-    if (point_in(x, y, 230, 482, 330, 514)) return PA_RENAME;
-    if (point_in(x, y, 338, 482, 422, 514)) return PA_DELETE;
-    return 0;
-}
-
-static int preset_slot_at(int x, int y, int list_x, int list_w)
-{
-    if (x < list_x || x > list_x + list_w)
-        return -1;
-    if (y < kPresetListY)
-        return -1;
-    int rel = y - kPresetListY;
-    int slot = rel / kPresetRowPitch;
-    int off = rel % kPresetRowPitch;
-    if (slot < 0 || slot >= kPresetVisibleRows || off > kPresetRowH)
-        return -1;
-    return slot;
-}
-
-static void presetwin_clamp_scroll()
-{
-    int max_p = (int)g_profiles.size() - kPresetVisibleRows;
-    if (max_p < 0) max_p = 0;
-    if (g_presets.profile_scroll > max_p) g_presets.profile_scroll = max_p;
-    if (g_presets.profile_scroll < 0) g_presets.profile_scroll = 0;
-    int max_h = (int)g_presets.history.size() - kPresetVisibleRows;
-    if (max_h < 0) max_h = 0;
-    if (g_presets.history_scroll > max_h) g_presets.history_scroll = max_h;
-    if (g_presets.history_scroll < 0) g_presets.history_scroll = 0;
-}
-
-static void presetwin_reload()
-{
-    g_presets.history.clear();
-    list_history_files(g_profile);
-    int max_entries = (int)g_history_files.size();
-    if (max_entries > 20)
-        max_entries = 20;
-    std::vector<std::string> keys((size_t)max_entries);
-    for (int i = 0; i < max_entries; i++)
-        keys[(size_t)i] = history_date_key(g_history_files[(size_t)i]);
-    for (int i = 0; i < max_entries; i++) {
-        int ordinal = 1, same_day = 0;
-        for (int j = 0; j < max_entries; j++) {
-            if (keys[(size_t)j] == keys[(size_t)i]) {
-                same_day++;
-                if (j < i)
-                    ordinal++;
-            }
-        }
-        PresetHistoryEntry e;
-        e.path = g_history_files[(size_t)i];
-        e.label = history_label(g_profile, keys[(size_t)i], ordinal, same_day);
-        g_presets.history.push_back(e);
-    }
-    presetwin_clamp_scroll();
-}
-
-static void paint_presets_window(HDC dc)
-{
-    RECT all = { 0, 0, px((float)kPresetWinW), px((float)kPresetWinH) };
-    HBRUSH bg = CreateSolidBrush(g_theme.bg);
-    FillRect(dc, &all, bg);
-    DeleteObject(bg);
-
-    draw_text(dc, "Presets", 20, 10, 400, 36,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_header_font, g_theme.text);
-    draw_text(dc, "Select a preset to apply it, or restore a history snapshot.", 20, 44, 480, 18,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    draw_plain_button(dc, 596, 14, 660, 44, "Close",
-                      g_presets.close_hover, g_presets.close_pressed, false);
-
-    int pcount = (int)g_profiles.size();
-    int hcount = (int)g_presets.history.size();
-    char left_title[64], right_title[96];
-    snprintf(left_title, sizeof(left_title), "Profiles (%d)", pcount);
-    snprintf(right_title, sizeof(right_title), "History - %s (%d)", g_profile.c_str(), hcount);
-    draw_text(dc, left_title, kPresetLeftX, 64, kPresetLeftW, 18,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    draw_text(dc, right_title, kPresetRightX, 64, kPresetRightW, 18,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-              g_small_font, g_theme.text2);
-
-    for (int slot = 0; slot < kPresetVisibleRows; slot++) {
-        int idx = g_presets.profile_scroll + slot;
-        if (idx >= pcount)
-            break;
-        int y = kPresetListY + slot * kPresetRowPitch;
-        bool current = g_profiles[(size_t)idx] == g_profile;
-        bool active = g_presets.hover_profile == idx || g_presets.pressed_profile == idx;
-        COLORREF fill = g_presets.pressed_profile == idx ? g_theme.control_pressed
-                        : active ? g_theme.control_hover
-                        : current ? g_theme.control_hover : g_theme.control;
-        fill_round(dc, (float)kPresetLeftX, (float)y,
-                   (float)(kPresetLeftX + kPresetLeftW), (float)(y + kPresetRowH),
-                   6, fill, &g_theme.control_border);
-        if (current)
-            fill_round(dc, (float)kPresetLeftX, (float)y, (float)(kPresetLeftX + 4),
-                       (float)(y + kPresetRowH), 2, g_theme.accent);
-        std::string label = g_profiles[(size_t)idx];
-        if (current && g_unsaved)
-            label += " *";
-        draw_text(dc, label, kPresetLeftX + 16, y + 4, kPresetLeftW - 28, 34,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                  g_font, g_theme.text);
-    }
-
-    if (hcount == 0) {
-        draw_text(dc, "No history snapshots for this preset.", kPresetRightX, kPresetListY + 10,
-                  kPresetRightW, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-                  g_small_font, g_theme.text2);
-    }
-    for (int slot = 0; slot < kPresetVisibleRows; slot++) {
-        int idx = g_presets.history_scroll + slot;
-        if (idx >= hcount)
-            break;
-        int y = kPresetListY + slot * kPresetRowPitch;
-        bool active = g_presets.hover_history == idx || g_presets.pressed_history == idx;
-        COLORREF fill = g_presets.pressed_history == idx ? g_theme.control_pressed
-                        : active ? g_theme.control_hover : g_theme.control;
-        fill_round(dc, (float)kPresetRightX, (float)y,
-                   (float)(kPresetRightX + kPresetRightW), (float)(y + kPresetRowH),
-                   6, fill, &g_theme.control_border);
-        draw_text(dc, g_presets.history[(size_t)idx].label,
-                  kPresetRightX + 14, y + 4, kPresetRightW - 24, 34,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                  g_font, g_theme.text);
-    }
-
-    bool is_default = (g_profile == "Default");
-    draw_plain_button(dc, 20, 482, 104, 514, "Save",
-                      g_presets.hover_btn == PA_SAVE, g_presets.pressed_btn == PA_SAVE, false);
-    draw_plain_button(dc, 112, 482, 222, 514, "Save as...",
-                      g_presets.hover_btn == PA_SAVE_AS, g_presets.pressed_btn == PA_SAVE_AS, false);
-    draw_plain_button(dc, 230, 482, 330, 514, "Rename...",
-                      g_presets.hover_btn == PA_RENAME, g_presets.pressed_btn == PA_RENAME, is_default);
-    draw_plain_button(dc, 338, 482, 422, 514, "Delete",
-                      g_presets.hover_btn == PA_DELETE, g_presets.pressed_btn == PA_DELETE, is_default);
-
-    std::string status = g_presets.status.empty()
-        ? "Use the mouse wheel over a list to scroll. Unsaved changes are marked with *."
-        : g_presets.status;
-    draw_text(dc, status, 20, 526, 640, 20,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-              g_small_font, g_presets.status.empty() ? g_theme.text2 : g_theme.text);
-}
-
-static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
-{
-    switch (msg) {
-    case WM_ERASEBKGND:
-        return 1;
-    case WM_PAINT: {
-        PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
-        RECT client;
-        GetClientRect(hwnd, &client);
-        HDC mem = CreateCompatibleDC(hdc);
-        HBITMAP bmp = CreateCompatibleBitmap(hdc, client.right, client.bottom);
-        HGDIOBJ old = SelectObject(mem, bmp);
-        paint_presets_window(mem);
-        BitBlt(hdc, 0, 0, client.right, client.bottom, mem, 0, 0, SRCCOPY);
-        SelectObject(mem, old);
-        DeleteObject(bmp);
-        DeleteDC(mem);
-        EndPaint(hwnd, &ps);
-        return 0;
-    }
-    case WM_ACTIVATE:
-        if (LOWORD(wp) != WA_INACTIVE) {
-            scan_profile_dir();
-            presetwin_reload();
-            InvalidateRect(hwnd, nullptr, FALSE);
-        }
-        return 0;
-    case WM_MOUSEMOVE: {
-        int x = logical_x((short)LOWORD(lp));
-        int y = logical_x((short)HIWORD(lp));
-        TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
-        TrackMouseEvent(&tme);
-        int slot = preset_slot_at(x, y, kPresetLeftX, kPresetLeftW);
-        int hp = (slot >= 0 && g_presets.profile_scroll + slot < (int)g_profiles.size())
-                     ? g_presets.profile_scroll + slot : -1;
-        if (g_presets.pressed_profile >= 0 && hp != g_presets.pressed_profile)
-            hp = -1;
-        int hslot = preset_slot_at(x, y, kPresetRightX, kPresetRightW);
-        int hh = (hslot >= 0 && g_presets.history_scroll + hslot < (int)g_presets.history.size())
-                     ? g_presets.history_scroll + hslot : -1;
-        if (g_presets.pressed_history >= 0 && hh != g_presets.pressed_history)
-            hh = -1;
-        int btn = preset_btn_at(x, y);
-        if (g_presets.pressed_btn != 0 && btn != g_presets.pressed_btn)
-            btn = 0;
-        bool close = preset_close_hit(x, y);
-        if (hp != g_presets.hover_profile || hh != g_presets.hover_history ||
-            btn != g_presets.hover_btn || close != g_presets.close_hover) {
-            g_presets.hover_profile = hp;
-            g_presets.hover_history = hh;
-            g_presets.hover_btn = btn;
-            g_presets.close_hover = close;
-            InvalidateRect(hwnd, nullptr, FALSE);
-        }
-        return 0;
-    }
-    case WM_MOUSELEAVE:
-        g_presets.hover_profile = -1;
-        g_presets.hover_history = -1;
-        g_presets.hover_btn = 0;
-        g_presets.close_hover = false;
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return 0;
-    case WM_LBUTTONDOWN: {
-        int x = logical_x((short)LOWORD(lp));
-        int y = logical_x((short)HIWORD(lp));
-        if (preset_close_hit(x, y)) {
-            g_presets.close_pressed = true;
-            SetCapture(hwnd);
-            InvalidateRect(hwnd, nullptr, FALSE);
-            return 0;
-        }
-        int btn = preset_btn_at(x, y);
-        if (btn != 0) {
-            bool disabled = (g_profile == "Default") && (btn == PA_RENAME || btn == PA_DELETE);
-            if (!disabled) {
-                g_presets.pressed_btn = btn;
-                SetCapture(hwnd);
-                InvalidateRect(hwnd, nullptr, FALSE);
-            }
-            return 0;
-        }
-        int slot = preset_slot_at(x, y, kPresetLeftX, kPresetLeftW);
-        if (slot >= 0 && g_presets.profile_scroll + slot < (int)g_profiles.size()) {
-            g_presets.pressed_profile = g_presets.profile_scroll + slot;
-            SetCapture(hwnd);
-            InvalidateRect(hwnd, nullptr, FALSE);
-            return 0;
-        }
-        int hslot = preset_slot_at(x, y, kPresetRightX, kPresetRightW);
-        if (hslot >= 0 && g_presets.history_scroll + hslot < (int)g_presets.history.size()) {
-            g_presets.pressed_history = g_presets.history_scroll + hslot;
-            SetCapture(hwnd);
-            InvalidateRect(hwnd, nullptr, FALSE);
-        }
-        return 0;
-    }
-    case WM_LBUTTONUP: {
-        int x = logical_x((short)LOWORD(lp));
-        int y = logical_x((short)HIWORD(lp));
-        bool close_click = g_presets.close_pressed && preset_close_hit(x, y);
-        int btn = g_presets.pressed_btn;
-        bool btn_click = btn != 0 && preset_btn_at(x, y) == btn;
-        int prof = g_presets.pressed_profile;
-        bool prof_click = prof >= 0 && preset_slot_at(x, y, kPresetLeftX, kPresetLeftW) >= 0 &&
-                          g_presets.profile_scroll + preset_slot_at(x, y, kPresetLeftX, kPresetLeftW) == prof;
-        int hist = g_presets.pressed_history;
-        bool hist_click = hist >= 0 && preset_slot_at(x, y, kPresetRightX, kPresetRightW) >= 0 &&
-                          g_presets.history_scroll + preset_slot_at(x, y, kPresetRightX, kPresetRightW) == hist;
-        g_presets.close_pressed = false;
-        g_presets.pressed_btn = 0;
-        g_presets.pressed_profile = -1;
-        g_presets.pressed_history = -1;
-        if (GetCapture() == hwnd)
-            ReleaseCapture();
-        if (close_click) {
-            DestroyWindow(hwnd);
-            return 0;
-        }
-        if (btn_click) {
-            g_presets.status.clear();
-            if (btn == PA_SAVE) {
-                action_save_prompt(hwnd);
-                g_presets.status = "Preset saved";
-            } else if (btn == PA_SAVE_AS) {
-                action_save_as(hwnd);
-                g_presets.status = "Preset saved";
-            } else if (btn == PA_RENAME) {
-                action_rename_preset(hwnd);
-                g_presets.status = "Preset renamed";
-            } else if (btn == PA_DELETE) {
-                action_delete_preset(hwnd);
-                g_presets.status = "Preset deleted";
-            }
-            scan_profile_dir();
-            presetwin_reload();
-            if (g_main_hwnd)
-                InvalidateRect(g_main_hwnd, nullptr, FALSE);
-        } else if (prof_click && prof < (int)g_profiles.size()) {
-            select_profile(g_main_hwnd, g_profiles[(size_t)prof]);
-            g_presets.status = "Applied preset: " + g_profile;
-            presetwin_reload();
-        } else if (hist_click && hist < (int)g_presets.history.size()) {
-            apply_history_file(g_main_hwnd, g_presets.history[(size_t)hist].path);
-            g_presets.status = "History snapshot loaded - Save to keep";
-            presetwin_reload();
-            if (g_main_hwnd)
-                InvalidateRect(g_main_hwnd, nullptr, FALSE);
-        }
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return 0;
-    }
-    case WM_CAPTURECHANGED:
-        g_presets.pressed_profile = -1;
-        g_presets.pressed_history = -1;
-        g_presets.pressed_btn = 0;
-        g_presets.close_pressed = false;
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return 0;
-    case WM_MOUSEWHEEL: {
-        POINT pt = { (short)LOWORD(lp), (short)HIWORD(lp) };
-        ScreenToClient(hwnd, &pt);
-        int x = logical_x(pt.x);
-        int delta = GET_WHEEL_DELTA_WPARAM(wp);
-        if (x < (kPresetLeftX + kPresetLeftW + kPresetRightX) / 2) {
-            if (delta > 0) g_presets.profile_scroll--; else if (delta < 0) g_presets.profile_scroll++;
-        } else {
-            if (delta > 0) g_presets.history_scroll--; else if (delta < 0) g_presets.history_scroll++;
-        }
-        presetwin_clamp_scroll();
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return 0;
-    }
-    case WM_KEYDOWN:
-        if (wp == VK_ESCAPE) {
-            DestroyWindow(hwnd);
-            return 0;
-        }
-        return 0;
-    case WM_CLOSE:
-        DestroyWindow(hwnd);
-        return 0;
-    case WM_DESTROY:
-        g_presets.hwnd = nullptr;
-        return 0;
-    }
-    return DefWindowProcA(hwnd, msg, wp, lp);
-}
-
-static void open_presets_window(HWND owner)
-{
-    if (g_presets.hwnd && IsWindow(g_presets.hwnd)) {
-        scan_profile_dir();
-        presetwin_reload();
-        ShowWindow(g_presets.hwnd, SW_SHOW);
-        SetForegroundWindow(g_presets.hwnd);
-        InvalidateRect(g_presets.hwnd, nullptr, FALSE);
-        return;
-    }
-    scan_profile_dir();
-    g_presets.status.clear();
-    presetwin_reload();
-    HINSTANCE inst = (HINSTANCE)GetWindowLongPtrA(owner, GWLP_HINSTANCE);
-    static bool registered = false;
-    if (!registered) {
-        WNDCLASSA wc;
-        memset(&wc, 0, sizeof(wc));
-        wc.lpfnWndProc = presets_proc;
-        wc.hInstance = inst;
-        wc.hIcon = g_icon_big ? g_icon_big : LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
-        wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
-        wc.hbrBackground = nullptr;
-        wc.lpszClassName = "LightAPOPresets";
-        if (!RegisterClassA(&wc))
-            return;
-        registered = true;
-    }
-    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
-    RECT rc = { 0, 0, px((float)kPresetWinW), px((float)kPresetWinH) };
-    AdjustWindowRect(&rc, style, FALSE);
-    int w = rc.right - rc.left;
-    int h = rc.bottom - rc.top;
-    int x, y;
-    RECT wr;
-    if (owner && IsWindowVisible(owner) && GetWindowRect(owner, &wr)) {
-        x = wr.left + (wr.right - wr.left - w) / 2;
-        y = wr.top + (wr.bottom - wr.top - h) / 2;
-    } else {
-        RECT work;
-        SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0);
-        x = work.left + (work.right - work.left - w) / 2;
-        y = work.top + (work.bottom - work.top - h) / 2;
-    }
-    HWND dlg = CreateWindowExA(WS_EX_DLGMODALFRAME, "LightAPOPresets", "LightAPO - Presets",
-                               style, x, y, w, h, owner, nullptr, inst, nullptr);
-    if (!dlg)
-        return;
-    g_presets.hwnd = dlg;
-    g_presets.owner = owner;
-    if (g_icon_big)
-        SendMessageA(dlg, WM_SETICON, ICON_BIG, (LPARAM)g_icon_big);
-    if (g_icon_small)
-        SendMessageA(dlg, WM_SETICON, ICON_SMALL, (LPARAM)g_icon_small);
-    apply_title_bar(dlg);
-    ShowWindow(dlg, SW_SHOW);
-    SetForegroundWindow(dlg);
-    UpdateWindow(dlg);
-}
-
 static void draw_card(HDC dc, int y, int h)
 {
     fill_round(dc, (float)kCardX, (float)y, (float)(kCardX + kCardW), (float)(y + h), 8,
@@ -6801,6 +6102,42 @@ static bool claim_single_instance(bool show_existing)
     return false;
 }
 
+static void bind_presets_host()
+{
+    PresetsHost host;
+    host.theme = &g_theme;
+    host.font = &g_font;
+    host.small_font = &g_small_font;
+    host.header_font = &g_header_font;
+    host.icon_big = &g_icon_big;
+    host.icon_small = &g_icon_small;
+    host.profiles = &g_profiles;
+    host.profile = &g_profile;
+    host.cfg = &g_cfg;
+    host.unsaved = &g_unsaved;
+    host.save_pending = &g_save_pending;
+    host.history_files = &g_history_files;
+    host.main_hwnd = &g_main_hwnd;
+    host.save_timer = TIMER_SAVE;
+    host.px = px;
+    host.logical_x = logical_x;
+    host.text = draw_text;
+    host.fill_round = fill_round;
+    host.plain_button = draw_plain_button;
+    host.title_bar = apply_title_bar;
+    host.invalidate = [](HWND hwnd) { InvalidateRect(hwnd, nullptr, FALSE); };
+    host.set_status = set_status;
+    host.log = log_line;
+    host.write_engine_config = write_engine_config;
+    host.save_prompt = action_save_prompt;
+    host.save_as = action_save_as;
+    host.rename_preset = action_rename_preset;
+    host.delete_preset = action_delete_preset;
+    host.wide_to_utf8 = wide_to_utf8;
+    host.utf8_to_wide = utf8_to_wide;
+    presets_set_host(host);
+}
+
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
 {
     (void)prev;
@@ -6814,6 +6151,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     if (g_start_minimized)
         start_hidden = true;
 
+    bind_presets_host();
     init_profiles();
     LightEqConfig saved_cfg = {};
     bool have_cfg = load_lighteq_config(lighteq_config_path(), &saved_cfg);
