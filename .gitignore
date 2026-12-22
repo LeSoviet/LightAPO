@@ -9,3 +9,5 @@ dist/
 *.exe
 *.dll
 *.raw
+bin/
+obj/

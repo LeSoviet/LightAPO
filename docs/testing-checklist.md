@@ -7,7 +7,9 @@ This checklist covers what can be verified without physical hardware and what re
 - `scripts\build.bat` ends with `BUILD_OK` on a clean Windows runner (GitHub Actions `windows-latest`).
 - `build\test_engine.exe` passes (frequency response, limits, invalid input, bypass and config parsing).
 - `build\test_com.exe` passes from the `build` directory (APO COM exports and offline processing).
+- `scripts\build.bat ui-test`, then `dotnet run --project src\tests\ui -c Release -- .` ends with `UI_TESTS_OK` (needs a .NET SDK, 8 or newer).
 - Update check and diagnostics never require admin rights and never block the UI.
+- By hand: with Narrator on, Tab through the main window and every page; each control says its name and value.
 
 ## Clean Windows VM (no Visual Studio, no Realtek)
 

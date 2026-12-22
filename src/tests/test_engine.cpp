@@ -15,6 +15,7 @@
 #include "diagnostics_logic.h"
 #include "flat_fallback.h"
 #include "tray_logic.h"
+#include "accessibility_logic.h"
 #include "hit_test.h"
 #include "app_version.h"
 #include "recordings_window_logic.h"
@@ -1045,6 +1046,41 @@ static void run_row_hit_checks()
     check(row_index_at(608, 160, 56, 8) == -1, "a point below a list is outside", 0);
 }
 
+static AccControl acc_test_control(int id, AccRole role, bool enabled, int group)
+{
+    AccControl c;
+    c.id = id;
+    c.role = role;
+    c.enabled = enabled;
+    c.group = group;
+    return c;
+}
+
+static void run_accessibility_checks()
+{
+    const std::vector<AccControl> page = {
+        acc_test_control(1, AccRole::Text, true, 0),
+        acc_test_control(2, AccRole::Button, true, 0),
+        acc_test_control(3, AccRole::Button, false, 0),
+        acc_test_control(10, AccRole::Slider, true, 1),
+        acc_test_control(11, AccRole::Slider, true, 1),
+        acc_test_control(12, AccRole::Slider, true, 1),
+        acc_test_control(4, AccRole::Toggle, true, 0)
+    };
+    check(acc_next_stop(page, 0, 1) == 2, "Tab starts at the first usable control", 0);
+    check(acc_next_stop(page, 0, -1) == 4, "Shift+Tab starts at the last control", 0);
+    check(acc_next_stop(page, 2, 1) == 10, "Tab skips text and disabled controls", 0);
+    check(acc_next_stop(page, 11, 1) == 4, "Tab leaves a group from any of its controls", 0);
+    check(acc_next_stop(page, 11, -1) == 2, "Shift+Tab leaves a group backwards", 0);
+    check(acc_next_stop(page, 4, 1) == 2, "Tab wraps around at the end", 0);
+    check(acc_next_stop({}, 0, 1) == 0, "an empty page has no Tab stop", 0);
+    check(acc_next_in_group(page, 10, 1) == 11, "Right moves to the next band", 0);
+    check(acc_next_in_group(page, 11, -1) == 10, "Left moves to the previous band", 0);
+    check(acc_next_in_group(page, 12, 1) == 12, "Right stays on the last band", 0);
+    check(acc_next_in_group(page, 10, -1) == 10, "Left stays on the first band", 0);
+    check(acc_next_in_group(page, 2, 1) == 2, "a control without group does not move", 0);
+}
+
 int main(int argc, char** argv)
 {
     run_checks();
@@ -1057,6 +1093,7 @@ int main(int argc, char** argv)
     run_recordings_checks();
     run_flat_fallback_checks();
     run_row_hit_checks();
+    run_accessibility_checks();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

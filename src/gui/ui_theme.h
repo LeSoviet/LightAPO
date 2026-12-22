@@ -9,4 +9,5 @@ struct Theme {
     COLORREF control, control_hover, control_pressed, control_border;
     COLORREF thumb, track, grid, column_hover;
     COLORREF green, yellow, red;
+    COLORREF mark; // edge of switches, checkboxes and radio buttons: 3:1 contrast or more
 };

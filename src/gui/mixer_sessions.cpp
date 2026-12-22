@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "mixer_sessions.h"
+#include "app_identity.h"
 
 #include <algorithm>
 
@@ -7,7 +8,7 @@
 
 using Microsoft::WRL::ComPtr;
 
-static const wchar_t* kRegKey = L"Software\\LightAPO";
+static const wchar_t* kRegKey = LIGHTAPO_REG_KEY;
 static const wchar_t* kHeldValue = L"MixerSoloMuted";
 
 static SoloState::Keys load_held()

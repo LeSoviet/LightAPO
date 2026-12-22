@@ -20,6 +20,19 @@ jobs:
         working-directory: build
         shell: cmd
         run: .\test_com.exe
+      - name: Run interface tests
+        shell: cmd
+        run: |
+          call scripts\build.bat ui-test
+          if errorlevel 1 exit /b 1
+          dotnet run --project src\tests\ui -c Release -- .
+      - name: Keep interface screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-shots
+          path: build\ui-shots
+          if-no-files-found: ignore
       - name: Run uninstaller helper tests
         shell: powershell
         run: .\src\tests\test_uninstaller.ps1

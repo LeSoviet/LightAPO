@@ -9,6 +9,7 @@ LightAPO is a standalone Windows audio toolkit that replaces Equalizer APO, Peac
 | `scripts\build.bat` | Build APO DLL, GUI, setup executable and test binaries |
 | `build\test_engine.exe` | Verify DSP engine/config loading |
 | `build\test_com.exe` | Verify APO COM exports and offline processing pipeline |
+| `scripts\build.bat ui-test`, then `dotnet run --project src\tests\ui -c Release -- .` | Drive an isolated copy of the app (FlaUI) and check controls, keyboard, hover and window behavior; screenshots go to `build\ui-shots` |
 | `scripts\release-local.ps1 -BackupDir <dir>` | Build, test, package, optionally update backup and install the same build locally (verifies installed hash) |
 | `scripts\install.ps1` | Manual elevated installer (same logic embedded in the setup executable) |
 | `scripts\uninstall.ps1` | Elevated uninstaller (restores endpoint backup and removes files) |
@@ -40,6 +41,8 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
   - Diagnostics in More copies a system report (OS, settings, Realtek detection, APO registration/endpoints, update state, tails of `lightapo.log`/`install.log`) with `%USERPROFILE%` redacted. `log_line()` appends to `%ProgramData%\LightAPO\lightapo.log` (rotated at 512 KB).
 - `src/gui/mixer_window.cpp/.h` - mixer window: one strip per app (volume, pan, mute, solo) and a master strip with the limiter controls.
 - `src/gui/mixer_sessions.cpp/.h` - Windows audio session backend on the default output. Solo mutes other apps and Windows remembers that mute, so apps muted by solo are saved in `HKCU\Software\LightAPO\MixerSoloMuted` before muting and restored on exit, or on the next start after a crash. Keep that order.
+- `src/gui/accessibility.*` - UI Automation view of the painted controls; loaded only when a screen reader or a test asks. `accessibility_logic.h` holds the Tab and arrow rules, covered by `test_engine`.
+- `src/common/app_identity.h` - window class, mutex and registry key; `LIGHTAPO_TEST_INSTANCE` gives the UI test copy its own.
 - `src/gui/mixer_logic.h` - pan, fader and solo rules without Windows calls; covered by `test_engine`.
 - `src/gui/audio_recorder.cpp/.h` - WASAPI microphone capture, flat pre-EQ tap for stereo mix, loopback fallback, resampling, mixing, pause/resume, auto-level/limiter and MP3 encoding.
 - `src/gui/rtk_audio.cpp/.h` - Realtek COM/Core Audio backend (popup toggle, mic controls, jack retasking, recording mode).
@@ -77,6 +80,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
   5. Hints, empty states and metadata - small regular font, secondary text color.
   6. Feedback / status - small semibold font, accent color (or primary when transient), never the same style as a hint.
 - Before finishing any UI change, capture and inspect a screenshot: check grid alignment, >= 8 px gutters, and that description, section headers, bodies, hints and status are distinguishable at a glance.
+- **Accessibility**: every control of the main window must be listed in `page_controls()` in `eq_gui.cpp`, with a clear name. That one list gives it keyboard focus, screen reader support and UI tests. Marks without text (switches, checkboxes, radio buttons) need 3:1 contrast or more: use `g_theme.mark`.
 - **Interaction direction**: mouse wheel up increases the value under the cursor (sliders/knobs) or scrolls lists toward the top; wheel down decreases the value or scrolls toward the end. Dragging up/right increases; scrollbar thumbs move down/right as the scroll offset grows. Never invert wheel, drag or scrollbar direction.
 
 ## Installer and Data Rules

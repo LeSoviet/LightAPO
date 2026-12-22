@@ -16,6 +16,7 @@ namespace Gdiplus { using std::max; using std::min; }
 #include <string>
 #include <vector>
 
+#include "app_identity.h"
 #include "config_format.h"
 #include "mixer_sessions.h"
 #include "mixer_window.h"
@@ -151,7 +152,7 @@ static void save_limiter()
     g_win.limiter_dirty = g_win.host.set_limiter && !g_win.host.set_limiter(g_limiter);
 }
 
-static const wchar_t kRegKey[] = L"Software\\LightAPO";
+static const wchar_t kRegKey[] = LIGHTAPO_REG_KEY;
 static const wchar_t kRegRelease[] = L"MixerLimiterReleaseMs";
 
 static double manual_release()

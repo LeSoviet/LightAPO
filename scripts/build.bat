@@ -24,15 +24,21 @@ call "%VCVARS%" >nul
 if errorlevel 1 exit /b 1
 if not exist "%ROOT%\build" mkdir "%ROOT%\build"
 if /I "%~1"=="setup" goto setup_only
+rem "ui-test" builds only LightAPOTest.exe, the isolated copy used by src\tests\ui.
+set "GUI_ARGS=/Fe:LightAPO.exe"
+if /I "%~1"=="ui-test" set "GUI_ARGS=/Fe:LightAPOTest.exe /DLIGHTAPO_TEST_INSTANCE"
 pushd "%ROOT%\resources"
 rc /nologo /fo "%ROOT%\build\LightAPO.res" LightAPO.rc
 if errorlevel 1 (popd & exit /b 1)
 popd
 pushd "%ROOT%\build"
+if /I "%~1"=="ui-test" goto gui
 cl /nologo /O2 /Zi /EHsc /W3 /MT /D_CRT_SECURE_NO_WARNINGS /I..\src\common /I..\src\apo /LD /Fe:LightAPO.dll ..\src\apo\LightAPO.cpp ..\src\apo\apo_engine.cpp ..\src\apo\limiter.cpp ..\src\common\config_format.cpp /link /DEF:..\src\apo\LightAPO.def /DEBUG /SUBSYSTEM:WINDOWS /MACHINE:X64 /NODEFAULTLIB:atls.lib audiobaseprocessingobject.lib audioeng.lib audiomediatypecrt.lib legacy_stdio_definitions.lib ole32.lib oleaut32.lib advapi32.lib uuid.lib user32.lib
 if errorlevel 1 (popd & exit /b 1)
-cl /nologo /O2 /Zi /EHsc /W3 /MT /D_CRT_SECURE_NO_WARNINGS /I..\src\common /I..\src\gui /Fe:LightAPO.exe ..\src\gui\eq_gui.cpp ..\src\gui\presets_window.cpp ..\src\gui\presets_logic.cpp ..\src\gui\diagnostics.cpp ..\src\gui\diagnostics_logic.cpp ..\src\gui\recordings_window.cpp ..\src\gui\rtk_audio.cpp ..\src\gui\audio_recorder.cpp ..\src\gui\mixer_sessions.cpp ..\src\gui\mixer_window.cpp ..\src\gui\ui_text.cpp ..\src\gui\tray.cpp ..\src\common\config_format.cpp ..\src\common\update_check.cpp ..\src\common\preset_utils.cpp LightAPO.res /link /SUBSYSTEM:WINDOWS /MACHINE:X64 user32.lib gdi32.lib comctl32.lib ole32.lib oleaut32.lib uuid.lib propsys.lib shell32.lib advapi32.lib mfplat.lib mfreadwrite.lib mf.lib mfuuid.lib winmm.lib winhttp.lib dwrite.lib
+:gui
+cl /nologo /O2 /Zi /EHsc /W3 /MT /D_CRT_SECURE_NO_WARNINGS /I..\src\common /I..\src\gui %GUI_ARGS% ..\src\gui\eq_gui.cpp ..\src\gui\accessibility.cpp ..\src\gui\presets_window.cpp ..\src\gui\presets_logic.cpp ..\src\gui\diagnostics.cpp ..\src\gui\diagnostics_logic.cpp ..\src\gui\recordings_window.cpp ..\src\gui\rtk_audio.cpp ..\src\gui\audio_recorder.cpp ..\src\gui\mixer_sessions.cpp ..\src\gui\mixer_window.cpp ..\src\gui\ui_text.cpp ..\src\gui\tray.cpp ..\src\common\config_format.cpp ..\src\common\update_check.cpp ..\src\common\preset_utils.cpp LightAPO.res /link /SUBSYSTEM:WINDOWS /MACHINE:X64 user32.lib gdi32.lib comctl32.lib ole32.lib oleaut32.lib uuid.lib propsys.lib shell32.lib advapi32.lib mfplat.lib mfreadwrite.lib mf.lib mfuuid.lib winmm.lib winhttp.lib dwrite.lib uiautomationcore.lib delayimp.lib /DELAYLOAD:UIAutomationCore.dll
 if errorlevel 1 (popd & exit /b 1)
+if /I "%~1"=="ui-test" (popd & goto done)
 cl /nologo /O2 /Zi /EHsc /W3 /MT /D_CRT_SECURE_NO_WARNINGS /I..\src\common /I..\src\apo /I..\src\gui /Fe:test_engine.exe ..\src\tests\test_engine.cpp ..\src\apo\apo_engine.cpp ..\src\apo\limiter.cpp ..\src\common\config_format.cpp ..\src\common\update_check.cpp ..\src\common\preset_utils.cpp ..\src\gui\presets_logic.cpp ..\src\gui\diagnostics_logic.cpp /link /SUBSYSTEM:CONSOLE /MACHINE:X64
 if errorlevel 1 (popd & exit /b 1)
 cl /nologo /O2 /Zi /EHsc /W3 /MT /D_CRT_SECURE_NO_WARNINGS /I..\src\common /Fe:test_com.exe ..\src\tests\test_com.cpp /link /DEBUG /SUBSYSTEM:CONSOLE /MACHINE:X64 /NODEFAULTLIB:atls.lib audiomediatypecrt.lib ole32.lib user32.lib
@@ -48,4 +54,5 @@ pushd "%ROOT%\build"
 cl /nologo /O2 /Zi /EHsc /W3 /MT /D_CRT_SECURE_NO_WARNINGS /I..\src\common /Fe:LightAPO-Setup.exe ..\src\setup\setup.cpp LightAPO-Setup.res /link /SUBSYSTEM:WINDOWS /MACHINE:X64 user32.lib gdi32.lib shell32.lib advapi32.lib ole32.lib
 if errorlevel 1 (popd & exit /b 1)
 popd
+:done
 echo BUILD_OK

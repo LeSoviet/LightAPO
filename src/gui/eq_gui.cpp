@@ -22,6 +22,8 @@ namespace Gdiplus { using std::min; using std::max; }
 #include <string>
 #include <vector>
 
+#include "accessibility.h"
+#include "app_identity.h"
 #include "config_format.h"
 #include "hit_test.h"
 #include "meter_shared.h"
@@ -56,6 +58,7 @@ enum {
     TIMER_CONFIG_WATCH = 7,
     WM_UPDATE_RESULT = WM_APP + 11,
     WM_SHOW_EXISTING = WM_APP + 12,
+    WM_ACC_ACTIVATE = WM_APP + 13,
     PROFILE_ID_SAVE = 9001,
     PROFILE_ID_SAVE_AS = 9002,
     PROFILE_ID_RENAME = 9003,
@@ -425,6 +428,8 @@ static const double kPreampStep = 0.25;
 static const double kBassGainStep = 0.25;
 static const double kBassFreqStep = 1.0;
 static const double kBandStep = 0.5;
+static const double kRecSliderStep = 0.5;
+static const double kRecSliderMax = 24.0;
 
 static double clamp_d(double v, double lo, double hi)
 {
@@ -1337,7 +1342,7 @@ static void show_profile_menu(HWND hwnd)
 static DWORD reg_get_dword(const wchar_t* name, DWORD def)
 {
     HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\LightAPO", 0, KEY_READ, &key) != ERROR_SUCCESS)
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, LIGHTAPO_REG_KEY, 0, KEY_READ, &key) != ERROR_SUCCESS)
         return def;
     DWORD value = def, size = sizeof(value), type = 0;
     if (RegQueryValueExW(key, name, nullptr, &type, (BYTE*)&value, &size) != ERROR_SUCCESS ||
@@ -1350,7 +1355,7 @@ static DWORD reg_get_dword(const wchar_t* name, DWORD def)
 static void reg_set_dword(const wchar_t* name, DWORD value)
 {
     HKEY key = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\LightAPO", 0, nullptr, 0,
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LIGHTAPO_REG_KEY, 0, nullptr, 0,
                         KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS)
         return;
     RegSetValueExW(key, name, 0, REG_DWORD, (const BYTE*)&value, sizeof(value));
@@ -1360,7 +1365,7 @@ static void reg_set_dword(const wchar_t* name, DWORD value)
 static std::wstring reg_get_string(const wchar_t* name)
 {
     HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\LightAPO", 0, KEY_READ, &key) != ERROR_SUCCESS)
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, LIGHTAPO_REG_KEY, 0, KEY_READ, &key) != ERROR_SUCCESS)
         return std::wstring();
     DWORD type = 0, size = 0;
     std::wstring value;
@@ -1382,7 +1387,7 @@ static std::wstring reg_get_string(const wchar_t* name)
 static void reg_set_string(const wchar_t* name, const std::wstring& value)
 {
     HKEY key = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\LightAPO", 0, nullptr, 0,
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LIGHTAPO_REG_KEY, 0, nullptr, 0,
                         KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS)
         return;
     RegSetValueExW(key, name, 0, REG_SZ, (const BYTE*)value.c_str(),
@@ -1450,7 +1455,7 @@ static bool is_startup_enabled()
     wchar_t buf[1024];
     DWORD size = sizeof(buf), type = 0;
     bool enabled = false;
-    if (RegQueryValueExW(key, L"LightAPO", nullptr, &type, (BYTE*)buf, &size) == ERROR_SUCCESS &&
+    if (RegQueryValueExW(key, LIGHTAPO_WIDEN(LIGHTAPO_NAME), nullptr, &type, (BYTE*)buf, &size) == ERROR_SUCCESS &&
         type == REG_SZ) {
         size_t chars = size / sizeof(wchar_t);
         if (chars >= 1024)
@@ -1483,13 +1488,13 @@ static void set_startup_enabled(HWND hwnd, bool enable)
             return;
         }
         std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --minimized";
-        LONG rc = RegSetValueExW(key, L"LightAPO", 0, REG_SZ,
+        LONG rc = RegSetValueExW(key, LIGHTAPO_WIDEN(LIGHTAPO_NAME), 0, REG_SZ,
                                  (const BYTE*)cmd.c_str(),
                                  (DWORD)((cmd.size() + 1) * sizeof(wchar_t)));
         RegCloseKey(key);
         set_status(rc == ERROR_SUCCESS ? "Start with Windows enabled" : "Could not update startup setting");
     } else {
-        LONG rc = RegDeleteValueW(key, L"LightAPO");
+        LONG rc = RegDeleteValueW(key, LIGHTAPO_WIDEN(LIGHTAPO_NAME));
         RegCloseKey(key);
         set_status(rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND
                        ? "Start with Windows disabled" : "Could not update startup setting");
@@ -1659,7 +1664,17 @@ static bool set_mpo_disabled(bool disable)
 static bool setting_is_on(int id)
 {
     switch (id) {
-    case SETTINGS_ID_REALTEK_POPUP: return g_realtek_detected && rtk_popup_disabled();
+    case SETTINGS_ID_REALTEK_POPUP: {
+        // Asking the driver takes milliseconds and this runs for every paint and every question
+        // from a screen reader, so ask twice a second. Our own changes update the value at once.
+        static ULONGLONG read_at = 0;
+        const ULONGLONG now = GetTickCount64();
+        if (now - read_at >= 500) {
+            read_at = now;
+            g_realtek_popup_disabled = g_realtek_detected && rtk_popup_disabled();
+        }
+        return g_realtek_popup_disabled;
+    }
     case SETTINGS_ID_MPO: return mpo_disabled();
     case SETTINGS_ID_STARTUP: return is_startup_enabled();
     case SETTINGS_ID_CLOSE_TRAY: return reg_get_dword(L"MinimizeOnClose", 1) != 0;
@@ -2235,14 +2250,9 @@ static void toggle_recording_pause(HWND hwnd)
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
-static void update_rec_slider_from_x(HWND hwnd, int x, int which)
+static void set_rec_slider(HWND hwnd, double value, int which)
 {
-    int l = which == 0 ? kRecMicL : kRecStereoL;
-    int r = which == 0 ? kRecMicR : kRecStereoR;
-    double frac = clamp_d((double)(x - l) / (double)(r - l), 0.0, 1.0);
-    double db = snap_d(-24.0 + frac * 48.0, 0.5);
-    if (db < -24.0) db = -24.0;
-    if (db > 24.0) db = 24.0;
+    double db = clamp_d(snap_d(value, kRecSliderStep), -kRecSliderMax, kRecSliderMax);
     if (which == 0)
         g_rec_mic_db = (float)db;
     else
@@ -2260,6 +2270,14 @@ static void update_rec_slider_from_x(HWND hwnd, int x, int which)
     if (was_auto)
         set_status("Manual volume mode");
     InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void update_rec_slider_from_x(HWND hwnd, int x, int which)
+{
+    int l = which == 0 ? kRecMicL : kRecStereoL;
+    int r = which == 0 ? kRecMicR : kRecStereoR;
+    double frac = clamp_d((double)(x - l) / (double)(r - l), 0.0, 1.0);
+    set_rec_slider(hwnd, (frac * 2.0 - 1.0) * kRecSliderMax, which);
 }
 
 static void adjust_mic_boost(HWND hwnd, float delta)
@@ -2405,11 +2423,10 @@ static void show_jack_role_menu(HWND hwnd, int pin_index)
     }
 }
 
-static void update_mic_volume_from_x(HWND hwnd, int x)
+static void set_mic_volume(HWND hwnd, float t)
 {
     if (!g_mic_available)
         return;
-    float t = (float)(x - kMicVolTrackL) / (float)(kMicVolTrackR - kMicVolTrackL);
     if (t < 0.0f) t = 0.0f;
     if (t > 1.0f) t = 1.0f;
     if (std::fabs(t - g_mic_volume) < 0.002f)
@@ -2421,6 +2438,11 @@ static void update_mic_volume_from_x(HWND hwnd, int x)
         set_status(buf);
         InvalidateRect(hwnd, nullptr, FALSE);
     }
+}
+
+static void update_mic_volume_from_x(HWND hwnd, int x)
+{
+    set_mic_volume(hwnd, (float)(x - kMicVolTrackL) / (float)(kMicVolTrackR - kMicVolTrackL));
 }
 
 static void toggle_eq(HWND hwnd)
@@ -3292,11 +3314,12 @@ static void draw_switch(HDC dc, int x, int y, bool on, bool disabled)
 {
     COLORREF track = disabled ? g_theme.track : (on ? g_theme.accent : g_theme.track);
     COLORREF border = disabled ? g_theme.control_border
-                               : (on ? g_theme.accent : g_theme.control_border);
+                               : (on ? g_theme.accent : g_theme.mark);
     fill_round(dc, (float)x, (float)y, (float)(x + 40), (float)(y + 20), 10, track, &border);
     float cx = (on && !disabled) ? (float)(x + 30) : (float)(x + 10);
     float cy = (float)(y + 10);
-    fill_round(dc, cx - 6, cy - 6, cx + 6, cy + 6, 6, RGB(255, 255, 255), nullptr);
+    fill_round(dc, cx - 6, cy - 6, cx + 6, cy + 6, 6,
+               disabled ? g_theme.mark : on ? g_theme.on_accent : g_theme.text2, nullptr);
 }
 
 static void draw_plain_button(HDC dc, int l, int t, int r, int b, const char* text,
@@ -3481,9 +3504,9 @@ static void paint_microphone(HDC dc)
     int cbx = kMicMuteL, cby = kMicVolY - 9;
     fill_round(dc, (float)cbx, (float)cby, (float)(cbx + 18), (float)(cby + 18), 3,
                g_mic_muted ? g_theme.accent : g_theme.control,
-               g_mic_muted ? &g_theme.accent : &g_theme.control_border);
+               g_mic_muted ? &g_theme.accent : &g_theme.mark);
     if (g_mic_muted) {
-        HPEN pen = CreatePen(PS_SOLID, 2, RGB(255, 255, 255));
+        HPEN pen = CreatePen(PS_SOLID, 2, g_theme.on_accent);
         HPEN old = (HPEN)SelectObject(dc, pen);
         MoveToEx(dc, px((float)(cbx + 4)), px((float)(cby + 9)), nullptr);
         LineTo(dc, px((float)(cbx + 8)), px((float)(cby + 13)));
@@ -3663,7 +3686,7 @@ static void paint_connectors(HDC dc)
         }
         int cy = opt.top + kConnRecH / 2;
         int cx = 60;
-        COLORREF border = opt.selected ? g_theme.accent : g_theme.control_border;
+        COLORREF border = opt.selected ? g_theme.accent : g_theme.mark;
         fill_circle(dc, (float)cx, (float)cy, 8.0f, g_theme.control, &border);
         if (opt.selected)
             fill_circle(dc, (float)cx, (float)cy, 4.0f,
@@ -3945,14 +3968,16 @@ static void load_theme()
                     RGB(96, 205, 255), RGB(0, 0, 0),
                     RGB(55, 55, 55), RGB(61, 61, 61), RGB(50, 50, 50), RGB(72, 72, 72),
                     RGB(69, 69, 69), RGB(84, 84, 84), RGB(58, 58, 58), RGB(56, 56, 56),
-                    RGB(108, 203, 95), RGB(252, 225, 0), RGB(255, 153, 164) };
+                    RGB(108, 203, 95), RGB(252, 225, 0), RGB(255, 153, 164),
+                    RGB(150, 150, 150) };
     } else {
         g_theme = { RGB(243, 243, 243), RGB(251, 251, 251), RGB(229, 229, 229),
                     RGB(26, 26, 26), RGB(96, 96, 96),
                     RGB(0, 95, 184), RGB(255, 255, 255),
                     RGB(255, 255, 255), RGB(246, 246, 246), RGB(240, 240, 240), RGB(210, 210, 210),
                     RGB(255, 255, 255), RGB(196, 196, 196), RGB(234, 234, 234), RGB(240, 240, 240),
-                    RGB(15, 123, 15), RGB(157, 93, 0), RGB(196, 43, 28) };
+                    RGB(15, 123, 15), RGB(157, 93, 0), RGB(196, 43, 28),
+                    RGB(118, 118, 118) };
     }
 
     // User accent color. Windows uses "Light 2" on dark and "Dark 1" on light.
@@ -4220,6 +4245,390 @@ static void set_ui_timers(HWND hwnd, bool visible)
     SetTimer(hwnd, TIMER_RECORDER, ms, nullptr);
 }
 
+// Ids of the controls on every page, for the keyboard, screen readers and UI tests.
+enum {
+    ACC_TITLE = 1,
+    ACC_BACK,
+    ACC_PROFILE,
+    ACC_IGNORE,
+    ACC_SAVE,
+    ACC_SETTINGS,
+    ACC_BYPASS,
+    ACC_PREAMP,
+    ACC_BASS_GAIN,
+    ACC_BASS_FREQ,
+    ACC_MIXER,
+    ACC_CLIP,
+    ACC_MIC_NAV,
+    ACC_CONN_NAV,
+    ACC_UPDATE_STATUS,
+    ACC_UPDATE,
+    ACC_DIAGNOSTICS,
+    ACC_BAND_BASE = 100,
+    ACC_SETTING_BASE = 200,
+    ACC_REC_BASE = 300,
+    ACC_MIC_BASE = 400,
+    ACC_CONN_BASE = 500
+};
+static const int kAccBandGroup = 1;
+
+static int g_focus_id = 0;
+static bool g_focus_visible = false; // the ring appears once the keyboard is used
+
+static AccControl acc_item(int id, AccRole role, const std::string& key, const std::string& name,
+                           int l, int t, int r, int b, bool enabled = true)
+{
+    AccControl c;
+    c.id = id;
+    c.role = role;
+    c.key = key;
+    c.name = name;
+    c.l = l;
+    c.t = t;
+    c.r = r;
+    c.b = b;
+    c.enabled = enabled;
+    return c;
+}
+
+static AccControl acc_toggle(int id, const std::string& key, const std::string& name,
+                             int l, int t, int r, int b, bool on, bool enabled = true)
+{
+    AccControl c = acc_item(id, AccRole::Toggle, key, name, l, t, r, b, enabled);
+    c.on = on;
+    return c;
+}
+
+static AccControl acc_slider(int id, const std::string& key, const std::string& name,
+                             int l, int t, int r, int b, double value, double min, double max,
+                             double step)
+{
+    AccControl c = acc_item(id, AccRole::Slider, key, name, l, t, r, b);
+    c.value = value;
+    c.min = min;
+    c.max = max;
+    c.step = step;
+    return c;
+}
+
+static void add_main_controls(std::vector<AccControl>& out)
+{
+    const AccRole button = AccRole::Button;
+    out.push_back(acc_item(ACC_PROFILE, button, "preset",
+                           "Preset: " + g_profile + (g_unsaved ? " (unsaved)" : ""),
+                           kProfileL, kProfileT, kProfileR, kProfileB));
+    out.push_back(acc_item(ACC_IGNORE, button, "ignore", "Ignore changes",
+                           kIgnoreL, kIgnoreT, kIgnoreR, kIgnoreB, g_unsaved));
+    out.push_back(acc_item(ACC_SAVE, button, "save", "Save preset",
+                           kSaveL, kSaveT, kSaveR, kSaveB, g_unsaved));
+    out.push_back(acc_item(ACC_SETTINGS, button, "settings", "More",
+                           kSettingsL, kSettingsT, kSettingsR, kSettingsB));
+    out.push_back(acc_toggle(ACC_BYPASS, "eq", "Equalizer",
+                             kBypassL, kBypassT, kBypassR, kBypassB, g_cfg.enabled));
+
+    struct Top { int id; const char* key; const char* name; int y; double value, min, max, step; };
+    const Top top[] = {
+        { ACC_PREAMP, "preamp", "Preamp (dB)", kPreampY, g_cfg.preamp_db,
+          kPreampMin, kPreampMax, kPreampStep },
+        { ACC_BASS_GAIN, "bass-gain", "Bass gain (dB)", kBassGainY, g_cfg.lowshelf_gain_db,
+          kBassGainMin, kBassGainMax, kBassGainStep },
+        { ACC_BASS_FREQ, "bass-freq", "Bass frequency (Hz)", kBassFreqY, g_cfg.lowshelf_fc,
+          kBassFreqMin, kBassFreqMax, kBassFreqStep }
+    };
+    for (const Top& s : top)
+        out.push_back(acc_slider(s.id, s.key, s.name, kTrackX - 12, s.y - 14,
+                                 kTrackX + kTrackW + 12, s.y + 14, s.value, s.min, s.max, s.step));
+
+    const float half = band_col_width() / 2.0f;
+    for (int i = 0; i < (int)g_cfg.bands.size() && ACC_BAND_BASE + i < ACC_SETTING_BASE; i++) {
+        const double freq = g_cfg.bands[i].freq;
+        char name[48], key[32];
+        snprintf(name, sizeof(name), freq >= 1000.0 ? "%.3g kHz (dB)" : "%.3g Hz (dB)",
+                 freq >= 1000.0 ? freq / 1000.0 : freq);
+        snprintf(key, sizeof(key), "band-%.0f", freq);
+        AccControl c = acc_slider(ACC_BAND_BASE + i, key, name,
+                                  (int)std::lround(band_center_x(i) - half), kValuesY,
+                                  (int)std::lround(band_center_x(i) + half), kFreqLabelY + 18,
+                                  g_cfg.bands[i].gain, kBandMin, kBandMax, kBandStep);
+        c.group = kAccBandGroup;
+        out.push_back(c);
+    }
+
+    out.push_back(acc_item(ACC_MIXER, button, "mixer", "Mixer",
+                           kMixerL, kMixerT, kMixerR, kMixerB));
+    out.push_back(acc_toggle(ACC_CLIP, "auto-clip", "Auto clip", 880, 536, 928, 564, g_clip_guard));
+
+    const bool recording = recorder_is_recording();
+    out.push_back(acc_item(ACC_REC_BASE + REC_CTL_RECORD, button, "record",
+                           recording ? "Stop recording" : "Record",
+                           kRecButtonL, kRecButtonT, kRecButtonR, kRecButtonB));
+    out.push_back(acc_item(ACC_REC_BASE + REC_CTL_PAUSE, button, "pause",
+                           recorder_is_paused() ? "Resume recording" : "Pause recording",
+                           kRecPauseL, kRecPauseT, kRecPauseR, kRecPauseB, recording));
+    out.push_back(acc_item(ACC_REC_BASE + REC_CTL_SETTINGS, button, "record-source",
+                           std::string("Recording source: ") + recorder_source_name(g_rec_source),
+                           kRecSettingsL, kRecSettingsT, kRecSettingsR, kRecSettingsB, !recording));
+    out.push_back(acc_item(ACC_REC_BASE + REC_CTL_LIST, button, "recordings", "Recordings",
+                           kRecListBtnL, kRecListBtnT, kRecListBtnR, kRecListBtnB));
+    out.push_back(acc_slider(ACC_REC_BASE + REC_CTL_MIC_SLIDER, "record-mic",
+                             "Recorded microphone level (dB)", kRecMicL - 8, kRecSliderHitT,
+                             kRecMicR + 8, kRecSliderHitB, g_rec_mic_db, -kRecSliderMax,
+                             kRecSliderMax, kRecSliderStep));
+    out.push_back(acc_slider(ACC_REC_BASE + REC_CTL_STEREO_SLIDER, "record-stereo",
+                             "Recorded system audio level (dB)", kRecStereoL - 8, kRecSliderHitT,
+                             kRecStereoR + 8, kRecSliderHitB, g_rec_stereo_db, -kRecSliderMax,
+                             kRecSliderMax, kRecSliderStep));
+}
+
+static void add_settings_controls(std::vector<AccControl>& out)
+{
+    const AccRole button = AccRole::Button;
+    out.push_back(acc_item(ACC_MIC_NAV, button, "microphone", "Microphone",
+                           kMicNavL, kMicNavT, kMicNavR, kMicNavB));
+    out.push_back(acc_item(ACC_CONN_NAV, button, "connectors", "Connectors",
+                           kConnNavL, kConnNavT, kConnNavR, kConnNavB));
+    for (int i = 0; i < kSetRowCount; i++) {
+        const int id = kSettingIds[i];
+        out.push_back(acc_toggle(ACC_SETTING_BASE + i, "setting-" + std::to_string(id),
+                                 kSettingLabels[i], kSetRowX, kSetRowY + i * kSetRowH,
+                                 kSetRowX + kSetRowW, kSetRowY + (i + 1) * kSetRowH,
+                                 setting_is_on(id),
+                                 id != SETTINGS_ID_REALTEK_POPUP || g_realtek_detected));
+    }
+    std::string status = g_update_checking     ? "Checking for updates"
+                         : update_available()  ? "Update available: v" + g_update_latest
+                         : g_update_error      ? "Could not check for updates"
+                         : g_update_checked    ? "You're up to date"
+                                               : "Updates not checked yet";
+    out.push_back(acc_item(ACC_UPDATE_STATUS, AccRole::Text, "update-status", status,
+                           44, kUpdateCardY + 25, 734, kUpdateCardY + 47));
+    out.push_back(acc_item(ACC_UPDATE, button, "update",
+                           update_available() ? "Update now" : "Check for updates now",
+                           kUpdateBtnL, kUpdateBtnT, kUpdateBtnR, kUpdateBtnB, !g_update_checking));
+    out.push_back(acc_item(ACC_DIAGNOSTICS, button, "copy-report", "Copy diagnostics report",
+                           kDiagBtnL, kDiagBtnT, kDiagBtnR, kDiagBtnB));
+}
+
+static void add_microphone_controls(std::vector<AccControl>& out)
+{
+    if (!g_mic_available)
+        return;
+    const AccRole button = AccRole::Button;
+    const int boost_mid = (kMicBoostT + kMicBoostB) / 2;
+    char boost[48];
+    snprintf(boost, sizeof(boost), " microphone boost, now %.0f dB", g_mic_boost_db);
+    out.push_back(acc_slider(ACC_MIC_BASE + MIC_CTL_VOLUME, "mic-volume", "Microphone volume (%)",
+                             kMicVolTrackL - 12, kMicVolY - 14, kMicVolTrackR + 10, kMicVolY + 14,
+                             std::round(g_mic_volume * 100.0), 0.0, 100.0, 1.0));
+    out.push_back(acc_toggle(ACC_MIC_BASE + MIC_CTL_MUTE, "mic-mute", "Mute microphone",
+                             kMicMuteL, kMicMuteT, kMicMuteR, kMicMuteB, g_mic_muted));
+    out.push_back(acc_item(ACC_MIC_BASE + MIC_CTL_BOOST_UP, button, "mic-boost-up",
+                           std::string("Increase") + boost, kMicBoostR - 28, kMicBoostT,
+                           kMicBoostR, boost_mid, g_mic_boost_ok));
+    out.push_back(acc_item(ACC_MIC_BASE + MIC_CTL_BOOST_DOWN, button, "mic-boost-down",
+                           std::string("Decrease") + boost, kMicBoostR - 28, boost_mid,
+                           kMicBoostR, kMicBoostB, g_mic_boost_ok));
+    out.push_back(acc_toggle(ACC_MIC_BASE + MIC_CTL_NS, "mic-noise", "Noise suppression",
+                             28, kMicNsRowT, 932, kMicNsRowT + kMicRowH, g_mic_ns, g_mic_ns_ok));
+    out.push_back(acc_toggle(ACC_MIC_BASE + MIC_CTL_AEC, "mic-echo", "Acoustic echo cancellation",
+                             28, kMicAecRowT, 932, kMicAecRowT + kMicRowH, g_mic_aec, g_mic_aec_ok));
+    out.push_back(acc_item(ACC_MIC_BASE + MIC_CTL_FORMAT, button, "mic-format", "Default format",
+                           kMicFmtFieldL, kMicFmtFieldT, kMicFmtFieldR, kMicFmtFieldB,
+                           g_mic_format_ok));
+    out.push_back(acc_item(ACC_MIC_BASE + MIC_CTL_RESET, button, "mic-format-reset",
+                           "Reset default format", kMicFmtResetL, kMicFmtFieldT, kMicFmtResetR,
+                           kMicFmtFieldB, g_mic_format_ok));
+}
+
+static void add_connector_controls(std::vector<AccControl>& out)
+{
+    out.push_back(acc_toggle(ACC_CONN_BASE + CONN_CTL_POPUP, "connector-popup",
+                             "Disable front panel popup dialog", 28, kConnPopupCardY + 2, 932,
+                             kConnPopupCardY + kConnPopupCardH - 2, g_conn_popup_disabled,
+                             g_realtek_detected));
+    for (int i = 0; i < (int)g_conn_pins.size(); i++) {
+        int l = 0, t = 0, r = 0, b = 0;
+        if (!connector_jack_rect(i, &l, &t, &r, &b))
+            continue;
+        out.push_back(acc_item(ACC_CONN_BASE + CONN_CTL_JACK_BASE + i, AccRole::Button,
+                               "connector-" + std::to_string(i + 1),
+                               std::string(g_conn_pins[i].front ? "Front" : "Back") +
+                                   " panel connector: " + rtk_role_name(g_conn_pins[i].role),
+                               l, t, r, b, g_realtek_detected));
+    }
+    out.push_back(acc_toggle(ACC_CONN_BASE + CONN_CTL_REC_TIE, "record-inputs-together",
+                             "Use input jacks of the same type as one device",
+                             28, kConnRecTieT, 932, kConnRecTieT + kConnRecH,
+                             !g_conn_rec_separate, g_realtek_detected));
+    out.push_back(acc_toggle(ACC_CONN_BASE + CONN_CTL_REC_SEP, "record-inputs-separate",
+                             "Use every input jack as its own device",
+                             28, kConnRecSepT, 932, kConnRecSepT + kConnRecH,
+                             g_conn_rec_separate, g_realtek_detected));
+}
+
+// Controls of the page on screen, in Tab order.
+static std::vector<AccControl> page_controls()
+{
+    std::vector<AccControl> out;
+    if (g_view == 0) {
+        add_main_controls(out);
+        return out;
+    }
+    const char* title = g_view == 1 ? "More" : g_view == 2 ? "Microphone" : "Connectors";
+    out.push_back(acc_item(ACC_TITLE, AccRole::Text, "title", title, kCardX + 16, 16, kBackL - 8, 48));
+    out.push_back(acc_item(ACC_BACK, AccRole::Button, "back", "Back",
+                           kBackL, kBackT, kBackR, kBackB));
+    if (g_view == 1)
+        add_settings_controls(out);
+    else if (g_view == 2)
+        add_microphone_controls(out);
+    else
+        add_connector_controls(out);
+    return out;
+}
+
+static int focused_control()
+{
+    return GetFocus() == g_main_hwnd && acc_find(page_controls(), g_focus_id) ? g_focus_id : 0;
+}
+
+static void focus_control(HWND hwnd, int id)
+{
+    g_focus_id = id;
+    g_focus_visible = true;
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+// Going into a page focuses its first control; going back focuses the button that opened it.
+static void focus_after_page_change(int from)
+{
+    if (g_view > from)
+        g_focus_id = acc_next_stop(page_controls(), 0, 1);
+    else
+        g_focus_id = from == 1 ? ACC_SETTINGS : from == 2 ? ACC_MIC_NAV : ACC_CONN_NAV;
+}
+
+static void activate_control(HWND hwnd, int id)
+{
+    const std::vector<AccControl> all = page_controls();
+    const AccControl* c = acc_find(all, id);
+    if (!c || !acc_focusable(*c) || c->role == AccRole::Slider || GetCapture() == hwnd)
+        return;
+    // Goes through the mouse code, so a key press does exactly what a click does.
+    const LPARAM center = MAKELPARAM(px((c->l + c->r) / 2.0f), px((c->t + c->b) / 2.0f));
+    const int from = g_view;
+    const bool ring = g_focus_visible;
+    SendMessageA(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, center);
+    SendMessageA(hwnd, WM_LBUTTONUP, 0, center);
+    if (!IsWindow(hwnd))
+        return;
+    SendMessageA(hwnd, WM_MOUSELEAVE, 0, 0);
+    g_focus_visible = ring;
+    if (g_view != from)
+        focus_after_page_change(from);
+}
+
+static void set_control_value(HWND hwnd, int id, double value)
+{
+    if (id == ACC_REC_BASE + REC_CTL_MIC_SLIDER || id == ACC_REC_BASE + REC_CTL_STEREO_SLIDER) {
+        set_rec_slider(hwnd, value, id == ACC_REC_BASE + REC_CTL_MIC_SLIDER ? 0 : 1);
+        return;
+    }
+    if (id == ACC_MIC_BASE + MIC_CTL_VOLUME) {
+        set_mic_volume(hwnd, (float)(value / 100.0));
+        return;
+    }
+    char buf[96];
+    const int band = id - ACC_BAND_BASE;
+    if (id == ACC_PREAMP) {
+        g_cfg.preamp_db = clamp_d(snap_d(value, kPreampStep), kPreampMin, kPreampMax);
+        snprintf(buf, sizeof(buf), "Preamp: %.2f dB", g_cfg.preamp_db);
+    } else if (id == ACC_BASS_GAIN) {
+        g_cfg.lowshelf_gain_db = clamp_d(snap_d(value, kBassGainStep), kBassGainMin, kBassGainMax);
+        snprintf(buf, sizeof(buf), "Bass gain: %.2f dB", g_cfg.lowshelf_gain_db);
+    } else if (id == ACC_BASS_FREQ) {
+        g_cfg.lowshelf_fc = clamp_d(snap_d(value, kBassFreqStep), kBassFreqMin, kBassFreqMax);
+        snprintf(buf, sizeof(buf), "Bass freq: %.0f Hz", g_cfg.lowshelf_fc);
+    } else if (band >= 0 && band < (int)g_cfg.bands.size()) {
+        g_cfg.bands[band].gain = clamp_d(snap_d(value, kBandStep), kBandMin, kBandMax);
+        snprintf(buf, sizeof(buf), "%.0f Hz: %.1f dB", g_cfg.bands[band].freq,
+                 g_cfg.bands[band].gain);
+    } else {
+        return;
+    }
+    set_status(buf);
+    g_unsaved = true;
+    InvalidateRect(hwnd, nullptr, FALSE);
+    schedule_save(hwnd);
+}
+
+static bool handle_control_key(HWND hwnd, WPARAM key, bool repeated)
+{
+    if (GetCapture() == hwnd)
+        return false;
+    const std::vector<AccControl> all = page_controls();
+    if (key == VK_TAB) {
+        focus_control(hwnd, acc_next_stop(all, g_focus_id, GetKeyState(VK_SHIFT) < 0 ? -1 : 1));
+        return true;
+    }
+    const AccControl* c = acc_find(all, g_focus_id);
+    if (!c || !acc_focusable(*c))
+        return false;
+    if (c->role != AccRole::Slider) {
+        if (key != VK_RETURN && key != VK_SPACE)
+            return false;
+        g_focus_visible = true;
+        if (!repeated)
+            activate_control(hwnd, c->id);
+        return true;
+    }
+    const int side = key == VK_RIGHT ? 1 : key == VK_LEFT ? -1 : 0;
+    if (side && c->group) {
+        focus_control(hwnd, acc_next_in_group(all, c->id, side));
+        return true;
+    }
+    const int steps = key == VK_UP ? 1 : key == VK_DOWN ? -1 : key == VK_PRIOR ? 10
+                      : key == VK_NEXT ? -10 : side;
+    if (!steps)
+        return false;
+    g_focus_visible = true;
+    set_control_value(hwnd, c->id, c->value + steps * c->step);
+    return true;
+}
+
+static void draw_focus_ring(HDC dc)
+{
+    if (!g_focus_visible)
+        return;
+    const std::vector<AccControl> all = page_controls();
+    const AccControl* c = acc_find(all, focused_control());
+    if (!c)
+        return;
+    Gdiplus::Graphics g(dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.ScaleTransform(g_scale, g_scale);
+    Gdiplus::GraphicsPath path;
+    rounded_path(path, c->l - 2.0f, c->t - 2.0f, c->r - c->l + 4.0f, c->b - c->t + 4.0f, 6.0f);
+    Gdiplus::Pen pen(gp(g_theme.text), 2.0f);
+    g.DrawPath(&pen, &path);
+}
+
+static void acc_post_activate(HWND hwnd, int id)
+{
+    PostMessageA(hwnd, WM_ACC_ACTIVATE, (WPARAM)id, 0); // a menu must not block the caller
+}
+
+static void acc_take_focus(HWND hwnd, int id)
+{
+    SetFocus(hwnd);
+    focus_control(hwnd, id);
+}
+
+static float acc_scale()
+{
+    return g_scale;
+}
+
 static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (g_msg_taskbar_created && msg == g_msg_taskbar_created) {
@@ -4238,6 +4647,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_CREATE:
         g_main_hwnd = hwnd;
+        acc_init(hwnd, { page_controls, acc_post_activate, set_control_value, acc_take_focus,
+                         focused_control, acc_scale });
         open_meter_shared();
         add_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
         set_ui_timers(hwnd, false);
@@ -4245,6 +4656,23 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetTimer(hwnd, TIMER_UPDATE_POLL, 1800000, nullptr);
         SetTimer(hwnd, TIMER_CONFIG_WATCH, 500, nullptr);
         return 0;
+
+    case WM_GETOBJECT: {
+        const LRESULT provider = acc_get_object(wp, lp);
+        if (provider)
+            return provider;
+        break;
+    }
+
+    case WM_ACC_ACTIVATE:
+        activate_control(hwnd, (int)wp);
+        return 0;
+
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+        if (g_focus_visible)
+            InvalidateRect(hwnd, nullptr, FALSE);
+        break;
 
     case WM_UPDATE_RESULT: {
         UpdateResult* res = (UpdateResult*)lp;
@@ -4318,6 +4746,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         HGDIOBJ old = SelectObject(mem, bmp);
         IntersectClipRect(mem, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
         paint_all(mem);
+        draw_focus_ring(mem);
         BitBlt(hdc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right - ps.rcPaint.left,
                ps.rcPaint.bottom - ps.rcPaint.top, mem, ps.rcPaint.left, ps.rcPaint.top, SRCCOPY);
         SelectObject(mem, old);
@@ -4330,6 +4759,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN: {
         int x = logical_x((short)LOWORD(lp));
         int y = logical_x((short)HIWORD(lp));
+        g_focus_visible = false;
+        for (const AccControl& c : page_controls())
+            if (acc_focusable(c) && point_in(x, y, c.l, c.t, c.r, c.b))
+                g_focus_id = c.id;
         if (g_view != 0) {
             if (point_in_back(x, y)) {
                 g_back_pressed = true;
@@ -4398,8 +4831,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_MOUSEMOVE: {
         int x = logical_x((short)LOWORD(lp));
         int y = logical_x((short)HIWORD(lp));
+#ifndef LIGHTAPO_TEST_INSTANCE // UI tests send their own mouse messages; the real pointer is elsewhere
         TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
         TrackMouseEvent(&tme);
+#endif
         if (g_view != 0) {
             bool changed = false;
             if (g_back_pressed) {
@@ -4934,6 +5369,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_KEYDOWN:
         if (wp == VK_ESCAPE && g_view != 0) {
+            const int from = g_view;
             if (g_view == 2 || g_view == 3)
                 g_view = 1;
             else
@@ -4941,10 +5377,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             reset_page_interaction();
             g_hover_setting = -1;
             g_pressed_setting = -1;
+            focus_after_page_change(from);
             set_status("");
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
+        handle_control_key(hwnd, wp, (lp & 0x40000000) != 0);
         return 0;
 
     case WM_MOUSEWHEEL: {
@@ -5006,6 +5444,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
         if (wp == TIMER_METER) {
+            acc_sync();
             float pl = 0.0f, pr = 0.0f;
             float gr_db = 0.0f;
             bool active = false;
@@ -5137,6 +5576,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_DESTROY:
+        acc_shutdown();
         if (g_remember_pos)
             save_window_position(hwnd);
         remove_tray_icon();
@@ -5165,12 +5605,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 // The mutex is held until the process exits.
 static bool claim_single_instance(bool show_existing)
 {
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\LightAPO.SingleInstance");
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, LIGHTAPO_MUTEX);
     if (!mutex || GetLastError() != ERROR_ALREADY_EXISTS)
         return true;
     // The other instance may still be starting or closing, so retry for a moment.
     for (int i = 0; i < 30; i++) {
-        HWND existing = FindWindowA("LightAPOWindow", nullptr);
+        HWND existing = FindWindowA(LIGHTAPO_WINDOW_CLASS, nullptr);
         if (existing) {
             if (show_existing) {
                 DWORD pid = 0;
@@ -5287,7 +5727,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     wc.hIcon = g_icon_big ? g_icon_big : LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
     wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
     wc.hbrBackground = nullptr;
-    wc.lpszClassName = "LightAPOWindow";
+    wc.lpszClassName = LIGHTAPO_WINDOW_CLASS;
     if (!RegisterClassA(&wc))
         return 1;
 
