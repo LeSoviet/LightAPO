@@ -44,9 +44,19 @@ function Test-Removed {
 Run $setup "--quiet"
 Check (Test-Path "$install\LightAPO.dll") "the program is installed"
 Check (Test-Path $apoKey) "the audio component is registered"
+if ($failed) {
+    Write-Output "Install log:"
+    Get-Content "$env:SystemRoot\Logs\LightAPO-install.log" -ErrorAction SilentlyContinue
+    foreach ($folder in "$env:SystemRoot\Logs", $data, $render) {
+        $owner = if (Test-Path $folder) { (Get-Acl $folder).Owner } else { "(missing)" }
+        Write-Output "Owner of ${folder}: $owner"
+    }
+    exit 1
+}
 New-Item -Force "HKCU:\Software\LightAPO" | Out-Null
 Set-ItemProperty "HKCU:\Software\LightAPO" MpoDisabledByApp 1 -Type DWord
 Set-ItemProperty $dwmKey OverlayTestMode 5 -Type DWord
+if (-not (Test-Path $runKey)) { New-Item -Force $runKey | Out-Null }
 Set-ItemProperty $runKey LightAPO "test"
 Run "$install\Uninstall.exe" "--uninstall --quiet"
 Test-Removed
