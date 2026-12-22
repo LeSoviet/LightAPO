@@ -2,6 +2,11 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - v1.2.25 mixer button placement
+
+- Main header restored to preset selector + Cancel/Save + More + Bypass; Mixer button moved into the Peak meter card at the left of the L/R bars, vertically centered. Removed the "Peak meter" label; GR readout moved under the Mixer button when the limiter is on; meter bars restored to their original x/width.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine` exit 0, `test_com` exit 0; packaged `dist\LightAPO-v1.2.25-win64.zip` and `LightAPO-Setup.exe`.
+
 ## 2026-12-22 - delivery rule clarified
 
 - Updated the workspace `AGENTS.md`, LightAPO `AGENTS.md` and `skills\lightapo-engineering\SKILL.md` to require delivering the updated installed LightAPO build running and visible for the user after every edit/fix/feature (not only releases); build/test artifacts or `build\LightAPO.exe` alone are not a deliverable. Same delivery rule clarified for LightAPM and LightMonitor docs.

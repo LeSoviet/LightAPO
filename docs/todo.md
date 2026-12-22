@@ -25,7 +25,7 @@ Actionable list of open items for LightAPO. Check items off as they land on `mai
 
 ## Mixer integration and UI
 
-- [x] Add a **Mixer** button in the main window header (between preset selector and Save) that opens the existing mixer window; tray `Mixer...` entry kept.
+- [x] Add a **Mixer** button in the main window peak meter card (left of the L/R bars, vertically centered) that opens the existing mixer window; tray `Mixer...` entry kept.
 - [x] Rework the mixer window UI to match the main app theme: card header, variable fonts/text hierarchy, circular fader thumbs, 4/8/12/16 spacing, cards, buttons and theme colors.
 - [x] Render app icons crisply with alpha transparency from the shell image list; show a desktop computer icon for System sounds.
 - [x] Mixer uses the shared theme palette and reloads it on system theme changes via `mixer_set_theme`.
