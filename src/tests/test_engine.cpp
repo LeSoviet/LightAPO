@@ -7,8 +7,163 @@
 #include "apo_engine.h"
 #include "config_format.h"
 
+static const double kTwoPi = 6.28318530717958647692;
+static int g_failures = 0;
+
+static void check(bool ok, const char* name, double value)
+{
+    printf("%s %s (%.6g)\n", ok ? "PASS" : "FAIL", name, value);
+    if (!ok)
+        g_failures++;
+}
+
+static std::vector<float> sine(double hz, double sr, int channels, unsigned frames)
+{
+    std::vector<float> v((size_t)frames * channels);
+    for (size_t i = 0; i < v.size(); i++)
+        v[i] = (float)(0.1 * std::sin(kTwoPi * hz * (double)(i / channels) / sr));
+    return v;
+}
+
+// Steady-state gain at one frequency, measured over the last second.
+static double gain_db(const LightEqConfig& cfg, double hz)
+{
+    const unsigned sr = 48000, frames = 2 * sr;
+    EqEngine eng;
+    if (!eng.init(cfg, sr, 1))
+        return NAN;
+    std::vector<float> in = sine(hz, sr, 1, frames), out(frames);
+    eng.process(out.data(), in.data(), frames);
+    double a = 0.0, b = 0.0;
+    for (unsigned i = sr; i < frames; i++) {
+        double w = kTwoPi * hz * i / sr;
+        a += out[i] * std::sin(w);
+        b += out[i] * std::cos(w);
+    }
+    return 20.0 * std::log10(2.0 * std::sqrt(a * a + b * b) / sr / 0.1);
+}
+
+// Highest absolute output sample, or -1 if any sample is not finite.
+static double peak(const LightEqConfig& cfg, double sr, float bad_sample = 0.0f)
+{
+    EqEngine eng;
+    if (!eng.init(cfg, sr, 2))
+        return -1.0;
+    const unsigned frames = 48000;
+    std::vector<float> in = sine(sr / 100.0, sr, 2, frames), out(in.size());
+    if (bad_sample != 0.0f)
+        in[2000] = bad_sample;
+    eng.process(out.data(), in.data(), frames);
+    double p = 0.0;
+    for (float v : out) {
+        if (!std::isfinite(v))
+            return -1.0;
+        p = std::fmax(p, std::fabs(v));
+    }
+    return p;
+}
+
+static bool load_text(const char* text, LightEqConfig* cfg)
+{
+    wchar_t dir[MAX_PATH], path[MAX_PATH];
+    if (!GetTempPathW(MAX_PATH, dir) || !GetTempFileNameW(dir, L"leq", 0, path))
+        return false;
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path, L"wb") != 0 || !f)
+        return false;
+    fputs(text, f);
+    fclose(f);
+    bool ok = load_lighteq_config(path, cfg);
+    DeleteFileW(path);
+    return ok;
+}
+
+static void run_checks()
+{
+    const LightEqConfig flat = default_lighteq_config();
+    for (double hz : { 31.0, 100.0, 1000.0, 10000.0 }) {
+        double g = gain_db(flat, hz);
+        check(std::fabs(g) < 0.05, "flat curve is 0 dB", g);
+    }
+
+    LightEqConfig cfg = flat;
+    for (EqBand& b : cfg.bands)
+        if (b.freq == 1000.0)
+            b.gain = 6.0;
+    double g = gain_db(cfg, 1000.0);
+    check(std::fabs(g - 6.0) < 0.2, "+6 dB band at 1 kHz", g);
+    g = gain_db(cfg, 100.0);
+    check(std::fabs(g) < 0.1, "+6 dB band leaves 100 Hz alone", g);
+
+    cfg = flat;
+    cfg.preamp_db = -12.0;
+    g = gain_db(cfg, 1000.0);
+    check(std::fabs(g + 12.0) < 0.05, "-12 dB preamp", g);
+
+    cfg = flat;
+    cfg.lowshelf_gain_db = 6.0;
+    g = gain_db(cfg, 20.0);
+    check(g > 5.5 && g < 6.2, "+6 dB low shelf at 20 Hz", g);
+
+    // Extreme values reach the engine directly, without the config parser.
+    cfg = flat;
+    cfg.preamp_db = 1e5;
+    double p = peak(cfg, 48000.0);
+    check(p > 0.0 && p < 3.3, "huge preamp is limited to +30 dB", p);
+    cfg = flat;
+    cfg.lowshelf_fc = 30000.0;
+    cfg.lowshelf_gain_db = 1e4;
+    p = peak(cfg, 48000.0);
+    check(p > 0.0 && p < 1.1, "extreme low shelf stays stable", p);
+    p = peak(cfg, 400.0);
+    check(p > 0.0 && p < 1.1, "low shelf near Nyquist stays stable", p);
+    cfg = flat;
+    cfg.bands[5].gain = 1e4;
+    p = peak(cfg, 48000.0);
+    check(p >= 0.0, "extreme band gain stays finite", p);
+    cfg = flat;
+    cfg.preamp_db = NAN;
+    p = peak(cfg, 48000.0);
+    check(p > 0.09 && p < 0.11, "NaN preamp falls back to 0 dB", p);
+    cfg = flat;
+    cfg.lowshelf_gain_db = 6.0;
+    p = peak(cfg, 48000.0, NAN);
+    check(p > 0.0 && p < 0.3, "NaN input does not poison the filters", p);
+    p = peak(cfg, 48000.0, INFINITY);
+    check(p > 0.0 && p < 0.3, "Inf input does not poison the filters", p);
+
+    cfg = flat;
+    cfg.enabled = false;
+    EqEngine eng;
+    const unsigned frames = 4800;
+    std::vector<float> in = sine(440.0, 48000.0, 2, frames), out(in.size());
+    bool same = eng.init(cfg, 48000.0, 2);
+    eng.process(out.data(), in.data(), frames);
+    const size_t delay = (size_t)eng.latency_samples() * 2;
+    for (size_t i = delay; i < out.size(); i++)
+        same = same && out[i] == in[i - delay];
+    check(same, "bypass equals delayed input", (double)eng.latency_samples());
+
+    bool ok = load_text("preamp_db=60\nlowshelf_fc=30000\nlowshelf_gain_db=-99\ngraphic_eq=1000:99\n", &cfg);
+    check(ok && cfg.preamp_db == kPreampMax && cfg.lowshelf_fc == kBassFreqMax &&
+          cfg.lowshelf_gain_db == kBassGainMin && cfg.bands.size() == 1 &&
+          cfg.bands[0].gain == kBandMax, "parser clamps out-of-range values", cfg.preamp_db);
+    ok = load_text("preamp_db=-5.5\nlowshelf_fc=65\nlowshelf_gain_db=7.5\n", &cfg);
+    check(ok && cfg.preamp_db == -5.5 && cfg.lowshelf_fc == 65.0 && cfg.lowshelf_gain_db == 7.5,
+          "parser keeps valid values", cfg.preamp_db);
+    for (const char* bad : { "preamp_db=abc\n", "preamp_db=nan\n", "lowshelf_fc=0\n",
+                             "enabled=maybe\n", "graphic_eq=1000\n", "no equals sign\n" })
+        check(!load_text(bad, &cfg), "parser rejects invalid config", 0.0);
+}
+
 int main(int argc, char** argv)
 {
+    run_checks();
+    if (g_failures) {
+        fprintf(stderr, "%d check(s) failed\n", g_failures);
+        return 1;
+    }
+
     const wchar_t* cfg_path = lighteq_config_path();
     LightEqConfig cfg = default_lighteq_config();
     if (argc > 1) {

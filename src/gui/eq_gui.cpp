@@ -426,10 +426,11 @@ static bool g_really_quit = false;
 static HICON g_tray_icons[4] = {};
 static int g_tray_icon_state = -1;
 
-static const double kPreampMin = -30.0, kPreampMax = 30.0, kPreampStep = 0.25;
-static const double kBassGainMin = -20.0, kBassGainMax = 20.0, kBassGainStep = 0.25;
-static const double kBassFreqMin = 20.0, kBassFreqMax = 200.0, kBassFreqStep = 1.0;
-static const double kBandMin = -30.0, kBandMax = 30.0, kBandStep = 0.5;
+// Min/max limits live in config_format.h, shared with the audio engine.
+static const double kPreampStep = 0.25;
+static const double kBassGainStep = 0.25;
+static const double kBassFreqStep = 1.0;
+static const double kBandStep = 0.5;
 
 static double clamp_d(double v, double lo, double hi)
 {

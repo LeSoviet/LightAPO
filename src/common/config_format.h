@@ -3,6 +3,12 @@
 #include <vector>
 #include <string>
 
+// Limits shared by the UI and the audio engine.
+static const double kPreampMin = -30.0, kPreampMax = 30.0;
+static const double kBassGainMin = -20.0, kBassGainMax = 20.0;
+static const double kBassFreqMin = 20.0, kBassFreqMax = 200.0;
+static const double kBandMin = -30.0, kBandMax = 30.0;
+
 struct EqBand {
     double freq;
     double gain;
@@ -24,5 +30,6 @@ const wchar_t* lighteq_config_path();
 const wchar_t* lighteq_meter_path();
 const wchar_t* lighteq_flat_path();
 LightEqConfig default_lighteq_config();
+void clamp_lighteq_config(LightEqConfig* cfg);
 bool load_lighteq_config(const wchar_t* path, LightEqConfig* out);
 bool save_lighteq_config(const wchar_t* path, const LightEqConfig& cfg);

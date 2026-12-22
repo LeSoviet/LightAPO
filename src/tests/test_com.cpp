@@ -112,6 +112,15 @@ int main(int argc, char** argv)
 
     hr = cfg->UnlockForProcess();
     printf("UnlockForProcess: 0x%08lX\n", hr);
+    if (FAILED(hr)) return 1;
+
+    double energy = 0.0;
+    for (float v : buf) {
+        if (!std::isfinite(v)) { printf("output has NaN/Inf\n"); return 1; }
+        energy += (double)v * v;
+    }
+    printf("output energy: %.6g\n", energy);
+    if (energy <= 0.0) { printf("output is silent\n"); return 1; }
 
     rt->Release();
     cfg->Release();

@@ -53,7 +53,8 @@ void EqEngine::design_low_shelf(double gain_db, double fc, double sampleRate, Bi
     // Matches Equalizer APO's "LS" filter: corner frequency with default slope S=0.9.
     const double s = 0.9;
     double center_factor = std::pow(10.0, std::fabs(gain_db) / 80.0 / s);
-    double f = fc * center_factor;
+    // At or above Nyquist the biquad becomes unstable.
+    double f = std::min(fc * center_factor, 0.49 * sampleRate);
 
     double A = std::pow(10.0, gain_db / 40.0);
     double omega = 2.0 * kPi * f / sampleRate;
@@ -159,8 +160,10 @@ void EqEngine::generate_minphase_fir(const std::vector<EqBand>& bands, double sa
     }
 }
 
-bool EqEngine::init(const LightEqConfig& cfg, double sampleRate, int channels)
+bool EqEngine::init(const LightEqConfig& config, double sampleRate, int channels)
 {
+    LightEqConfig cfg = config;
+    clamp_lighteq_config(&cfg);
     if (channels <= 0 || !(sampleRate > 0.0))
         return false;
 
@@ -320,7 +323,7 @@ void EqEngine::process(float* out, const float* in, unsigned frames)
             float* op = out + (size_t)f * chn;
             for (int c = 0; c < chn; c++) {
                 ChannelState& st = ch_[c];
-                float x = ip[c];
+                float x = std::isfinite(ip[c]) ? ip[c] : 0.0f;
                 float y = st.bypass_delay[st.bypass_pos];
                 st.bypass_delay[st.bypass_pos] = x;
                 st.bypass_pos++;
@@ -335,7 +338,8 @@ void EqEngine::process(float* out, const float* in, unsigned frames)
         const float* ip = in + (size_t)f * chn;
         float* op = out + (size_t)f * chn;
         for (int c = 0; c < chn; c++) {
-            double x = (double)ip[c] * preamp_gain_;
+            // One NaN/Inf sample would stay in the filter state forever.
+            double x = std::isfinite(ip[c]) ? (double)ip[c] * preamp_gain_ : 0.0;
             ChannelState& st = ch_[c];
             if (has_ls_)
                 x = st.ls.process(x);

@@ -5,7 +5,7 @@ This checklist covers what can be verified without physical hardware and what re
 ## Automated (CI and local)
 
 - `scripts\build.bat` ends with `BUILD_OK` on a clean Windows runner (GitHub Actions `windows-latest`).
-- `build\test_engine.exe` passes (DSP engine and config loading).
+- `build\test_engine.exe` passes (frequency response, limits, invalid input, bypass and config parsing).
 - `build\test_com.exe` passes from the `build` directory (APO COM exports and offline processing).
 - Update check and diagnostics never require admin rights and never block the UI.
 
