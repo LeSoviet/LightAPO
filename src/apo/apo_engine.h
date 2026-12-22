@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config_format.h"
+#include "limiter.h"
 
 #include <vector>
 
@@ -19,7 +20,7 @@ public:
     int channel_count() const { return channels_; }
     int latency_samples() const {
         return ((has_graphic_ || delay_only_ || bypass_) ? block_size_ - 1 : 0) +
-               (limiter_enabled_ ? limiter_lookahead_ : 0);
+               (limiter_enabled_ ? limiter_.latency_samples() : 0);
     }
     // Current gain reduction in dB (0 when the limiter is off or not reducing).
     float current_limiter_gr_db() const;
@@ -97,12 +98,6 @@ private:
     std::vector<ChannelState> ch_;
 
     bool limiter_enabled_ = false;
-    float limiter_ceiling_ = 1.0f;
-    float limiter_release_coeff_ = 0.0f;
-    int limiter_lookahead_ = 0;
-    int limiter_pos_ = 0;
-    int limiter_hold_ = 0;
-    float limiter_gain_ = 1.0f;
-    std::vector<float> limiter_delay_;
+    SoftLimiter limiter_;
     std::vector<float> frame_buf_;
 };

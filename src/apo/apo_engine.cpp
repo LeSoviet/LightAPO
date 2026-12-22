@@ -205,20 +205,9 @@ bool EqEngine::init(const LightEqConfig& config, double sampleRate, int channels
     delay_only_ = false;
 
     limiter_enabled_ = cfg.limiter_enabled;
-    limiter_ceiling_ = (float)std::pow(10.0, cfg.limiter_ceiling_db / 20.0);
-    limiter_lookahead_ = limiter_enabled_
-        ? std::max(1, (int)std::lround(sampleRate * 0.003)) : 0;
-    double release_ms = cfg.limiter_release_ms > 0.0 ? cfg.limiter_release_ms : 80.0;
-    limiter_release_coeff_ = limiter_enabled_
-        ? (float)(1.0 - std::exp(-1.0 / (release_ms * 0.001 * sampleRate))) : 0.0f;
-    limiter_pos_ = 0;
-    limiter_hold_ = 0;
-    limiter_gain_ = 1.0f;
-    frame_buf_.assign((size_t)channels_, 0.0f);
     if (limiter_enabled_)
-        limiter_delay_.assign((size_t)channels_ * (size_t)limiter_lookahead_, 0.0f);
-    else
-        limiter_delay_.clear();
+        limiter_.init(sampleRate, channels_, cfg.limiter_ceiling_db, 3.0, cfg.limiter_release_ms);
+    frame_buf_.assign((size_t)channels_, 0.0f);
 
     if (bypass_) {
         has_ls_ = false;
@@ -325,10 +314,8 @@ void EqEngine::reset()
             c.out_count = 0;
         }
     }
-    limiter_pos_ = 0;
-    limiter_hold_ = 0;
-    limiter_gain_ = 1.0f;
-    std::fill(limiter_delay_.begin(), limiter_delay_.end(), 0.0f);
+    if (limiter_enabled_)
+        limiter_.reset();
     std::fill(frame_buf_.begin(), frame_buf_.end(), 0.0f);
 }
 
@@ -447,46 +434,14 @@ void EqEngine::process(float* out, const float* in, unsigned frames)
 
 void EqEngine::apply_limiter(float* out_frame)
 {
-    const int chn = channels_;
-    if (!limiter_enabled_) {
-        for (int c = 0; c < chn; c++)
-            out_frame[c] = frame_buf_[c];
-        return;
-    }
-    float peak = 0.0f;
-    for (int c = 0; c < chn; c++) {
-        float a = std::fabs(frame_buf_[c]);
-        if (a > peak)
-            peak = a;
-    }
-    float desired = peak > limiter_ceiling_ ? limiter_ceiling_ / peak : 1.0f;
-    if (desired < limiter_gain_) {
-        limiter_gain_ = desired;
-        limiter_hold_ = limiter_lookahead_;
-    } else if (limiter_hold_ > 0) {
-        limiter_hold_--;
-    } else {
-        limiter_gain_ += (1.0f - limiter_gain_) * limiter_release_coeff_;
-        if (limiter_gain_ > 1.0f)
-            limiter_gain_ = 1.0f;
-    }
-
-    const int L = limiter_lookahead_;
-    for (int c = 0; c < chn; c++) {
-        float* line = &limiter_delay_[(size_t)c * (size_t)L];
-        float delayed = line[limiter_pos_];
-        line[limiter_pos_] = frame_buf_[c];
-        float v = delayed * limiter_gain_;
-        out_frame[c] = std::isfinite(v) ? v : 0.0f;
-    }
-    limiter_pos_++;
-    if (limiter_pos_ >= L)
-        limiter_pos_ = 0;
+    if (limiter_enabled_)
+        limiter_.process_frame(frame_buf_.data());
+    std::copy(frame_buf_.begin(), frame_buf_.end(), out_frame);
 }
 
 float EqEngine::current_limiter_gr_db() const
 {
-    if (!limiter_enabled_ || limiter_gain_ >= 0.999999f)
+    if (!limiter_enabled_ || limiter_.gain() >= 0.999999)
         return 0.0f;
-    return 20.0f * std::log10(limiter_gain_);
+    return (float)(20.0 * std::log10(limiter_.gain()));
 }

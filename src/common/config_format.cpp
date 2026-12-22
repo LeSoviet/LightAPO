@@ -143,7 +143,7 @@ void clamp_lighteq_config(LightEqConfig* cfg)
     cfg->limiter_ceiling_db = limit(cfg->limiter_ceiling_db, kLimiterCeilingMin,
                                     kLimiterCeilingMax, -1.0);
     cfg->limiter_release_ms = limit(cfg->limiter_release_ms, kLimiterReleaseMin,
-                                    kLimiterReleaseMax, 0.0);
+                                    kLimiterReleaseMax, 50.0);
 }
 
 bool load_lighteq_config(const wchar_t* path, LightEqConfig* out)
