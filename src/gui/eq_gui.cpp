@@ -43,6 +43,7 @@ enum {
     TIMER_RECORDER = 4,
     TIMER_UPDATE_START = 5,
     TIMER_UPDATE_POLL = 6,
+    TIMER_CONFIG_WATCH = 7,
     WM_TRAY_CALLBACK = WM_APP + 10,
     WM_UPDATE_RESULT = WM_APP + 11,
     TRAY_ID_ENABLED = 2001,
@@ -105,17 +106,17 @@ static const int kBassFreqY = 160;
 static const int kValueX = 852;
 static const int kProfileL = 404;
 static const int kProfileT = 19;
-static const int kProfileR = 566;
+static const int kProfileR = 648;
 static const int kProfileB = 51;
-static const int kSaveL = 574;
+static const int kSaveL = 656;
 static const int kSaveT = 19;
-static const int kSaveR = 634;
+static const int kSaveR = 716;
 static const int kSaveB = 51;
-static const int kIgnoreL = 642;
+static const int kIgnoreL = 724;
 static const int kIgnoreT = 19;
-static const int kIgnoreR = 702;
+static const int kIgnoreR = 784;
 static const int kIgnoreB = 51;
-static const int kSettingsL = 710;
+static const int kSettingsL = 792;
 static const int kSettingsT = 19;
 static const int kSettingsR = 880;
 static const int kSettingsB = 51;
@@ -315,6 +316,9 @@ static bool g_update_btn_hover = false;
 static bool g_update_btn_pressed = false;
 static bool g_diag_btn_hover = false;
 static bool g_diag_btn_pressed = false;
+static bool g_config_stamp_valid = false;
+static ULONGLONG g_config_mtime = 0;
+static DWORD g_config_size = 0;
 static bool g_bypass_hover = false;
 static bool g_bypass_pressed = false;
 static bool g_clip_guard = false;
@@ -1391,6 +1395,55 @@ static void action_save_preset(HWND hwnd)
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
+static void action_save_prompt(HWND hwnd)
+{
+    if (g_profile.empty())
+        return;
+    std::string raw;
+    if (!prompt_text(hwnd, "Save preset", "Preset name:", g_profile.c_str(), &raw))
+        return;
+    std::string name;
+    const char* err = "Invalid preset name";
+    if (!valid_preset_name(raw, &name, &err)) {
+        set_status(err);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    if (_stricmp(name.c_str(), g_profile.c_str()) == 0) {
+        action_save_preset(hwnd);
+        return;
+    }
+    if (profile_exists(name)) {
+        if (name == "Default") {
+            set_status("Preset already exists");
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return;
+        }
+        char q[320];
+        snprintf(q, sizeof(q), "Preset \"%s\" already exists. Overwrite?", name.c_str());
+        if (!prompt_confirm(hwnd, "Overwrite preset", q, "Overwrite"))
+            return;
+    }
+    KillTimer(hwnd, TIMER_SAVE);
+    g_save_pending = false;
+    if (profile_exists(name))
+        snapshot_profile(name);
+    if (!save_profile_file(name, g_cfg)) {
+        set_status("Could not save preset");
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    g_profile = name;
+    g_unsaved = false;
+    scan_profile_dir();
+    save_active_profile_name();
+    write_engine_config();
+    char buf[200];
+    snprintf(buf, sizeof(buf), "Preset saved: %s", name.c_str());
+    set_status(buf);
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
 static void action_save_as(HWND hwnd)
 {
     std::string initial = (g_profile.empty() || g_profile == "Default") ? "New preset" : g_profile;
@@ -1523,7 +1576,7 @@ static void handle_profile_cmd(HWND hwnd, int cmd)
         std::string name = g_profiles[cmd - PROFILE_ID_BASE];
         select_profile(hwnd, name);
     } else if (cmd == PROFILE_ID_SAVE) {
-        action_save_preset(hwnd);
+        action_save_prompt(hwnd);
     } else if (cmd == PROFILE_ID_SAVE_AS) {
         action_save_as(hwnd);
     } else if (cmd == PROFILE_ID_RENAME) {
@@ -3223,6 +3276,32 @@ static void remove_tray_icon()
     }
 }
 
+static bool read_config_stamp(ULONGLONG& mtime, DWORD& size)
+{
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (!GetFileAttributesExW(lighteq_config_path(), GetFileExInfoStandard, &fad))
+        return false;
+    ULARGE_INTEGER t;
+    t.LowPart = fad.ftLastWriteTime.dwLowDateTime;
+    t.HighPart = fad.ftLastWriteTime.dwHighDateTime;
+    mtime = t.QuadPart;
+    size = fad.nFileSizeLow;
+    return true;
+}
+
+static void remember_config_stamp()
+{
+    ULONGLONG mtime = 0;
+    DWORD size = 0;
+    if (read_config_stamp(mtime, size)) {
+        g_config_mtime = mtime;
+        g_config_size = size;
+        g_config_stamp_valid = true;
+    } else {
+        g_config_stamp_valid = false;
+    }
+}
+
 static bool write_engine_config()
 {
     LightEqConfig out = g_cfg;
@@ -3230,7 +3309,31 @@ static bool write_engine_config()
         out = default_lighteq_config();
         out.enabled = false;
     }
-    return save_atomic(out);
+    bool ok = save_atomic(out);
+    if (ok)
+        remember_config_stamp();
+    return ok;
+}
+
+static void check_external_config_change(HWND hwnd)
+{
+    if (g_drag_kind != DRAG_NONE || g_save_pending)
+        return;
+    ULONGLONG mtime = 0;
+    DWORD size = 0;
+    if (!read_config_stamp(mtime, size))
+        return;
+    if (g_config_stamp_valid && mtime == g_config_mtime && size == g_config_size)
+        return;
+    LightEqConfig cfg;
+    if (!load_lighteq_config(lighteq_config_path(), &cfg) || cfg.bands.empty())
+        return; // External write may still be in progress.
+    g_cfg = cfg;
+    g_unsaved = false;
+    remember_config_stamp();
+    log_line("config reloaded from disk");
+    update_tray_icon(hwnd);
+    InvalidateRect(hwnd, nullptr, FALSE);
 }
 
 static void schedule_save(HWND hwnd)
@@ -3627,6 +3730,21 @@ static void draw_band_card(HDC dc)
     }
 }
 
+static const char* const kMeterTicks[5] = { "-60", "-45", "-30", "-15", "0 dBFS" };
+
+// Map peak amplitude to a -60..0 dBFS bar so the bar reflects perceived level.
+static float meter_bar_fraction(float peak)
+{
+    if (peak <= 1e-5f)
+        return 0.0f;
+    float db = 20.0f * std::log10(peak);
+    if (db <= -60.0f)
+        return 0.0f;
+    if (db >= 0.0f)
+        return 1.0f;
+    return (db + 60.0f) / 60.0f;
+}
+
 static void draw_meter(HDC dc)
 {
     draw_text(dc, "Peak meter", kTopLabelX, kMeterCardY + 20, 100, 20,
@@ -3647,11 +3765,11 @@ static void draw_meter(HDC dc)
         max_peaks[1] = leqm_bits_to_float(InterlockedCompareExchange(&g_meter->max_r_bits, 0, 0));
     }
 
-    const int live_x = kMeterBarL + kMeterBarW + 24;
-    const int max_x = live_x + 82;
-    draw_text(dc, "Live", live_x, kMeterCardY + 3, 60, 14,
+    const int live_x = kMeterBarL + kMeterBarW + 16;
+    const int max_x = live_x + 80;
+    draw_text(dc, "Live", live_x, kMeterCardY + 3, 76, 14,
               DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    draw_text(dc, "Max", max_x, kMeterCardY + 3, 60, 14,
+    draw_text(dc, "Max", max_x, kMeterCardY + 3, 76, 14,
               DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
 
     for (int r = 0; r < 2; r++) {
@@ -3663,7 +3781,7 @@ static void draw_meter(HDC dc)
                    (float)(by + kMeterBarH), 3, g_theme.track);
 
         float peak = peaks[r];
-        float frac = peak > 1.0f ? 1.0f : peak;
+        float frac = meter_bar_fraction(peak);
         float w = frac * kMeterBarW;
         if (w > 4) {
             float db = peak > 1e-6f ? 20.0f * std::log10(peak) : -200.0f;
@@ -3676,35 +3794,34 @@ static void draw_meter(HDC dc)
         char live_buf[64];
         float live_peak = num_peaks[r];
         if (live_peak <= 1e-5f)
-            snprintf(live_buf, sizeof(live_buf), "-inf dB");
+            snprintf(live_buf, sizeof(live_buf), "-inf dBFS");
         else {
             float db = 20.0f * std::log10(live_peak);
-            snprintf(live_buf, sizeof(live_buf), db >= 0.0f ? "+%.1f dB" : "%.1f dB", db);
+            snprintf(live_buf, sizeof(live_buf), db >= 0.0f ? "+%.1f dBFS" : "%.1f dBFS", db);
         }
-        draw_text(dc, live_buf, live_x, by - 6, 60, 18,
+        draw_text(dc, live_buf, live_x, by - 6, 76, 18,
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font,
                   live_peak >= 1.0f ? g_theme.red : g_theme.text);
 
         char max_buf[64];
         float max_peak = max_peaks[r];
         if (max_peak <= 1e-5f)
-            snprintf(max_buf, sizeof(max_buf), "-inf dB");
+            snprintf(max_buf, sizeof(max_buf), "-inf dBFS");
         else {
             float db = 20.0f * std::log10(max_peak);
-            snprintf(max_buf, sizeof(max_buf), db >= 0.0f ? "+%.1f dB" : "%.1f dB", db);
+            snprintf(max_buf, sizeof(max_buf), db >= 0.0f ? "+%.1f dBFS" : "%.1f dBFS", db);
         }
-        draw_text(dc, max_buf, max_x, by - 6, 60, 18,
+        draw_text(dc, max_buf, max_x, by - 6, 76, 18,
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font,
                   max_peak >= 1.0f ? g_theme.red : g_theme.accent);
     }
 
-    // The bar is linear in amplitude, so these dB marks sit at 25%, 50% and 100%.
-    draw_text(dc, "-12", kMeterBarL + kMeterBarW / 4 - 20, 536, 40, 16,
-              DT_CENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    draw_text(dc, "-6", kMeterBarL + kMeterBarW / 2 - 20, 536, 40, 16,
-              DT_CENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    draw_text(dc, "0 dB", kMeterBarL + kMeterBarW - 40, 536, 40, 16,
-              DT_RIGHT | DT_SINGLELINE, g_small_font, g_theme.text2);
+    // Bar scale is -60..0 dBFS with evenly spaced 15 dB ticks.
+    for (int i = 0; i < 5; i++) {
+        int cx = kMeterBarL + (kMeterBarW * i) / 4;
+        draw_text(dc, kMeterTicks[i], cx - 30, 536, 60, 16,
+                  DT_CENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    }
 
     COLORREF clip_fill, clip_border, clip_text;
     if (clip) {
@@ -4654,7 +4771,7 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (btn_click) {
             g_presets.status.clear();
             if (btn == PA_SAVE) {
-                action_save_preset(hwnd);
+                action_save_prompt(hwnd);
                 g_presets.status = "Preset saved";
             } else if (btn == PA_SAVE_AS) {
                 action_save_as(hwnd);
@@ -5365,10 +5482,10 @@ static void paint_recorder_module(HDC dc)
         draw_thumb(dc, x, cy, 8.0f, g_rec_hover == sl.ctl, g_rec_pressed == sl.ctl);
     }
 
-    // Recording level meter (L/R), same style as the peak meter.
+    // Recording level meter (L/R), same style and dBFS scale as the peak meter.
     float peaks[2] = { g_rec_meter_l, g_rec_meter_r };
     float num_peaks[2] = { g_rec_num_l, g_rec_num_r };
-    const int value_x = kRecMeterBarL + kRecMeterBarW + 12;
+    const int value_x = kRecMeterBarL + kRecMeterBarW + 8;
     for (int r = 0; r < 2; r++) {
         int by = r == 0 ? kRecMeterBarY1 : kRecMeterBarY2;
         draw_text(dc, r == 0 ? "L" : "R", kRecMeterBarL - 28, by - 6, 18, 18,
@@ -5378,7 +5495,7 @@ static void paint_recorder_module(HDC dc)
                    (float)(kRecMeterBarL + kRecMeterBarW), (float)(by + kRecMeterBarH),
                    3, g_theme.track);
         float peak = peaks[r];
-        float frac = peak > 1.0f ? 1.0f : peak;
+        float frac = meter_bar_fraction(peak);
         float w = frac * (float)kRecMeterBarW;
         if (w > 4.0f) {
             float db = peak > 1e-6f ? 20.0f * std::log10(peak) : -200.0f;
@@ -5390,22 +5507,21 @@ static void paint_recorder_module(HDC dc)
         char val[32];
         float live_peak = num_peaks[r];
         if (live_peak <= 1e-5f)
-            snprintf(val, sizeof(val), "-inf dB");
+            snprintf(val, sizeof(val), "-inf dBFS");
         else {
             float db = 20.0f * std::log10(live_peak);
-            snprintf(val, sizeof(val), db >= 0.0f ? "+%.1f dB" : "%.1f dB", db);
+            snprintf(val, sizeof(val), db >= 0.0f ? "+%.1f dBFS" : "%.1f dBFS", db);
         }
-        draw_text(dc, val, value_x, by - 6, 80, 18,
+        draw_text(dc, val, value_x, by - 6, 84, 18,
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font,
                   live_peak >= 1.0f ? g_theme.red : g_theme.text);
     }
     int scale_y = kRecCardY + 164;
-    draw_text(dc, "-12", kRecMeterBarL + kRecMeterBarW / 4 - 20, scale_y, 40, 14,
-              DT_CENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    draw_text(dc, "-6", kRecMeterBarL + kRecMeterBarW / 2 - 20, scale_y, 40, 14,
-              DT_CENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    draw_text(dc, "0 dB", kRecMeterBarL + kRecMeterBarW - 40, scale_y, 40, 14,
-              DT_RIGHT | DT_SINGLELINE, g_small_font, g_theme.text2);
+    for (int i = 0; i < 5; i++) {
+        int cx = kRecMeterBarL + (kRecMeterBarW * i) / 4;
+        draw_text(dc, kMeterTicks[i], cx - 30, scale_y, 60, 14,
+                  DT_CENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    }
 }
 
 static void paint_all(HDC dc)
@@ -5754,6 +5870,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetTimer(hwnd, TIMER_RECORDER, 33, nullptr);
         SetTimer(hwnd, TIMER_UPDATE_START, 4500, nullptr);
         SetTimer(hwnd, TIMER_UPDATE_POLL, 1800000, nullptr);
+        SetTimer(hwnd, TIMER_CONFIG_WATCH, 500, nullptr);
         return 0;
 
     case WM_UPDATE_RESULT: {
@@ -6322,7 +6439,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 ReleaseCapture();
             if (click) {
                 g_save_hover = false;
-                action_save_preset(hwnd);
+                action_save_prompt(hwnd);
             }
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
@@ -6543,6 +6660,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             maybe_auto_update_check(hwnd);
             return 0;
         }
+        if (wp == TIMER_CONFIG_WATCH) {
+            check_external_config_change(hwnd);
+            return 0;
+        }
         if (wp == TIMER_RECORDER) {
             RecorderVisualizer rv;
             recorder_get_visualizer(&rv);
@@ -6584,6 +6705,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         KillTimer(hwnd, TIMER_RECORDER);
         KillTimer(hwnd, TIMER_UPDATE_START);
         KillTimer(hwnd, TIMER_UPDATE_POLL);
+        KillTimer(hwnd, TIMER_CONFIG_WATCH);
         close_meter_shared();
         destroy_gdi_objects();
         PostQuitMessage(0);
