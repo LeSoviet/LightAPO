@@ -23,6 +23,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include <vector>
 
 #include "config_format.h"
+#include "hit_test.h"
 #include "meter_shared.h"
 #include "rtk_audio.h"
 #include "audio_recorder.h"
@@ -576,10 +577,7 @@ static int setting_row_at(int x, int y)
 {
     if (x < kSetRowX || x > kSetRowX + kSetRowW)
         return -1;
-    int row = (y - kSetRowY) / kSetRowH;
-    if (row < 0 || row >= kSetRowCount)
-        return -1;
-    return row;
+    return row_index_at(y, kSetRowY, kSetRowH, kSetRowCount);
 }
 
 static bool mic_boost_up_hit(int x, int y)
