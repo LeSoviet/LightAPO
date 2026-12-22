@@ -13,6 +13,7 @@
 #include "update_check.h"
 #include "mixer_logic.h"
 #include "diagnostics_logic.h"
+#include "tray_logic.h"
 #include "app_version.h"
 
 static const double kTwoPi = 6.28318530717958647692;
@@ -702,6 +703,112 @@ static void run_diagnostics_checks()
           "diagnostics renders update error state", 0.0);
 }
 
+static void run_tray_checks()
+{
+    check(tray_icon_state(true, false) == 0, "tray icon state: EQ on", 0.0);
+    check(tray_icon_state(false, false) == 1, "tray icon state: EQ off", 0.0);
+    check(tray_icon_state(true, true) == 2, "tray icon state: recording", 0.0);
+    check(tray_icon_state(false, true) == 3, "tray icon state: recording EQ off", 0.0);
+
+    check(strcmp(tray_tip_for_state(0), "LightAPO") == 0 &&
+          strcmp(tray_tip_for_state(1), "LightAPO - EQ off") == 0 &&
+          strcmp(tray_tip_for_state(2), "LightAPO - Recording") == 0 &&
+          strcmp(tray_tip_for_state(3), "LightAPO - Recording (EQ off)") == 0,
+          "tray tooltips match each state", 0.0);
+
+    check(tray_icon_slot_for_state(0) == 0 && tray_icon_slot_for_state(3) == 3 &&
+          tray_icon_slot_for_state(-1) == -1 && tray_icon_slot_for_state(4) == -1,
+          "tray icon uses variant slots only for valid states", 0.0);
+    check(tray_icon_variant_bypass(1) && !tray_icon_variant_bypass(2) &&
+          tray_icon_variant_recording(2) && !tray_icon_variant_recording(1) &&
+          tray_icon_variant_bypass(3) && tray_icon_variant_recording(3),
+          "tray icon variant flags match state bits", 0.0);
+
+    TrayMenuFlags flags = {};
+    flags.eq_enabled = true;
+    flags.auto_clip = false;
+    flags.recording = false;
+    flags.paused = false;
+    flags.auto_level = true;
+    flags.rec_source = 1;
+    TrayMenuItemState item = tray_menu_item_state(TRAY_CMD_ENABLED, flags, 0);
+    check(strcmp(item.label, "EQ Enabled") == 0 && item.checked && item.enabled,
+          "tray menu EQ item reflects state", 0.0);
+    item = tray_menu_item_state(TRAY_CMD_AUTOCLIP, flags, 0);
+    check(strcmp(item.label, "Auto clip") == 0 && !item.checked && item.enabled,
+          "tray menu auto clip item reflects state", 0.0);
+    item = tray_menu_item_state(TRAY_CMD_RECORD, flags, 0);
+    check(strcmp(item.label, "Record") == 0 && item.enabled,
+          "tray menu record item idle", 0.0);
+    item = tray_menu_item_state(TRAY_CMD_PAUSE, flags, 0);
+    check(strcmp(item.label, "Pause") == 0 && !item.enabled,
+          "tray menu pause disabled while idle", 0.0);
+    item = tray_menu_item_state(TRAY_CMD_SOURCE, flags, 1);
+    check(strcmp(item.label, "Stereo mix (system audio)") == 0 && item.checked && item.enabled,
+          "tray menu source item enabled when idle", 0.0);
+
+    flags.recording = true;
+    flags.paused = true;
+    flags.auto_level = false;
+    item = tray_menu_item_state(TRAY_CMD_RECORD, flags, 0);
+    check(strcmp(item.label, "Stop recording") == 0, "tray menu record item while recording", 0.0);
+    item = tray_menu_item_state(TRAY_CMD_PAUSE, flags, 0);
+    check(strcmp(item.label, "Resume") == 0 && item.enabled,
+          "tray menu pause item while paused", 0.0);
+    item = tray_menu_item_state(TRAY_CMD_AUTOLEVEL, flags, 0);
+    check(!item.checked, "tray menu auto-level checkbox", 0.0);
+    item = tray_menu_item_state(TRAY_CMD_SOURCE, flags, 1);
+    check(item.checked && !item.enabled,
+          "tray menu source item disabled while recording", 0.0);
+    item = tray_menu_item_state(TRAY_CMD_SOURCE, flags, 0);
+    check(strcmp(item.label, "Microphone") == 0 && !item.checked,
+          "tray menu source label and check", 0.0);
+
+    flags.limiter_enabled = true;
+    flags.limiter_ceiling_db = -6.0;
+    flags.limiter_release_ms = 100.0;
+    item = tray_menu_item_state(TRAY_CMD_LIMITER_TOGGLE, flags, 0);
+    check(item.checked && strcmp(item.label, "Enabled") == 0,
+          "tray limiter toggle checked", 0.0);
+    item = tray_menu_item_state(TRAY_CMD_LIMITER_CEILING, flags, -6 + 12);
+    check(item.checked && strcmp(item.label, "-6 dB") == 0,
+          "tray limiter ceiling checked", 0.0);
+    item = tray_menu_item_state(TRAY_CMD_LIMITER_CEILING, flags, 0);
+    check(!item.checked && strcmp(item.label, "-12 dB") == 0,
+          "tray limiter ceiling label", 0.0);
+    item = tray_menu_item_state(TRAY_CMD_LIMITER_RELEASE, flags, 2);
+    check(item.checked && strcmp(item.label, "100 ms") == 0,
+          "tray limiter release checked", 0.0);
+    item = tray_menu_item_state(TRAY_CMD_LIMITER_RELEASE, flags, 0);
+    check(!item.checked && strcmp(item.label, "Auto") == 0,
+          "tray limiter release auto label", 0.0);
+
+    TrayCommand cmd = tray_decode_command(TRAY_ID_ENABLED, 0);
+    check(cmd.action == TRAY_CMD_ENABLED, "tray command maps EQ toggle", 0.0);
+    cmd = tray_decode_command(TRAY_ID_SOURCE_BASE + 2, 0);
+    check(cmd.action == TRAY_CMD_SOURCE && cmd.value == 2,
+          "tray command maps source index", 0.0);
+    cmd = tray_decode_command(LIMITER_ID_CEILING_BASE + 9, 0);
+    check(cmd.action == TRAY_CMD_LIMITER_CEILING && cmd.value == -3,
+          "tray command maps limiter ceiling", 0.0);
+    cmd = tray_decode_command(LIMITER_ID_RELEASE_BASE + 4, 0);
+    check(cmd.action == TRAY_CMD_LIMITER_RELEASE && cmd.value == 4 &&
+          tray_limiter_release_ms(cmd.value) == 400.0,
+          "tray command maps limiter release", 0.0);
+    cmd = tray_decode_command(PROFILE_ID_BASE + 1, 2);
+    check(cmd.action == TRAY_CMD_PROFILE && cmd.value == 1,
+          "tray command maps preset profile", 0.0);
+    cmd = tray_decode_command(PROFILE_ID_BASE + 2, 2);
+    check(cmd.action == TRAY_CMD_NONE, "tray command rejects profile out of range", 0.0);
+    cmd = tray_decode_command(999, 0);
+    check(cmd.action == TRAY_CMD_NONE, "tray command rejects unknown id", 0.0);
+    check(strcmp(tray_menu_item_state(TRAY_CMD_SHOW, flags, 0).label, "Open LightAPO") == 0 &&
+          strcmp(tray_menu_item_state(TRAY_CMD_MIXER, flags, 0).label, "Mixer...") == 0 &&
+          strcmp(tray_menu_item_state(TRAY_CMD_SETTINGS, flags, 0).label, "More...") == 0 &&
+          strcmp(tray_menu_item_state(TRAY_CMD_QUIT, flags, 0).label, "Quit") == 0,
+          "tray menu static labels", 0.0);
+}
+
 int main(int argc, char** argv)
 {
     run_checks();
@@ -709,6 +816,7 @@ int main(int argc, char** argv)
     run_mixer_checks();
     run_presets_checks();
     run_diagnostics_checks();
+    run_tray_checks();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

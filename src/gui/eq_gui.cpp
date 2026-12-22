@@ -33,6 +33,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "presets_window.h"
 #include "update_check.h"
 #include "diagnostics.h"
+#include "tray.h"
 
 #ifdef _MSC_VER
 #pragma comment(lib, "gdiplus.lib")
@@ -50,27 +51,8 @@ enum {
     TIMER_UPDATE_START = 5,
     TIMER_UPDATE_POLL = 6,
     TIMER_CONFIG_WATCH = 7,
-    WM_TRAY_CALLBACK = WM_APP + 10,
     WM_UPDATE_RESULT = WM_APP + 11,
     WM_SHOW_EXISTING = WM_APP + 12,
-    TRAY_ID_ENABLED = 2001,
-    TRAY_ID_QUIT = 2002,
-    TRAY_ID_RECORD = 2003,
-    TRAY_ID_SHOW = 2004,
-    TRAY_ID_AUTOCLIP = 2005,
-    TRAY_ID_PRESETS = 2006,
-    TRAY_ID_PAUSE = 2007,
-    TRAY_ID_RECORDINGS = 2008,
-    TRAY_ID_AUTOLEVEL = 2009,
-    TRAY_ID_SOURCE_BASE = 2010,
-    TRAY_ID_SETTINGS = 2014,
-    TRAY_ID_UPDATE = 2015,
-    LIMITER_ID_TOGGLE = 2100,
-    LIMITER_ID_CEILING_BASE = 2110,
-    LIMITER_ID_RELEASE_BASE = 2120,
-    TRAY_ID_MIXER = 2016,
-    TRAY_ID_PROFILE_BASE = 3000,
-    PROFILE_ID_BASE = 1000,
     PROFILE_ID_SAVE = 9001,
     PROFILE_ID_SAVE_AS = 9002,
     PROFILE_ID_RENAME = 9003,
@@ -424,13 +406,9 @@ static std::vector<std::string> g_history_files;
 
 static HICON g_icon_big = nullptr;
 static HICON g_icon_small = nullptr;
-static NOTIFYICONDATAA g_nid;
-static bool g_tray_added = false;
 static UINT g_msg_taskbar_created = 0;
 static DWORD g_last_tray_dblclick = 0;
 static bool g_really_quit = false;
-static HICON g_tray_icons[4] = {};
-static int g_tray_icon_state = -1;
 
 // Min/max limits live in config_format.h, shared with the audio engine.
 static const double kPreampStep = 0.25;
@@ -703,7 +681,6 @@ static void draw_plain_button(HDC dc, int l, int t, int r, int b, const char* te
 static COLORREF shade_color(COLORREF c, float f);
 static bool write_engine_config();
 static bool copy_file_to_clipboard(HWND owner, const std::wstring& path);
-static void update_tray_icon(HWND hwnd);
 static void open_mixer(HWND hwnd);
 static void open_recordings_window(HWND owner);
 static void maybe_auto_update_check(HWND hwnd);
@@ -1880,14 +1857,7 @@ static void show_recorder_source_menu(HWND hwnd)
 static void show_native_notification(HWND hwnd, const char* title, const char* body)
 {
     (void)hwnd;
-    if (!g_tray_added)
-        return;
-    NOTIFYICONDATAA nid = g_nid;
-    nid.uFlags = NIF_INFO;
-    nid.dwInfoFlags = NIIF_INFO;
-    lstrcpynA(nid.szInfoTitle, title, sizeof(nid.szInfoTitle));
-    lstrcpynA(nid.szInfo, body, sizeof(nid.szInfo));
-    Shell_NotifyIconA(NIM_MODIFY, &nid);
+    show_tray_notification(title, body);
 }
 
 struct UpdateResult {
@@ -2163,7 +2133,7 @@ static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify)
             show_native_notification(hwnd, "Recording saved", name.c_str());
         }
     }
-    update_tray_icon(hwnd);
+    update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
 }
 
 static void toggle_recording(HWND hwnd)
@@ -2186,7 +2156,7 @@ static void toggle_recording(HWND hwnd)
             set_status("Recording...");
         }
     }
-    update_tray_icon(hwnd);
+    update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
@@ -2382,44 +2352,6 @@ static void update_mic_volume_from_x(HWND hwnd, int x)
     }
 }
 
-static int tray_icon_state()
-{
-    return (g_cfg.enabled ? 0 : 1) | (recorder_is_recording() ? 2 : 0);
-}
-
-static HICON tray_icon_for_state(int state)
-{
-    if (state >= 0 && state < 4 && g_tray_icons[state])
-        return g_tray_icons[state];
-    return g_icon_small;
-}
-
-static const char* tray_tip_for_state(int state)
-{
-    switch (state & 3) {
-    case 1: return "LightAPO - EQ off";
-    case 2: return "LightAPO - Recording";
-    case 3: return "LightAPO - Recording (EQ off)";
-    default: return "LightAPO";
-    }
-}
-
-static void update_tray_icon(HWND hwnd)
-{
-    (void)hwnd;
-    if (!g_tray_added)
-        return;
-    int state = tray_icon_state();
-    if (state == g_tray_icon_state)
-        return;
-    g_tray_icon_state = state;
-    g_nid.hIcon = tray_icon_for_state(state);
-    lstrcpynA(g_nid.szTip, tray_tip_for_state(state), sizeof(g_nid.szTip));
-    NOTIFYICONDATAA nid = g_nid;
-    nid.uFlags = NIF_ICON | NIF_TIP;
-    Shell_NotifyIconA(NIM_MODIFY, &nid);
-}
-
 static void toggle_eq(HWND hwnd)
 {
     g_cfg.enabled = !g_cfg.enabled;
@@ -2430,7 +2362,7 @@ static void toggle_eq(HWND hwnd)
     } else {
         set_status("Could not write config.txt");
     }
-    update_tray_icon(hwnd);
+    update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
@@ -2446,217 +2378,135 @@ static void toggle_clip_guard(HWND hwnd)
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
-static void show_tray_menu(HWND hwnd)
+static void tray_show_window(HWND hwnd)
 {
-    HMENU menu = CreatePopupMenu();
-    if (!menu)
-        return;
-    bool recording = recorder_is_recording();
-    bool paused = recorder_is_paused();
-
-    AppendMenuA(menu, MF_STRING, TRAY_ID_SHOW, "Open LightAPO");
-    if (update_available()) {
-        std::string update_label = "Update available: v" + g_update_latest;
-        AppendMenuA(menu, MF_STRING, TRAY_ID_UPDATE, update_label.c_str());
-    }
-    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuA(menu, MF_STRING | (g_cfg.enabled ? MF_CHECKED : 0), TRAY_ID_ENABLED, "EQ Enabled");
-    AppendMenuA(menu, MF_STRING | (g_clip_guard ? MF_CHECKED : 0), TRAY_ID_AUTOCLIP, "Auto clip");
-
-    HMENU lim_menu = CreatePopupMenu();
-    if (lim_menu) {
-        AppendMenuA(lim_menu, MF_STRING | (g_cfg.limiter_enabled ? MF_CHECKED : 0),
-                    LIMITER_ID_TOGGLE, "Enabled");
-        AppendMenuA(lim_menu, MF_SEPARATOR, 0, nullptr);
-        HMENU ceil_menu = CreatePopupMenu();
-        if (ceil_menu) {
-            int cur = (int)std::lround(g_cfg.limiter_ceiling_db);
-            for (int db = 0; db >= -12; db--) {
-                char label[24];
-                snprintf(label, sizeof(label), "%d dB", db);
-                UINT flags = MF_STRING | (cur == db ? MF_CHECKED : 0);
-                AppendMenuA(ceil_menu, flags, LIMITER_ID_CEILING_BASE + (db + 12), label);
-            }
-            AppendMenuA(lim_menu, MF_POPUP, (UINT_PTR)ceil_menu, "Ceiling");
-        }
-        HMENU rel_menu = CreatePopupMenu();
-        if (rel_menu) {
-            const double rels[] = { 0.0, 50.0, 100.0, 200.0, 400.0 };
-            const char* rel_labels[] = { "Auto", "50 ms", "100 ms", "200 ms", "400 ms" };
-            for (int i = 0; i < 5; i++) {
-                UINT flags = MF_STRING |
-                    (std::fabs(g_cfg.limiter_release_ms - rels[i]) < 0.5 ? MF_CHECKED : 0);
-                AppendMenuA(rel_menu, flags, LIMITER_ID_RELEASE_BASE + i, rel_labels[i]);
-            }
-            AppendMenuA(lim_menu, MF_POPUP, (UINT_PTR)rel_menu, "Release");
-        }
-        AppendMenuA(menu, MF_POPUP, (UINT_PTR)lim_menu, "Output limiter");
-    }
-
-    HMENU preset_menu = CreatePopupMenu();
-    if (preset_menu) {
-        for (size_t i = 0; i < g_profiles.size(); i++) {
-            UINT flags = MF_STRING | (g_profiles[i] == g_profile ? MF_CHECKED : 0);
-            std::wstring wlabel = utf8_to_wide(g_profiles[i]);
-            AppendMenuW(preset_menu, flags, PROFILE_ID_BASE + (int)i, wlabel.c_str());
-        }
-        AppendMenuA(preset_menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuA(preset_menu, MF_STRING, TRAY_ID_PRESETS, "Manage presets...");
-        AppendMenuA(menu, MF_POPUP, (UINT_PTR)preset_menu, "Presets");
-    }
-
-    HMENU rec_menu = CreatePopupMenu();
-    if (rec_menu) {
-        AppendMenuA(rec_menu, MF_STRING, TRAY_ID_RECORD,
-                    recording ? "Stop recording" : "Record");
-        AppendMenuA(rec_menu, MF_STRING | (recording ? 0 : MF_GRAYED), TRAY_ID_PAUSE,
-                    paused ? "Resume" : "Pause");
-        AppendMenuA(rec_menu, MF_STRING | (g_rec_auto_level ? MF_CHECKED : 0), TRAY_ID_AUTOLEVEL,
-                    "Auto-level mic + stereo mix");
-        HMENU src_menu = CreatePopupMenu();
-        if (src_menu) {
-            const char* src_labels[3] = {
-                "Microphone", "Stereo mix (system audio)", "Microphone + Stereo mix"
-            };
-            for (int i = 0; i < 3; i++) {
-                UINT flags = MF_STRING | (g_rec_source == i ? MF_CHECKED : 0) |
-                             (recording ? MF_GRAYED : 0);
-                AppendMenuA(src_menu, flags, TRAY_ID_SOURCE_BASE + i, src_labels[i]);
-            }
-            AppendMenuA(rec_menu, MF_POPUP, (UINT_PTR)src_menu, "Source");
-        }
-        AppendMenuA(rec_menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuA(rec_menu, MF_STRING, TRAY_ID_RECORDINGS, "Recent recordings...");
-        AppendMenuA(menu, MF_POPUP, (UINT_PTR)rec_menu, "Recorder");
-    }
-
-    AppendMenuA(menu, MF_STRING, TRAY_ID_MIXER, "Mixer...");
-    AppendMenuA(menu, MF_STRING, TRAY_ID_SETTINGS, "More...");
-    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuA(menu, MF_STRING, TRAY_ID_QUIT, "Quit");
-
-    POINT pt;
-    GetCursorPos(&pt);
-    RECT work;
-    int x = pt.x;
-    int y = pt.y;
-    UINT flags = TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY;
-    if (SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0)) {
-        if (x < work.left + 4) x = work.left + 4;
-        if (x > work.right - 4) x = work.right - 4;
-        y = work.bottom - 4;
-        flags |= TPM_BOTTOMALIGN | TPM_RIGHTALIGN;
-    }
+    ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
     SetForegroundWindow(hwnd);
-    int cmd = (int)TrackPopupMenuEx(menu, flags, x, y, hwnd, nullptr);
-    DestroyMenu(menu);
-    PostMessageA(hwnd, WM_NULL, 0, 0);
+}
 
-    if (cmd == TRAY_ID_SHOW) {
-        ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
-        SetForegroundWindow(hwnd);
-    } else if (cmd == TRAY_ID_UPDATE) {
-        open_update_url();
-    } else if (cmd == TRAY_ID_ENABLED) {
-        toggle_eq(hwnd);
-    } else if (cmd == TRAY_ID_AUTOCLIP) {
-        toggle_clip_guard(hwnd);
-    } else if (cmd == LIMITER_ID_TOGGLE) {
-        g_cfg.limiter_enabled = !g_cfg.limiter_enabled;
-        g_unsaved = true;
-        bool ok = write_engine_config();
-        set_status(ok ? (g_cfg.limiter_enabled ? "Output limiter enabled" : "Output limiter disabled")
-                      : "Could not write config.txt");
+static void tray_open_update(HWND hwnd)
+{
+    (void)hwnd;
+    open_update_url();
+}
+
+static void tray_set_limiter_enabled(HWND hwnd, bool enabled)
+{
+    g_cfg.limiter_enabled = enabled;
+    g_unsaved = true;
+    bool ok = write_engine_config();
+    set_status(ok ? (g_cfg.limiter_enabled ? "Output limiter enabled" : "Output limiter disabled")
+                  : "Could not write config.txt");
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void tray_set_limiter_ceiling(HWND hwnd, double ceiling)
+{
+    g_cfg.limiter_ceiling_db = ceiling;
+    g_unsaved = true;
+    bool ok = write_engine_config();
+    char msg[64];
+    snprintf(msg, sizeof(msg), "Limiter ceiling %.0f dB", g_cfg.limiter_ceiling_db);
+    set_status(ok ? msg : "Could not write config.txt");
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void tray_set_limiter_release(HWND hwnd, double release_ms)
+{
+    g_cfg.limiter_release_ms = release_ms;
+    g_unsaved = true;
+    bool ok = write_engine_config();
+    char msg[64];
+    if (g_cfg.limiter_release_ms <= 0.0)
+        snprintf(msg, sizeof(msg), "Limiter release auto");
+    else
+        snprintf(msg, sizeof(msg), "Limiter release %.0f ms", g_cfg.limiter_release_ms);
+    set_status(ok ? msg : "Could not write config.txt");
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void tray_open_settings(HWND hwnd)
+{
+    ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+    g_view = 1;
+    reset_page_interaction();
+    refresh_settings_cache();
+    maybe_auto_update_check(hwnd);
+    set_status("");
+    InvalidateRect(hwnd, nullptr, FALSE);
+    SetForegroundWindow(hwnd);
+}
+
+static void tray_toggle_record(HWND hwnd)
+{
+    if (recorder_is_recording())
+        finish_recording_ui(hwnd, true, true);
+    else
+        toggle_recording(hwnd);
+}
+
+static void tray_set_auto_level(HWND hwnd, bool enabled)
+{
+    g_rec_auto_level = enabled;
+    reg_set_dword(L"RecorderAutoLevel", g_rec_auto_level ? 1 : 0);
+    recorder_set_auto_level(g_rec_auto_level);
+    set_status(g_rec_auto_level ? "Auto-level enabled for mic + stereo mix"
+                                : "Auto-level disabled - manual levels");
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void tray_set_rec_source(HWND hwnd, int source)
+{
+    if (!recorder_is_recording()) {
+        g_rec_source = source;
+        reg_set_dword(L"RecorderSource", (DWORD)g_rec_source);
+        std::string msg = std::string("Recording source: ") + recorder_source_name(g_rec_source);
+        set_status(msg.c_str());
         InvalidateRect(hwnd, nullptr, FALSE);
-    } else if (cmd >= LIMITER_ID_CEILING_BASE && cmd < LIMITER_ID_CEILING_BASE + 13) {
-        g_cfg.limiter_ceiling_db = (double)((cmd - LIMITER_ID_CEILING_BASE) - 12);
-        g_unsaved = true;
-        bool ok = write_engine_config();
-        char msg[64];
-        snprintf(msg, sizeof(msg), "Limiter ceiling %.0f dB", g_cfg.limiter_ceiling_db);
-        set_status(ok ? msg : "Could not write config.txt");
-        InvalidateRect(hwnd, nullptr, FALSE);
-    } else if (cmd >= LIMITER_ID_RELEASE_BASE && cmd < LIMITER_ID_RELEASE_BASE + 5) {
-        static const double rels[] = { 0.0, 50.0, 100.0, 200.0, 400.0 };
-        g_cfg.limiter_release_ms = rels[cmd - LIMITER_ID_RELEASE_BASE];
-        g_unsaved = true;
-        bool ok = write_engine_config();
-        char msg[64];
-        if (g_cfg.limiter_release_ms <= 0.0)
-            snprintf(msg, sizeof(msg), "Limiter release auto");
-        else
-            snprintf(msg, sizeof(msg), "Limiter release %.0f ms", g_cfg.limiter_release_ms);
-        set_status(ok ? msg : "Could not write config.txt");
-        InvalidateRect(hwnd, nullptr, FALSE);
-    } else if (cmd == TRAY_ID_PRESETS) {
-        open_presets_window(hwnd);
-    } else if (cmd == TRAY_ID_MIXER) {
-        open_mixer(hwnd);
-    } else if (cmd == TRAY_ID_SETTINGS) {
-        ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
-        g_view = 1;
-        reset_page_interaction();
-        refresh_settings_cache();
-        maybe_auto_update_check(hwnd);
-        set_status("");
-        InvalidateRect(hwnd, nullptr, FALSE);
-        SetForegroundWindow(hwnd);
-    } else if (cmd == TRAY_ID_RECORDINGS) {
-        open_recordings_window(hwnd);
-    } else if (cmd == TRAY_ID_RECORD) {
-        if (recorder_is_recording())
-            finish_recording_ui(hwnd, true, true);
-        else
-            toggle_recording(hwnd);
-    } else if (cmd == TRAY_ID_PAUSE) {
-        toggle_recording_pause(hwnd);
-    } else if (cmd == TRAY_ID_AUTOLEVEL) {
-        g_rec_auto_level = !g_rec_auto_level;
-        reg_set_dword(L"RecorderAutoLevel", g_rec_auto_level ? 1 : 0);
-        recorder_set_auto_level(g_rec_auto_level);
-        set_status(g_rec_auto_level ? "Auto-level enabled for mic + stereo mix"
-                                    : "Auto-level disabled - manual levels");
-        InvalidateRect(hwnd, nullptr, FALSE);
-    } else if (cmd >= TRAY_ID_SOURCE_BASE && cmd <= TRAY_ID_SOURCE_BASE + 2) {
-        if (!recorder_is_recording()) {
-            g_rec_source = cmd - TRAY_ID_SOURCE_BASE;
-            reg_set_dword(L"RecorderSource", (DWORD)g_rec_source);
-            std::string msg = std::string("Recording source: ") + recorder_source_name(g_rec_source);
-            set_status(msg.c_str());
-            InvalidateRect(hwnd, nullptr, FALSE);
-        }
-    } else if (cmd == TRAY_ID_QUIT) {
-        g_really_quit = true;
-        DestroyWindow(hwnd);
-    } else if (cmd >= PROFILE_ID_BASE && cmd < PROFILE_ID_BASE + (int)g_profiles.size()) {
-        std::string name = g_profiles[cmd - PROFILE_ID_BASE];
-        select_profile(hwnd, name);
     }
 }
 
-static void add_tray_icon(HWND hwnd)
+static void tray_quit(HWND hwnd)
 {
-    memset(&g_nid, 0, sizeof(g_nid));
-    g_nid.cbSize = sizeof(g_nid);
-    g_nid.hWnd = hwnd;
-    g_nid.uID = 1;
-    g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-    g_nid.uCallbackMessage = WM_TRAY_CALLBACK;
-    int state = tray_icon_state();
-    g_tray_icon_state = state;
-    HICON icon = tray_icon_for_state(state);
-    g_nid.hIcon = icon ? icon : LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
-    lstrcpynA(g_nid.szTip, tray_tip_for_state(state), sizeof(g_nid.szTip));
-    if (Shell_NotifyIconA(NIM_ADD, &g_nid))
-        g_tray_added = true;
+    g_really_quit = true;
+    DestroyWindow(hwnd);
 }
 
-static void remove_tray_icon()
+static void present_tray_menu(HWND hwnd)
 {
-    if (g_tray_added) {
-        Shell_NotifyIconA(NIM_DELETE, &g_nid);
-        g_tray_added = false;
-    }
+    TrayMenuHost host = {};
+    host.hwnd = hwnd;
+    host.flags.update_available = update_available();
+    host.flags.update_version = g_update_latest.c_str();
+    host.flags.eq_enabled = g_cfg.enabled;
+    host.flags.auto_clip = g_clip_guard;
+    host.flags.limiter_enabled = g_cfg.limiter_enabled;
+    host.flags.limiter_ceiling_db = g_cfg.limiter_ceiling_db;
+    host.flags.limiter_release_ms = g_cfg.limiter_release_ms;
+    host.flags.recording = recorder_is_recording();
+    host.flags.paused = recorder_is_paused();
+    host.flags.auto_level = g_rec_auto_level;
+    host.flags.rec_source = g_rec_source;
+    host.profiles = &g_profiles;
+    host.profile = &g_profile;
+    host.show_window = tray_show_window;
+    host.open_update = tray_open_update;
+    host.toggle_eq = toggle_eq;
+    host.toggle_clip_guard = toggle_clip_guard;
+    host.set_limiter_enabled = tray_set_limiter_enabled;
+    host.set_limiter_ceiling = tray_set_limiter_ceiling;
+    host.set_limiter_release = tray_set_limiter_release;
+    host.open_presets = open_presets_window;
+    host.open_mixer = open_mixer;
+    host.open_settings = tray_open_settings;
+    host.open_recordings = open_recordings_window;
+    host.toggle_record = tray_toggle_record;
+    host.toggle_pause = toggle_recording_pause;
+    host.set_auto_level = tray_set_auto_level;
+    host.set_rec_source = tray_set_rec_source;
+    host.select_profile = select_profile;
+    host.quit = tray_quit;
+    show_tray_menu(host);
 }
 
 static bool read_config_stamp(ULONGLONG& mtime, DWORD& size)
@@ -2723,7 +2573,7 @@ static void check_external_config_change(HWND hwnd)
     g_unsaved = false;
     remember_config_stamp();
     log_line("config reloaded from disk");
-    update_tray_icon(hwnd);
+    update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
@@ -4833,7 +4683,7 @@ static void hit_test_and_begin_drag(HWND hwnd, int x, int y)
 static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (g_msg_taskbar_created && msg == g_msg_taskbar_created) {
-        add_tray_icon(hwnd);
+        add_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
         return 0;
     }
 
@@ -4849,7 +4699,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CREATE:
         g_main_hwnd = hwnd;
         open_meter_shared();
-        add_tray_icon(hwnd);
+        add_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
         SetTimer(hwnd, TIMER_METER, 33, nullptr);
         SetTimer(hwnd, TIMER_RECORDER, 33, nullptr);
         SetTimer(hwnd, TIMER_UPDATE_START, 4500, nullptr);
@@ -4893,7 +4743,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_RBUTTONUP:
         case WM_CONTEXTMENU:
             KillTimer(hwnd, TIMER_TRAY_CLICK);
-            show_tray_menu(hwnd);
+            present_tray_menu(hwnd);
             break;
         }
         return 0;
@@ -5574,7 +5424,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp == TIMER_TRAY_CLICK) {
             KillTimer(hwnd, TIMER_TRAY_CLICK);
-            show_tray_menu(hwnd);
+            present_tray_menu(hwnd);
             return 0;
         }
         if (wp == TIMER_SAVE) {
@@ -5679,7 +5529,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     set_status("Recording stopped: audio device disconnected");
                 }
                 recorder_stop();
-                update_tray_icon(hwnd);
+                update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             bool active = recording && !recorder_is_paused();
@@ -5727,86 +5577,6 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     return DefWindowProcA(hwnd, msg, wp, lp);
-}
-
-static HICON make_tray_icon_variant(bool bypass, bool recording)
-{
-    if (!g_icon_small)
-        return nullptr;
-    Gdiplus::Bitmap* base = Gdiplus::Bitmap::FromHICON(g_icon_small);
-    if (!base)
-        return nullptr;
-    UINT w = base->GetWidth(), h = base->GetHeight();
-    Gdiplus::Bitmap bmp(w, h, PixelFormat32bppARGB);
-    Gdiplus::Rect rect(0, 0, (INT)w, (INT)h);
-    Gdiplus::BitmapData src = {}, dst = {};
-    bool src_ok = base->LockBits(&rect, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &src) == Gdiplus::Ok;
-    bool dst_ok = src_ok && bmp.LockBits(&rect, Gdiplus::ImageLockModeWrite, PixelFormat32bppARGB, &dst) == Gdiplus::Ok;
-    if (src_ok && dst_ok) {
-        for (UINT y = 0; y < h; y++) {
-            BYTE* sp = (BYTE*)src.Scan0 + (size_t)y * (size_t)src.Stride;
-            BYTE* dp = (BYTE*)dst.Scan0 + (size_t)y * (size_t)dst.Stride;
-            for (UINT x = 0; x < w; x++) {
-                BYTE b = sp[x * 4 + 0], g = sp[x * 4 + 1], r = sp[x * 4 + 2], a = sp[x * 4 + 3];
-                if (bypass && a > 0) {
-                    bool white = (r > 190 && g > 190 && b > 190);
-                    if (!white) {
-                        float lum = 0.30f * r + 0.59f * g + 0.11f * b;
-                        r = (BYTE)lum;
-                        g = (BYTE)lum;
-                        b = (BYTE)lum;
-                    }
-                }
-                dp[x * 4 + 0] = b;
-                dp[x * 4 + 1] = g;
-                dp[x * 4 + 2] = r;
-                dp[x * 4 + 3] = a;
-            }
-        }
-    }
-    if (dst_ok)
-        bmp.UnlockBits(&dst);
-    if (src_ok)
-        base->UnlockBits(&src);
-    delete base;
-
-    if (recording) {
-        Gdiplus::Graphics g(&bmp);
-        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        float min_dim = (float)(w < h ? w : h);
-        float rad = min_dim * 0.27f;
-        float cx = (float)w - rad - 0.5f;
-        float cy = (float)h - rad - 0.5f;
-        Gdiplus::SolidBrush white(Gdiplus::Color(255, 255, 255, 255));
-        g.FillEllipse(&white, cx - rad, cy - rad, rad * 2.0f, rad * 2.0f);
-        Gdiplus::SolidBrush red(Gdiplus::Color(255, 215, 35, 35));
-        g.FillEllipse(&red, cx - rad + 1.2f, cy - rad + 1.2f,
-                      (rad - 1.2f) * 2.0f, (rad - 1.2f) * 2.0f);
-    }
-    HICON icon = nullptr;
-    bmp.GetHICON(&icon);
-    return icon;
-}
-
-static void init_tray_state_icons()
-{
-    for (int i = 0; i < 4; i++) {
-        if (g_tray_icons[i]) {
-            DestroyIcon(g_tray_icons[i]);
-            g_tray_icons[i] = nullptr;
-        }
-        g_tray_icons[i] = make_tray_icon_variant((i & 1) != 0, (i & 2) != 0);
-    }
-}
-
-static void destroy_tray_state_icons()
-{
-    for (int i = 0; i < 4; i++) {
-        if (g_tray_icons[i]) {
-            DestroyIcon(g_tray_icons[i]);
-            g_tray_icons[i] = nullptr;
-        }
-    }
 }
 
 // Returns false when another instance is already running in this session.
@@ -5923,7 +5693,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     g_icon_small = (HICON)LoadImageA(inst, MAKEINTRESOURCEA(1), IMAGE_ICON,
                                      GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
                                      LR_DEFAULTCOLOR);
-    init_tray_state_icons();
+    init_tray_state_icons(g_icon_small);
 
     WNDCLASSA wc;
     memset(&wc, 0, sizeof(wc));
