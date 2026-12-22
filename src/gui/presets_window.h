@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "config_format.h"
+#include "presets_logic.h"
 #include "ui_theme.h"
 
 // Presets and history module (moved out of eq_gui.cpp). eq_gui.cpp supplies the
@@ -36,12 +37,13 @@ struct PresetsHost {
     void (*title_bar)(HWND) = nullptr;
     void (*invalidate)(HWND) = nullptr;
     void (*set_status)(const char*) = nullptr;
+    const char* last_status = ""; // text of the latest set_status call
     void (*log)(const char*, ...) = nullptr;
     bool (*write_engine_config)() = nullptr;
-    void (*save_prompt)(HWND) = nullptr;
-    void (*save_as)(HWND) = nullptr;
-    void (*rename_preset)(HWND) = nullptr;
-    void (*delete_preset)(HWND) = nullptr;
+    PresetActionResult (*save_prompt)(HWND) = nullptr;
+    PresetActionResult (*save_as)(HWND) = nullptr;
+    PresetActionResult (*rename_preset)(HWND) = nullptr;
+    PresetActionResult (*delete_preset)(HWND) = nullptr;
     std::string (*wide_to_utf8)(const std::wstring&) = nullptr;
     std::wstring (*utf8_to_wide)(const std::string&) = nullptr;
 };
@@ -56,10 +58,10 @@ bool save_profile_file(const std::string& name, const LightEqConfig& cfg);
 void save_active_profile_name();
 void scan_profile_dir();
 void init_profiles();
-void select_profile(HWND hwnd, const std::string& name);
+bool select_profile(HWND hwnd, const std::string& name);
 void snapshot_profile(const std::string& profile);
 void list_history_files(const std::string& profile);
-void apply_history_file(HWND hwnd, const std::string& path);
+bool apply_history_file(HWND hwnd, const std::string& path);
 
 // Presets window.
 void open_presets_window(HWND owner);

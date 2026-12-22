@@ -446,6 +446,16 @@ static void run_presets_checks()
     check(preset_btn_disabled("Default", PA_RENAME) && preset_btn_disabled("Default", PA_DELETE) &&
           !preset_btn_disabled("Default", PA_SAVE) && !preset_btn_disabled("Rock", PA_RENAME),
           "preset buttons disabled on Default", 0.0);
+    check(preset_action_status(PA_SAVE, PresetActionResult::Done, "x") == "Preset saved" &&
+          preset_action_status(PA_SAVE_AS, PresetActionResult::Done, "x") == "Preset saved" &&
+          preset_action_status(PA_RENAME, PresetActionResult::Done, "x") == "Preset renamed" &&
+          preset_action_status(PA_DELETE, PresetActionResult::Done, "x") == "Preset deleted",
+          "preset status confirms completed actions", 0.0);
+    check(preset_action_status(PA_SAVE, PresetActionResult::Cancelled, "x").empty() &&
+          preset_action_status(PA_DELETE, PresetActionResult::Cancelled, "x").empty(),
+          "preset status stays empty after a cancelled action", 0.0);
+    check(preset_action_status(PA_RENAME, PresetActionResult::Failed, "Could not rename preset") ==
+          "Could not rename preset", "preset status shows why an action failed", 0.0);
     check(preset_slot_at(20, kPresetListY, kPresetLeftX, kPresetLeftW) == 0 &&
           preset_slot_at(326, kPresetListY + kPresetRowPitch, kPresetLeftX, kPresetLeftW) == 1 &&
           preset_slot_at(327, kPresetListY, kPresetLeftX, kPresetLeftW) == -1 &&
