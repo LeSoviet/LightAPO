@@ -34,6 +34,7 @@ enum {
     WM_TRAY_CALLBACK = WM_APP + 10,
     TRAY_ID_ENABLED = 2001,
     TRAY_ID_QUIT = 2002,
+    TRAY_ID_RECORD = 2003,
     TRAY_ID_PROFILE_BASE = 3000,
     PROFILE_ID_BASE = 1000,
     PROFILE_ID_SAVE = 9001,
@@ -81,20 +82,24 @@ static const int kBassFreqY = 160;
 static const int kValueX = 852;
 static const int kProfileL = 404;
 static const int kProfileT = 19;
-static const int kProfileR = 614;
+static const int kProfileR = 566;
 static const int kProfileB = 51;
-static const int kSaveL = 622;
+static const int kSaveL = 574;
 static const int kSaveT = 19;
-static const int kSaveR = 692;
+static const int kSaveR = 634;
 static const int kSaveB = 51;
-static const int kIgnoreL = 700;
+static const int kIgnoreL = 642;
 static const int kIgnoreT = 19;
-static const int kIgnoreR = 782;
+static const int kIgnoreR = 702;
 static const int kIgnoreB = 51;
-static const int kSettingsL = 790;
+static const int kSettingsL = 710;
 static const int kSettingsT = 19;
-static const int kSettingsR = 928;
+static const int kSettingsR = 880;
 static const int kSettingsB = 51;
+static const int kBypassL = 888;
+static const int kBypassT = 19;
+static const int kBypassR = 928;
+static const int kBypassB = 51;
 
 static const int kBackL = 832;
 static const int kBackT = 19;
@@ -262,6 +267,13 @@ static bool g_ignore_hover = false;
 static bool g_ignore_pressed = false;
 static bool g_settings_hover = false;
 static bool g_settings_pressed = false;
+static bool g_bypass_hover = false;
+static bool g_bypass_pressed = false;
+static bool g_clip_guard = false;
+static bool g_clip_hover = false;
+static bool g_clip_pressed = false;
+static LONG g_clip_last_tick = 0;
+static ULONGLONG g_clip_last_reduce = 0;
 static int g_rec_source = RECORDER_SOURCE_STEREO;
 static bool g_rec_auto_level = true;
 static float g_rec_mic_db = 0.0f;
@@ -358,6 +370,8 @@ static bool g_tray_added = false;
 static UINT g_msg_taskbar_created = 0;
 static DWORD g_last_tray_dblclick = 0;
 static bool g_really_quit = false;
+static HICON g_tray_icons[4] = {};
+static int g_tray_icon_state = -1;
 
 static const double kPreampMin = -30.0, kPreampMax = 30.0, kPreampStep = 0.25;
 static const double kBassGainMin = -20.0, kBassGainMax = 20.0, kBassGainStep = 0.25;
@@ -464,6 +478,16 @@ static bool point_in_ignore(int x, int y)
 static bool point_in_settings(int x, int y)
 {
     return point_in(x, y, kSettingsL, kSettingsT, kSettingsR, kSettingsB);
+}
+
+static bool point_in_bypass(int x, int y)
+{
+    return point_in(x, y, kBypassL, kBypassT, kBypassR, kBypassB);
+}
+
+static bool point_in_clip(int x, int y)
+{
+    return point_in(x, y, 880, 504, 928, 532);
 }
 
 static bool point_in_back(int x, int y)
@@ -587,7 +611,11 @@ static int px(float v);
 static int logical_x(int physical);
 static void draw_plain_button(HDC dc, int l, int t, int r, int b, const char* text,
                               bool hover, bool pressed, bool disabled);
+static COLORREF shade_color(COLORREF c, float f);
 static bool write_engine_config();
+static bool copy_file_to_clipboard(HWND owner, const std::wstring& path);
+static void update_tray_icon(HWND hwnd);
+static HWND g_main_hwnd = nullptr;
 
 static bool open_meter_shared()
 {
@@ -1573,6 +1601,7 @@ static void load_settings()
         rec_src = RECORDER_SOURCE_STEREO;
     g_rec_source = (int)rec_src;
     g_rec_auto_level = reg_get_dword(L"RecorderAutoLevel", 1) != 0;
+    g_clip_guard = reg_get_dword(L"AutoClip", 0) != 0;
     int mic_tenths = (int)reg_get_dword(L"RecorderMicDb", 0);
     int stereo_tenths = (int)reg_get_dword(L"RecorderStereoDb", 0);
     if (mic_tenths < -240) mic_tenths = -240;
@@ -1929,22 +1958,74 @@ static void show_recorder_source_menu(HWND hwnd)
     }
 }
 
+static std::wstring acp_to_wide(const std::string& s)
+{
+    if (s.empty())
+        return std::wstring();
+    int n = MultiByteToWideChar(CP_ACP, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    if (n <= 0)
+        return std::wstring();
+    std::wstring out((size_t)n, L'\0');
+    MultiByteToWideChar(CP_ACP, 0, s.c_str(), (int)s.size(), &out[0], n);
+    return out;
+}
+
+static void show_native_notification(HWND hwnd, const char* title, const char* body)
+{
+    (void)hwnd;
+    if (!g_tray_added)
+        return;
+    NOTIFYICONDATAA nid = g_nid;
+    nid.uFlags = NIF_INFO;
+    nid.dwInfoFlags = NIIF_INFO;
+    lstrcpynA(nid.szInfoTitle, title, sizeof(nid.szInfoTitle));
+    lstrcpynA(nid.szInfo, body, sizeof(nid.szInfo));
+    Shell_NotifyIconA(NIM_MODIFY, &nid);
+}
+
+static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify)
+{
+    set_status("Saving MP3 recording...");
+    InvalidateRect(hwnd, nullptr, FALSE);
+    UpdateWindow(hwnd);
+    SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_WAIT));
+    recorder_stop();
+    SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW));
+    const char* err = recorder_last_error();
+    if (err && err[0]) {
+        prompt_alert(hwnd, "Recorder", err);
+        set_status("Could not save the recording");
+        return;
+    }
+    std::string file = recorder_last_file();
+    std::string name = file;
+    size_t slash = name.find_last_of("\\/");
+    if (slash != std::string::npos)
+        name = name.substr(slash + 1);
+    bool copied = false;
+    if (copy_to_clipboard && !file.empty())
+        copied = copy_file_to_clipboard(hwnd, acp_to_wide(file));
+    if (copied)
+        set_status("Recording saved and copied to clipboard");
+    else
+        set_status("Recording saved to Music\\LightAPO Recordings");
+    if (notify) {
+        if (copied) {
+            char body[320];
+            snprintf(body, sizeof(body), "%s\nCopied to clipboard. Press Ctrl+V to paste.",
+                     name.c_str());
+            show_native_notification(hwnd, "Recording saved and copied", body);
+        } else {
+            show_native_notification(hwnd, "Recording saved", name.c_str());
+        }
+    }
+    update_tray_icon(hwnd);
+}
+
 static void toggle_recording(HWND hwnd)
 {
     if (recorder_is_recording()) {
-        set_status("Saving MP3 recording...");
-        InvalidateRect(hwnd, nullptr, FALSE);
-        UpdateWindow(hwnd);
-        SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_WAIT));
-        recorder_stop();
-        SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW));
-        const char* err = recorder_last_error();
-        if (err && err[0]) {
-            prompt_alert(hwnd, "Recorder", err);
-            set_status("Could not save the recording");
-        } else {
-            set_status("Recording saved to Music\\LightAPO Recordings");
-        }
+        finish_recording_ui(hwnd, false, false);
     } else {
         g_rec_meter_l = 0.0f;
         g_rec_meter_r = 0.0f;
@@ -1958,6 +2039,7 @@ static void toggle_recording(HWND hwnd)
             set_status("Recording...");
         }
     }
+    update_tray_icon(hwnd);
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
@@ -2153,16 +2235,67 @@ static void update_mic_volume_from_x(HWND hwnd, int x)
     }
 }
 
+static int tray_icon_state()
+{
+    return (g_cfg.enabled ? 0 : 1) | (recorder_is_recording() ? 2 : 0);
+}
+
+static HICON tray_icon_for_state(int state)
+{
+    if (state >= 0 && state < 4 && g_tray_icons[state])
+        return g_tray_icons[state];
+    return g_icon_small;
+}
+
+static const char* tray_tip_for_state(int state)
+{
+    switch (state & 3) {
+    case 1: return "LightAPO - EQ off";
+    case 2: return "LightAPO - Recording";
+    case 3: return "LightAPO - Recording (EQ off)";
+    default: return "LightAPO";
+    }
+}
+
+static void update_tray_icon(HWND hwnd)
+{
+    (void)hwnd;
+    if (!g_tray_added)
+        return;
+    int state = tray_icon_state();
+    if (state == g_tray_icon_state)
+        return;
+    g_tray_icon_state = state;
+    g_nid.hIcon = tray_icon_for_state(state);
+    lstrcpynA(g_nid.szTip, tray_tip_for_state(state), sizeof(g_nid.szTip));
+    NOTIFYICONDATAA nid = g_nid;
+    nid.uFlags = NIF_ICON | NIF_TIP;
+    Shell_NotifyIconA(NIM_MODIFY, &nid);
+}
+
 static void toggle_eq(HWND hwnd)
 {
     g_cfg.enabled = !g_cfg.enabled;
     KillTimer(hwnd, TIMER_SAVE);
     g_save_pending = false;
     if (write_engine_config()) {
-        set_status(g_cfg.enabled ? "EQ enabled" : "EQ disabled");
+        set_status(g_cfg.enabled ? "EQ enabled" : "EQ bypassed");
     } else {
         set_status("Could not write config.txt");
     }
+    update_tray_icon(hwnd);
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void toggle_clip_guard(HWND hwnd)
+{
+    g_clip_guard = !g_clip_guard;
+    reg_set_dword(L"AutoClip", g_clip_guard ? 1 : 0);
+    if (!g_clip_guard) {
+        g_clip_last_tick = 0;
+        g_clip_last_reduce = 0;
+    }
+    set_status(g_clip_guard ? "Auto clip enabled" : "Auto clip disabled");
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
@@ -2181,6 +2314,9 @@ static void show_tray_menu(HWND hwnd)
         }
         AppendMenuA(menu, MF_POPUP, (UINT_PTR)preset_menu, "Preset");
     }
+    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuA(menu, MF_STRING, TRAY_ID_RECORD,
+                recorder_is_recording() ? "Stop recording" : "Record");
     AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuA(menu, MF_STRING, TRAY_ID_QUIT, "Quit");
 
@@ -2203,6 +2339,11 @@ static void show_tray_menu(HWND hwnd)
 
     if (cmd == TRAY_ID_ENABLED) {
         toggle_eq(hwnd);
+    } else if (cmd == TRAY_ID_RECORD) {
+        if (recorder_is_recording())
+            finish_recording_ui(hwnd, true, true);
+        else
+            toggle_recording(hwnd);
     } else if (cmd == TRAY_ID_QUIT) {
         g_really_quit = true;
         DestroyWindow(hwnd);
@@ -2220,8 +2361,11 @@ static void add_tray_icon(HWND hwnd)
     g_nid.uID = 1;
     g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     g_nid.uCallbackMessage = WM_TRAY_CALLBACK;
-    g_nid.hIcon = g_icon_small ? g_icon_small : LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
-    lstrcpynA(g_nid.szTip, "LightAPO", sizeof(g_nid.szTip));
+    int state = tray_icon_state();
+    g_tray_icon_state = state;
+    HICON icon = tray_icon_for_state(state);
+    g_nid.hIcon = icon ? icon : LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
+    lstrcpynA(g_nid.szTip, tray_tip_for_state(state), sizeof(g_nid.szTip));
     if (Shell_NotifyIconA(NIM_ADD, &g_nid))
         g_tray_added = true;
 }
@@ -2405,6 +2549,39 @@ static void draw_settings_button(HDC dc)
               g_font, g_theme.text);
 }
 
+static void draw_bypass_button(HDC dc)
+{
+    bool enabled = g_cfg.enabled;
+    COLORREF fill, border, text;
+    if (enabled) {
+        fill = g_bypass_pressed && g_bypass_hover ? shade_color(g_theme.green, 0.82f)
+               : g_bypass_hover ? shade_color(g_theme.green, 1.10f) : g_theme.green;
+        border = shade_color(g_theme.green, 0.78f);
+        text = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    } else {
+        fill = g_bypass_pressed && g_bypass_hover ? g_theme.control_pressed
+               : g_bypass_hover ? g_theme.control_hover : g_theme.control;
+        border = g_theme.control_border;
+        text = g_theme.text;
+    }
+    fill_round(dc, (float)kBypassL, (float)kBypassT, (float)kBypassR, (float)kBypassB, 4,
+               fill, &border);
+
+    // Power symbol (on/off).
+    float cx = (float)(kBypassL + kBypassR) * 0.5f;
+    float cy = (float)(kBypassT + kBypassB) * 0.5f;
+    float r = 6.5f;
+    Gdiplus::Graphics g(dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    g.ScaleTransform(g_scale, g_scale);
+    Gdiplus::Pen pen(gp(text), 2.0f);
+    pen.SetStartCap(Gdiplus::LineCapRound);
+    pen.SetEndCap(Gdiplus::LineCapRound);
+    g.DrawArc(&pen, cx - r, cy - r, r * 2.0f, r * 2.0f, -55.0f, 290.0f);
+    g.DrawLine(&pen, cx, cy - r - 1.5f, cx, cy - 0.5f);
+}
+
 static void draw_profile_button(HDC dc)
 {
     COLORREF fill = g_profile_pressed && g_profile_hover ? g_theme.control_pressed
@@ -2454,16 +2631,54 @@ static void draw_save_button(HDC dc)
 {
     if (!g_unsaved)
         return;
-    draw_action_button(dc, kSaveL, kSaveT, kSaveR, kSaveB, "Save?", g_theme.green,
-                       g_save_hover, g_save_pressed);
+    COLORREF base = g_theme.green;
+    COLORREF fill = g_save_pressed && g_save_hover ? shade_color(base, 0.82f)
+                    : g_save_hover ? shade_color(base, 1.10f) : base;
+    fill_round(dc, (float)kSaveL, (float)kSaveT, (float)kSaveR, (float)kSaveB, 4,
+               fill, &g_theme.green);
+    COLORREF icon = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    float cx = (float)(kSaveL + kSaveR) * 0.5f;
+    float cy = (float)(kSaveT + kSaveB) * 0.5f;
+    float x = cx - 7.0f, y = cy - 7.0f;
+    Gdiplus::Graphics g(dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    g.ScaleTransform(g_scale, g_scale);
+    Gdiplus::Pen pen(gp(icon), 1.6f);
+    pen.SetLineJoin(Gdiplus::LineJoinRound);
+    Gdiplus::PointF floppy[5] = {
+        Gdiplus::PointF(x, y), Gdiplus::PointF(x + 10, y),
+        Gdiplus::PointF(x + 14, y + 4), Gdiplus::PointF(x + 14, y + 14),
+        Gdiplus::PointF(x, y + 14)
+    };
+    g.DrawPolygon(&pen, floppy, 5);
+    g.DrawLine(&pen, x + 4.0f, y, x + 4.0f, y + 5.0f);
+    g.DrawLine(&pen, x + 9.0f, y, x + 9.0f, y + 5.0f);
+    g.DrawLine(&pen, x + 4.0f, y + 5.0f, x + 9.0f, y + 5.0f);
+    g.DrawLine(&pen, x + 3.5f, y + 9.0f, x + 10.5f, y + 9.0f);
 }
 
 static void draw_ignore_button(HDC dc)
 {
     if (!g_unsaved)
         return;
-    draw_action_button(dc, kIgnoreL, kIgnoreT, kIgnoreR, kIgnoreB, "Ignore", g_theme.red,
-                       g_ignore_hover, g_ignore_pressed);
+    COLORREF base = g_theme.red;
+    COLORREF fill = g_ignore_pressed && g_ignore_hover ? shade_color(base, 0.82f)
+                    : g_ignore_hover ? shade_color(base, 1.10f) : base;
+    fill_round(dc, (float)kIgnoreL, (float)kIgnoreT, (float)kIgnoreR, (float)kIgnoreB, 4,
+               fill, &g_theme.red);
+    COLORREF icon = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    float cx = (float)(kIgnoreL + kIgnoreR) * 0.5f;
+    float cy = (float)(kIgnoreT + kIgnoreB) * 0.5f;
+    Gdiplus::Graphics g(dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    g.ScaleTransform(g_scale, g_scale);
+    Gdiplus::Pen pen(gp(icon), 2.0f);
+    pen.SetStartCap(Gdiplus::LineCapRound);
+    pen.SetEndCap(Gdiplus::LineCapRound);
+    g.DrawLine(&pen, cx - 5.5f, cy - 5.5f, cx + 5.5f, cy + 5.5f);
+    g.DrawLine(&pen, cx + 5.5f, cy - 5.5f, cx - 5.5f, cy + 5.5f);
 }
 
 
@@ -2641,10 +2856,25 @@ static void draw_meter(HDC dc)
     draw_text(dc, "0 dB", kMeterBarL + kMeterBarW - 40, 536, 40, 16,
               DT_RIGHT | DT_SINGLELINE, g_small_font, g_theme.text2);
 
-    fill_round(dc, 880, 504, 928, 532, 4, clip ? g_theme.red : g_theme.control,
-               clip ? nullptr : &g_theme.control_border);
+    COLORREF clip_fill, clip_border, clip_text;
+    if (clip) {
+        clip_fill = g_theme.red;
+        clip_border = shade_color(g_theme.red, 0.78f);
+        clip_text = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    } else if (g_clip_guard) {
+        clip_fill = g_clip_pressed ? shade_color(g_theme.green, 0.82f)
+                    : g_clip_hover ? shade_color(g_theme.green, 1.10f) : g_theme.green;
+        clip_border = shade_color(g_theme.green, 0.78f);
+        clip_text = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    } else {
+        clip_fill = g_clip_pressed ? g_theme.control_pressed
+                    : g_clip_hover ? g_theme.control_hover : g_theme.control;
+        clip_border = g_theme.control_border;
+        clip_text = g_theme.text2;
+    }
+    fill_round(dc, 880, 504, 928, 532, 4, clip_fill, &clip_border);
     draw_text(dc, "CLIP", 880, 504, 48, 28, DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_small_font,
-              clip ? (g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255)) : g_theme.text2);
+              clip_text);
 }
 
 struct RecordingEntry {
@@ -3040,6 +3270,450 @@ static void open_recordings_window(HWND owner)
     if (!dlg)
         return;
     g_recwin.hwnd = dlg;
+    if (g_icon_big)
+        SendMessageA(dlg, WM_SETICON, ICON_BIG, (LPARAM)g_icon_big);
+    if (g_icon_small)
+        SendMessageA(dlg, WM_SETICON, ICON_SMALL, (LPARAM)g_icon_small);
+    apply_title_bar(dlg);
+    ShowWindow(dlg, SW_SHOW);
+    SetForegroundWindow(dlg);
+    UpdateWindow(dlg);
+}
+
+struct PresetHistoryEntry {
+    std::string path;
+    std::string label;
+};
+
+struct PresetsWindowState {
+    HWND hwnd = nullptr;
+    HWND owner = nullptr;
+    int hover_profile = -1;
+    int pressed_profile = -1;
+    int hover_history = -1;
+    int pressed_history = -1;
+    int hover_btn = 0;
+    int pressed_btn = 0;
+    bool close_hover = false;
+    bool close_pressed = false;
+    int profile_scroll = 0;
+    int history_scroll = 0;
+    std::vector<PresetHistoryEntry> history;
+    std::string status;
+};
+
+static PresetsWindowState g_presets;
+static const int kPresetWinW = 680;
+static const int kPresetWinH = 568;
+static const int kPresetListY = 86;
+static const int kPresetLeftX = 20;
+static const int kPresetLeftW = 306;
+static const int kPresetRightX = 354;
+static const int kPresetRightW = 306;
+static const int kPresetRowH = 42;
+static const int kPresetRowPitch = 48;
+static const int kPresetVisibleRows = 8;
+static const int PA_SAVE = 1;
+static const int PA_SAVE_AS = 2;
+static const int PA_RENAME = 3;
+static const int PA_DELETE = 4;
+
+static bool preset_close_hit(int x, int y)
+{
+    return point_in(x, y, 596, 14, 660, 44);
+}
+
+static int preset_btn_at(int x, int y)
+{
+    if (point_in(x, y, 20, 482, 104, 514)) return PA_SAVE;
+    if (point_in(x, y, 112, 482, 222, 514)) return PA_SAVE_AS;
+    if (point_in(x, y, 230, 482, 330, 514)) return PA_RENAME;
+    if (point_in(x, y, 338, 482, 422, 514)) return PA_DELETE;
+    return 0;
+}
+
+static int preset_slot_at(int x, int y, int list_x, int list_w)
+{
+    if (x < list_x || x > list_x + list_w)
+        return -1;
+    if (y < kPresetListY)
+        return -1;
+    int rel = y - kPresetListY;
+    int slot = rel / kPresetRowPitch;
+    int off = rel % kPresetRowPitch;
+    if (slot < 0 || slot >= kPresetVisibleRows || off > kPresetRowH)
+        return -1;
+    return slot;
+}
+
+static void presetwin_clamp_scroll()
+{
+    int max_p = (int)g_profiles.size() - kPresetVisibleRows;
+    if (max_p < 0) max_p = 0;
+    if (g_presets.profile_scroll > max_p) g_presets.profile_scroll = max_p;
+    if (g_presets.profile_scroll < 0) g_presets.profile_scroll = 0;
+    int max_h = (int)g_presets.history.size() - kPresetVisibleRows;
+    if (max_h < 0) max_h = 0;
+    if (g_presets.history_scroll > max_h) g_presets.history_scroll = max_h;
+    if (g_presets.history_scroll < 0) g_presets.history_scroll = 0;
+}
+
+static void presetwin_reload()
+{
+    g_presets.history.clear();
+    list_history_files(g_profile);
+    int max_entries = (int)g_history_files.size();
+    if (max_entries > 20)
+        max_entries = 20;
+    std::vector<std::string> keys((size_t)max_entries);
+    for (int i = 0; i < max_entries; i++)
+        keys[(size_t)i] = history_date_key(g_history_files[(size_t)i]);
+    for (int i = 0; i < max_entries; i++) {
+        int ordinal = 1, same_day = 0;
+        for (int j = 0; j < max_entries; j++) {
+            if (keys[(size_t)j] == keys[(size_t)i]) {
+                same_day++;
+                if (j < i)
+                    ordinal++;
+            }
+        }
+        PresetHistoryEntry e;
+        e.path = g_history_files[(size_t)i];
+        e.label = history_label(g_profile, keys[(size_t)i], ordinal, same_day);
+        g_presets.history.push_back(e);
+    }
+    presetwin_clamp_scroll();
+}
+
+static void paint_presets_window(HDC dc)
+{
+    RECT all = { 0, 0, px((float)kPresetWinW), px((float)kPresetWinH) };
+    HBRUSH bg = CreateSolidBrush(g_theme.bg);
+    FillRect(dc, &all, bg);
+    DeleteObject(bg);
+
+    draw_text(dc, "Presets", 20, 10, 400, 36,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_header_font, g_theme.text);
+    draw_text(dc, "Select a preset to apply it, or restore a history snapshot.", 20, 44, 480, 18,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    draw_plain_button(dc, 596, 14, 660, 44, "Close",
+                      g_presets.close_hover, g_presets.close_pressed, false);
+
+    int pcount = (int)g_profiles.size();
+    int hcount = (int)g_presets.history.size();
+    char left_title[64], right_title[96];
+    snprintf(left_title, sizeof(left_title), "Profiles (%d)", pcount);
+    snprintf(right_title, sizeof(right_title), "History - %s (%d)", g_profile.c_str(), hcount);
+    draw_text(dc, left_title, kPresetLeftX, 64, kPresetLeftW, 18,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    draw_text(dc, right_title, kPresetRightX, 64, kPresetRightW, 18,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+              g_small_font, g_theme.text2);
+
+    for (int slot = 0; slot < kPresetVisibleRows; slot++) {
+        int idx = g_presets.profile_scroll + slot;
+        if (idx >= pcount)
+            break;
+        int y = kPresetListY + slot * kPresetRowPitch;
+        bool current = g_profiles[(size_t)idx] == g_profile;
+        bool active = g_presets.hover_profile == idx || g_presets.pressed_profile == idx;
+        COLORREF fill = g_presets.pressed_profile == idx ? g_theme.control_pressed
+                        : active ? g_theme.control_hover
+                        : current ? g_theme.control_hover : g_theme.control;
+        fill_round(dc, (float)kPresetLeftX, (float)y,
+                   (float)(kPresetLeftX + kPresetLeftW), (float)(y + kPresetRowH),
+                   6, fill, &g_theme.control_border);
+        if (current)
+            fill_round(dc, (float)kPresetLeftX, (float)y, (float)(kPresetLeftX + 4),
+                       (float)(y + kPresetRowH), 2, g_theme.accent);
+        std::string label = g_profiles[(size_t)idx];
+        if (current && g_unsaved)
+            label += " *";
+        draw_text(dc, label, kPresetLeftX + 16, y + 4, kPresetLeftW - 28, 34,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                  g_font, g_theme.text);
+    }
+
+    if (hcount == 0) {
+        draw_text(dc, "No history snapshots for this preset.", kPresetRightX, kPresetListY + 10,
+                  kPresetRightW, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                  g_small_font, g_theme.text2);
+    }
+    for (int slot = 0; slot < kPresetVisibleRows; slot++) {
+        int idx = g_presets.history_scroll + slot;
+        if (idx >= hcount)
+            break;
+        int y = kPresetListY + slot * kPresetRowPitch;
+        bool active = g_presets.hover_history == idx || g_presets.pressed_history == idx;
+        COLORREF fill = g_presets.pressed_history == idx ? g_theme.control_pressed
+                        : active ? g_theme.control_hover : g_theme.control;
+        fill_round(dc, (float)kPresetRightX, (float)y,
+                   (float)(kPresetRightX + kPresetRightW), (float)(y + kPresetRowH),
+                   6, fill, &g_theme.control_border);
+        draw_text(dc, g_presets.history[(size_t)idx].label,
+                  kPresetRightX + 14, y + 4, kPresetRightW - 24, 34,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                  g_font, g_theme.text);
+    }
+
+    bool is_default = (g_profile == "Default");
+    draw_plain_button(dc, 20, 482, 104, 514, "Save",
+                      g_presets.hover_btn == PA_SAVE, g_presets.pressed_btn == PA_SAVE, false);
+    draw_plain_button(dc, 112, 482, 222, 514, "Save as...",
+                      g_presets.hover_btn == PA_SAVE_AS, g_presets.pressed_btn == PA_SAVE_AS, false);
+    draw_plain_button(dc, 230, 482, 330, 514, "Rename...",
+                      g_presets.hover_btn == PA_RENAME, g_presets.pressed_btn == PA_RENAME, is_default);
+    draw_plain_button(dc, 338, 482, 422, 514, "Delete",
+                      g_presets.hover_btn == PA_DELETE, g_presets.pressed_btn == PA_DELETE, is_default);
+
+    std::string status = g_presets.status.empty()
+        ? "Use the mouse wheel over a list to scroll. Unsaved changes are marked with *."
+        : g_presets.status;
+    draw_text(dc, status, 20, 526, 640, 20,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+              g_small_font, g_presets.status.empty() ? g_theme.text2 : g_theme.text);
+}
+
+static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg) {
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT client;
+        GetClientRect(hwnd, &client);
+        HDC mem = CreateCompatibleDC(hdc);
+        HBITMAP bmp = CreateCompatibleBitmap(hdc, client.right, client.bottom);
+        HGDIOBJ old = SelectObject(mem, bmp);
+        paint_presets_window(mem);
+        BitBlt(hdc, 0, 0, client.right, client.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_ACTIVATE:
+        if (LOWORD(wp) != WA_INACTIVE) {
+            scan_profile_dir();
+            presetwin_reload();
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    case WM_MOUSEMOVE: {
+        int x = logical_x((short)LOWORD(lp));
+        int y = logical_x((short)HIWORD(lp));
+        TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
+        TrackMouseEvent(&tme);
+        int slot = preset_slot_at(x, y, kPresetLeftX, kPresetLeftW);
+        int hp = (slot >= 0 && g_presets.profile_scroll + slot < (int)g_profiles.size())
+                     ? g_presets.profile_scroll + slot : -1;
+        if (g_presets.pressed_profile >= 0 && hp != g_presets.pressed_profile)
+            hp = -1;
+        int hslot = preset_slot_at(x, y, kPresetRightX, kPresetRightW);
+        int hh = (hslot >= 0 && g_presets.history_scroll + hslot < (int)g_presets.history.size())
+                     ? g_presets.history_scroll + hslot : -1;
+        if (g_presets.pressed_history >= 0 && hh != g_presets.pressed_history)
+            hh = -1;
+        int btn = preset_btn_at(x, y);
+        if (g_presets.pressed_btn != 0 && btn != g_presets.pressed_btn)
+            btn = 0;
+        bool close = preset_close_hit(x, y);
+        if (hp != g_presets.hover_profile || hh != g_presets.hover_history ||
+            btn != g_presets.hover_btn || close != g_presets.close_hover) {
+            g_presets.hover_profile = hp;
+            g_presets.hover_history = hh;
+            g_presets.hover_btn = btn;
+            g_presets.close_hover = close;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        g_presets.hover_profile = -1;
+        g_presets.hover_history = -1;
+        g_presets.hover_btn = 0;
+        g_presets.close_hover = false;
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    case WM_LBUTTONDOWN: {
+        int x = logical_x((short)LOWORD(lp));
+        int y = logical_x((short)HIWORD(lp));
+        if (preset_close_hit(x, y)) {
+            g_presets.close_pressed = true;
+            SetCapture(hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        int btn = preset_btn_at(x, y);
+        if (btn != 0) {
+            bool disabled = (g_profile == "Default") && (btn == PA_RENAME || btn == PA_DELETE);
+            if (!disabled) {
+                g_presets.pressed_btn = btn;
+                SetCapture(hwnd);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        }
+        int slot = preset_slot_at(x, y, kPresetLeftX, kPresetLeftW);
+        if (slot >= 0 && g_presets.profile_scroll + slot < (int)g_profiles.size()) {
+            g_presets.pressed_profile = g_presets.profile_scroll + slot;
+            SetCapture(hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        int hslot = preset_slot_at(x, y, kPresetRightX, kPresetRightW);
+        if (hslot >= 0 && g_presets.history_scroll + hslot < (int)g_presets.history.size()) {
+            g_presets.pressed_history = g_presets.history_scroll + hslot;
+            SetCapture(hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    }
+    case WM_LBUTTONUP: {
+        int x = logical_x((short)LOWORD(lp));
+        int y = logical_x((short)HIWORD(lp));
+        bool close_click = g_presets.close_pressed && preset_close_hit(x, y);
+        int btn = g_presets.pressed_btn;
+        bool btn_click = btn != 0 && preset_btn_at(x, y) == btn;
+        int prof = g_presets.pressed_profile;
+        bool prof_click = prof >= 0 && preset_slot_at(x, y, kPresetLeftX, kPresetLeftW) >= 0 &&
+                          g_presets.profile_scroll + preset_slot_at(x, y, kPresetLeftX, kPresetLeftW) == prof;
+        int hist = g_presets.pressed_history;
+        bool hist_click = hist >= 0 && preset_slot_at(x, y, kPresetRightX, kPresetRightW) >= 0 &&
+                          g_presets.history_scroll + preset_slot_at(x, y, kPresetRightX, kPresetRightW) == hist;
+        g_presets.close_pressed = false;
+        g_presets.pressed_btn = 0;
+        g_presets.pressed_profile = -1;
+        g_presets.pressed_history = -1;
+        if (GetCapture() == hwnd)
+            ReleaseCapture();
+        if (close_click) {
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        if (btn_click) {
+            g_presets.status.clear();
+            if (btn == PA_SAVE) {
+                action_save_preset(hwnd);
+                g_presets.status = "Preset saved";
+            } else if (btn == PA_SAVE_AS) {
+                action_save_as(hwnd);
+                g_presets.status = "Preset saved";
+            } else if (btn == PA_RENAME) {
+                action_rename_preset(hwnd);
+                g_presets.status = "Preset renamed";
+            } else if (btn == PA_DELETE) {
+                action_delete_preset(hwnd);
+                g_presets.status = "Preset deleted";
+            }
+            scan_profile_dir();
+            presetwin_reload();
+            if (g_main_hwnd)
+                InvalidateRect(g_main_hwnd, nullptr, FALSE);
+        } else if (prof_click && prof < (int)g_profiles.size()) {
+            select_profile(g_main_hwnd, g_profiles[(size_t)prof]);
+            g_presets.status = "Applied preset: " + g_profile;
+            presetwin_reload();
+        } else if (hist_click && hist < (int)g_presets.history.size()) {
+            apply_history_file(g_main_hwnd, g_presets.history[(size_t)hist].path);
+            g_presets.status = "History snapshot loaded - Save to keep";
+            presetwin_reload();
+            if (g_main_hwnd)
+                InvalidateRect(g_main_hwnd, nullptr, FALSE);
+        }
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    }
+    case WM_CAPTURECHANGED:
+        g_presets.pressed_profile = -1;
+        g_presets.pressed_history = -1;
+        g_presets.pressed_btn = 0;
+        g_presets.close_pressed = false;
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    case WM_MOUSEWHEEL: {
+        POINT pt = { (short)LOWORD(lp), (short)HIWORD(lp) };
+        ScreenToClient(hwnd, &pt);
+        int x = logical_x(pt.x);
+        int delta = GET_WHEEL_DELTA_WPARAM(wp);
+        if (x < (kPresetLeftX + kPresetLeftW + kPresetRightX) / 2) {
+            if (delta > 0) g_presets.profile_scroll--; else if (delta < 0) g_presets.profile_scroll++;
+        } else {
+            if (delta > 0) g_presets.history_scroll--; else if (delta < 0) g_presets.history_scroll++;
+        }
+        presetwin_clamp_scroll();
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    }
+    case WM_KEYDOWN:
+        if (wp == VK_ESCAPE) {
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        return 0;
+    case WM_CLOSE:
+        DestroyWindow(hwnd);
+        return 0;
+    case WM_DESTROY:
+        g_presets.hwnd = nullptr;
+        return 0;
+    }
+    return DefWindowProcA(hwnd, msg, wp, lp);
+}
+
+static void open_presets_window(HWND owner)
+{
+    if (g_presets.hwnd && IsWindow(g_presets.hwnd)) {
+        scan_profile_dir();
+        presetwin_reload();
+        ShowWindow(g_presets.hwnd, SW_SHOW);
+        SetForegroundWindow(g_presets.hwnd);
+        InvalidateRect(g_presets.hwnd, nullptr, FALSE);
+        return;
+    }
+    scan_profile_dir();
+    g_presets.status.clear();
+    presetwin_reload();
+    HINSTANCE inst = (HINSTANCE)GetWindowLongPtrA(owner, GWLP_HINSTANCE);
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSA wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.lpfnWndProc = presets_proc;
+        wc.hInstance = inst;
+        wc.hIcon = g_icon_big ? g_icon_big : LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
+        wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
+        wc.hbrBackground = nullptr;
+        wc.lpszClassName = "LightAPOPresets";
+        if (!RegisterClassA(&wc))
+            return;
+        registered = true;
+    }
+    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    RECT rc = { 0, 0, px((float)kPresetWinW), px((float)kPresetWinH) };
+    AdjustWindowRect(&rc, style, FALSE);
+    int w = rc.right - rc.left;
+    int h = rc.bottom - rc.top;
+    int x, y;
+    RECT wr;
+    if (owner && IsWindowVisible(owner) && GetWindowRect(owner, &wr)) {
+        x = wr.left + (wr.right - wr.left - w) / 2;
+        y = wr.top + (wr.bottom - wr.top - h) / 2;
+    } else {
+        RECT work;
+        SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0);
+        x = work.left + (work.right - work.left - w) / 2;
+        y = work.top + (work.bottom - work.top - h) / 2;
+    }
+    HWND dlg = CreateWindowExA(WS_EX_DLGMODALFRAME, "LightAPOPresets", "LightAPO - Presets",
+                               style, x, y, w, h, owner, nullptr, inst, nullptr);
+    if (!dlg)
+        return;
+    g_presets.hwnd = dlg;
+    g_presets.owner = owner;
     if (g_icon_big)
         SendMessageA(dlg, WM_SETICON, ICON_BIG, (LPARAM)g_icon_big);
     if (g_icon_small)
@@ -3555,6 +4229,7 @@ static void paint_all(HDC dc)
     draw_save_button(dc);
     draw_ignore_button(dc);
     draw_settings_button(dc);
+    draw_bypass_button(dc);
 
     draw_card(dc, kTopCardY, kTopCardH);
     draw_card(dc, kBandCardY, kBandCardH);
@@ -3738,16 +4413,21 @@ static void update_hover(HWND hwnd, int x, int y)
     bool save = point_in_save(x, y);
     bool ignore = point_in_ignore(x, y);
     bool settings = point_in_settings(x, y);
+    bool bypass = point_in_bypass(x, y);
+    bool clip = point_in_clip(x, y);
     int rec = recorder_control_at(x, y);
     if (kind != g_hover_kind || band != g_hover_band ||
         profile != g_profile_hover || save != g_save_hover || ignore != g_ignore_hover ||
-        settings != g_settings_hover || rec != g_rec_hover) {
+        settings != g_settings_hover || bypass != g_bypass_hover || clip != g_clip_hover ||
+        rec != g_rec_hover) {
         g_hover_kind = kind;
         g_hover_band = band;
         g_profile_hover = profile;
         g_save_hover = save;
         g_ignore_hover = ignore;
         g_settings_hover = settings;
+        g_bypass_hover = bypass;
+        g_clip_hover = clip;
         g_rec_hover = rec;
         InvalidateRect(hwnd, nullptr, FALSE);
     }
@@ -3760,6 +4440,20 @@ static int logical_x(int physical)
 
 static void hit_test_and_begin_drag(HWND hwnd, int x, int y)
 {
+    if (point_in_bypass(x, y)) {
+        g_bypass_pressed = true;
+        g_bypass_hover = true;
+        SetCapture(hwnd);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    if (point_in_clip(x, y)) {
+        g_clip_pressed = true;
+        g_clip_hover = true;
+        SetCapture(hwnd);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
     int rec = recorder_control_at(x, y);
     if (rec != REC_CTL_NONE) {
         g_rec_pressed = rec;
@@ -3847,6 +4541,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_CREATE:
+        g_main_hwnd = hwnd;
         open_meter_shared();
         add_tray_icon(hwnd);
         SetTimer(hwnd, TIMER_METER, 100, nullptr);
@@ -4069,6 +4764,18 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_settings_hover = over;
                 invalidate_logical(hwnd, kSettingsL - 2, kSettingsT - 2, kSettingsR + 2, kSettingsB + 2);
             }
+        } else if (g_bypass_pressed) {
+            bool over = point_in_bypass(x, y);
+            if (over != g_bypass_hover) {
+                g_bypass_hover = over;
+                invalidate_logical(hwnd, kBypassL - 2, kBypassT - 2, kBypassR + 2, kBypassB + 2);
+            }
+        } else if (g_clip_pressed) {
+            bool over = point_in_clip(x, y);
+            if (over != g_clip_hover) {
+                g_clip_hover = over;
+                invalidate_logical(hwnd, 876, 500, 932, 536);
+            }
         } else if (g_rec_pressed == REC_CTL_MIC_SLIDER) {
             update_rec_slider_from_x(hwnd, x, 0);
         } else if (g_rec_pressed == REC_CTL_STEREO_SLIDER) {
@@ -4096,6 +4803,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_save_hover = false;
         g_ignore_hover = false;
         g_settings_hover = false;
+        g_bypass_hover = false;
+        g_clip_hover = false;
         g_back_hover = false;
         g_hover_setting = -1;
         g_mic_nav_hover = false;
@@ -4244,6 +4953,26 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             return 0;
         }
+        if (g_bypass_pressed) {
+            g_bypass_pressed = false;
+            bool click = point_in_bypass(x, y);
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            if (click)
+                toggle_eq(hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        if (g_clip_pressed) {
+            g_clip_pressed = false;
+            bool click = point_in_clip(x, y);
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            if (click)
+                toggle_clip_guard(hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
         if (g_rec_pressed != REC_CTL_NONE) {
             int ctl = g_rec_pressed;
             if (ctl == REC_CTL_MIC_SLIDER || ctl == REC_CTL_STEREO_SLIDER) {
@@ -4301,7 +5030,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 ReleaseCapture();
             InvalidateRect(hwnd, nullptr, FALSE);
             if (click)
-                show_profile_menu(hwnd);
+                open_presets_window(hwnd);
             return 0;
         }
         if (g_save_pressed) {
@@ -4348,6 +5077,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_ignore_hover = false;
         g_settings_pressed = false;
         g_settings_hover = false;
+        g_bypass_pressed = false;
+        g_bypass_hover = false;
+        g_clip_pressed = false;
+        g_clip_hover = false;
         g_rec_pressed = REC_CTL_NONE;
         g_rec_hover = REC_CTL_NONE;
         g_mic_nav_pressed = false;
@@ -4465,6 +5198,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == TIMER_METER) {
             float pl = 0.0f, pr = 0.0f;
             bool active = false;
+            bool auto_clipped = false;
             if (g_meter && g_meter->magic == LIGHTEQ_METER_MAGIC) {
                 LONG tick = InterlockedCompareExchange(&g_meter->update_tick, 0, 0);
                 LONG age = (LONG)((DWORD)GetTickCount() - (DWORD)tick);
@@ -4473,7 +5207,33 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     pr = leqm_bits_to_float(InterlockedCompareExchange(&g_meter->peak_r_bits, 0, 0));
                     active = true;
                 }
+                if (g_clip_guard) {
+                    LONG ct = InterlockedCompareExchange(&g_meter->clip_tick, 0, 0);
+                    LONG clip_age = (LONG)((DWORD)GetTickCount() - (DWORD)ct);
+                    ULONGLONG now64 = GetTickCount64();
+                    if (ct != 0 && clip_age >= 0 && clip_age < 250 &&
+                        ct != g_clip_last_tick && now64 - g_clip_last_reduce >= 300) {
+                        g_clip_last_tick = ct;
+                        g_clip_last_reduce = now64;
+                        double next_preamp = clamp_d(g_cfg.preamp_db - 1.0, kPreampMin, kPreampMax);
+                        if (next_preamp < g_cfg.preamp_db - 0.001) {
+                            g_cfg.preamp_db = next_preamp;
+                            g_unsaved = true;
+                            if (write_engine_config()) {
+                                auto_clipped = true;
+                                char msg[96];
+                                snprintf(msg, sizeof(msg), "Auto clip: preamp %.2f dB",
+                                         g_cfg.preamp_db);
+                                set_status(msg);
+                            } else {
+                                set_status("Could not write config.txt");
+                            }
+                            InvalidateRect(hwnd, nullptr, FALSE);
+                        }
+                    }
+                }
             }
+            (void)auto_clipped;
             if (active) {
                 g_disp_l += (pl - g_disp_l) * 0.45f;
                 g_disp_r += (pr - g_disp_r) * 0.45f;
@@ -4532,6 +5292,86 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcA(hwnd, msg, wp, lp);
 }
 
+static HICON make_tray_icon_variant(bool bypass, bool recording)
+{
+    if (!g_icon_small)
+        return nullptr;
+    Gdiplus::Bitmap* base = Gdiplus::Bitmap::FromHICON(g_icon_small);
+    if (!base)
+        return nullptr;
+    UINT w = base->GetWidth(), h = base->GetHeight();
+    Gdiplus::Bitmap bmp(w, h, PixelFormat32bppARGB);
+    Gdiplus::Rect rect(0, 0, (INT)w, (INT)h);
+    Gdiplus::BitmapData src = {}, dst = {};
+    bool src_ok = base->LockBits(&rect, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &src) == Gdiplus::Ok;
+    bool dst_ok = src_ok && bmp.LockBits(&rect, Gdiplus::ImageLockModeWrite, PixelFormat32bppARGB, &dst) == Gdiplus::Ok;
+    if (src_ok && dst_ok) {
+        for (UINT y = 0; y < h; y++) {
+            BYTE* sp = (BYTE*)src.Scan0 + (size_t)y * (size_t)src.Stride;
+            BYTE* dp = (BYTE*)dst.Scan0 + (size_t)y * (size_t)dst.Stride;
+            for (UINT x = 0; x < w; x++) {
+                BYTE b = sp[x * 4 + 0], g = sp[x * 4 + 1], r = sp[x * 4 + 2], a = sp[x * 4 + 3];
+                if (bypass && a > 0) {
+                    bool white = (r > 190 && g > 190 && b > 190);
+                    if (!white) {
+                        float lum = 0.30f * r + 0.59f * g + 0.11f * b;
+                        r = (BYTE)lum;
+                        g = (BYTE)lum;
+                        b = (BYTE)lum;
+                    }
+                }
+                dp[x * 4 + 0] = b;
+                dp[x * 4 + 1] = g;
+                dp[x * 4 + 2] = r;
+                dp[x * 4 + 3] = a;
+            }
+        }
+    }
+    if (dst_ok)
+        bmp.UnlockBits(&dst);
+    if (src_ok)
+        base->UnlockBits(&src);
+    delete base;
+
+    if (recording) {
+        Gdiplus::Graphics g(&bmp);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        float min_dim = (float)(w < h ? w : h);
+        float rad = min_dim * 0.27f;
+        float cx = (float)w - rad - 0.5f;
+        float cy = (float)h - rad - 0.5f;
+        Gdiplus::SolidBrush white(Gdiplus::Color(255, 255, 255, 255));
+        g.FillEllipse(&white, cx - rad, cy - rad, rad * 2.0f, rad * 2.0f);
+        Gdiplus::SolidBrush red(Gdiplus::Color(255, 215, 35, 35));
+        g.FillEllipse(&red, cx - rad + 1.2f, cy - rad + 1.2f,
+                      (rad - 1.2f) * 2.0f, (rad - 1.2f) * 2.0f);
+    }
+    HICON icon = nullptr;
+    bmp.GetHICON(&icon);
+    return icon;
+}
+
+static void init_tray_state_icons()
+{
+    for (int i = 0; i < 4; i++) {
+        if (g_tray_icons[i]) {
+            DestroyIcon(g_tray_icons[i]);
+            g_tray_icons[i] = nullptr;
+        }
+        g_tray_icons[i] = make_tray_icon_variant((i & 1) != 0, (i & 2) != 0);
+    }
+}
+
+static void destroy_tray_state_icons()
+{
+    for (int i = 0; i < 4; i++) {
+        if (g_tray_icons[i]) {
+            DestroyIcon(g_tray_icons[i]);
+            g_tray_icons[i] = nullptr;
+        }
+    }
+}
+
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
 {
     (void)prev;
@@ -4577,6 +5417,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     g_icon_small = (HICON)LoadImageA(inst, MAKEINTRESOURCEA(1), IMAGE_ICON,
                                      GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
                                      LR_DEFAULTCOLOR);
+    init_tray_state_icons();
 
     WNDCLASSA wc;
     memset(&wc, 0, sizeof(wc));
@@ -4636,6 +5477,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
     }
+    destroy_tray_state_icons();
     if (g_icon_big)
         DestroyIcon(g_icon_big);
     if (g_icon_small)

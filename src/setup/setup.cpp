@@ -18,7 +18,7 @@ static const wchar_t* kInstallDir = L"C:\\Program Files\\LightAPO";
 static const wchar_t* kInstallExe = L"C:\\Program Files\\LightAPO\\LightAPO.exe";
 static const wchar_t* kUninstallExe = L"C:\\Program Files\\LightAPO\\Uninstall.exe";
 static const wchar_t* kUninstallKey = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\LightAPO";
-static const wchar_t* kAppVersion = L"1.1.1";
+static const wchar_t* kAppVersion = L"1.2.0";
 static const wchar_t* kWaitClass = L"LightAPOInstallWait";
 static const wchar_t* g_waitText = L"";
 

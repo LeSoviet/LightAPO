@@ -22,8 +22,10 @@ A manual package (`LightAPO-v*-win64.zip`) is also available with the same setup
 
 - **31-band graphic EQ** (20 Hz to 20 kHz) with a live peak meter.
 - **Preamp**, **bass gain** and **bass frequency** controls.
-- **Presets** with save, save as, rename and delete, plus automatic EQ history snapshots.
-- **System tray** icon with quick enable/disable and preset switching.
+- **Presets window** to apply, save, save as, rename and delete presets, and restore automatic EQ history snapshots. Includes standard presets (Dance, Rock, Pop, Jazz, Classical) and tuned presets (Warm Bass, Bass Clarity, Late Night).
+- **Bypass** button next to Settings for instant A/B comparison of EQ on/off.
+- **Auto clip guard**: click the CLIP button to enable/disable automatic preamp reduction while clipping.
+- **System tray** icon with quick enable/disable and preset switching; the icon turns gray when EQ is off and shows a red dot while recording.
 - **Sound Recorder** module on the main window (below the peak meter):
   - Record from **Microphone**, **Stereo mix (system audio)** or **Microphone + Stereo mix**.
   - Flat stereo capture: records the system audio **before the EQ**, so replaying the MP3 does not double the EQ curve.
@@ -33,6 +35,7 @@ A manual package (`LightAPO-v*-win64.zip`) is also available with the same setup
   - Live **L/R recording level meter** with dB scale.
   - Automatic MP3 save on Stop (44.1 kHz stereo, 128 kbps) to `Music\LightAPO Recordings`.
   - **Recordings** window listing recent files; click one to copy the file to the clipboard (`Ctrl+V` in Discord, WhatsApp or Explorer).
+  - Tray menu **Record / Stop recording**: stopping from the tray saves the MP3, copies it to the clipboard and shows a native Windows notification.
 - **Settings page**:
   - Disable the Realtek front panel popup.
   - Disable MPO (Multi-Plane Overlay) with a restart prompt.
