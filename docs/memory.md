@@ -2,6 +2,23 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - redesign approved on paper (docs only, nothing programmed)
+
+- Added `docs/redesign/` (research, plan in 14 stages, exact theme colors, sketches, English summary for the owner) and `skills/lightapo-redesign/SKILL.md`; listed the skill in `AGENTS.md`.
+- Decisions: equalizer stays the center; Simple, Advanced and Original modes, each with its own bands and a shared Bass point; the GUI sends 512 `graphic_eq` points, so the engine does not change; mixer becomes a folding panel; Preamp stays in the Master column; Auto clip is dimmed while the limiter is on; colors come from `palettes.md`.
+- Verified: links, contrast of all 609 color pairs, sketches rendered without cut or overlapping text. No code was changed.
+- Next: talk with the owner, then get approval before stage 1. The six fix branches below go first.
+
+## 2026-12-22 - pre-redesign audit and fixes (local branches, not pushed)
+
+- Base `8d53ea3`. One local branch per PR: `fix/installer-hardening`, `fix/clean-uninstall`, `fix/settings-hover-offset`, `fix/minimize-to-taskbar`, `fix/recording-on-shutdown`, `feat/accessibility`. The first five are independent and merge without conflicts; `feat/accessibility` goes on top of them. `local/integration` holds everything.
+- Uninstall now removes settings, autostart, logs and the MPO change made by the app; presets, history and config stay unless the user asks. The Realtek popup setting is left as is on purpose.
+- Fixed: row highlight above the settings list, minimize hiding the window, recordings and settings lost on shutdown, a change lost when another program was reading `config.txt`, no size limit for config files.
+- Accessibility: `page_controls()` in `eq_gui.cpp` describes every painted control for the keyboard, UI Automation and the FlaUI tests in `src/tests/ui` (isolated copy, invisible desktop). Not covered yet: Mixer, Presets and Recordings windows.
+- Verified locally: builds, `test_engine` 224 PASS, `test_com` exit 0, installer and uninstaller helper tests, 35 UI checks repeated 15 times; the tests fail when the old bugs are put back. App stays at 0 % CPU when idle.
+- Not verified: real install/uninstall with the new scripts, the new CI steps on GitHub, a real recording during shutdown, Narrator by hand.
+- Signing: `v1.2.26` is unsigned. SignPath Foundation is the chosen route; the owner has to apply. Pending are version metadata in the exe and dll, a code signing policy and privacy text in the README, and the release workflow.
+
 ## 2026-12-22 - LightSuite organization migration
 
 - Repository moved from `LeSoviet/LightAPO` to `LightSuite/LightAPO`; local origin updated.
