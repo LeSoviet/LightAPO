@@ -17,7 +17,7 @@ public:
     EqEngine* retire_next = nullptr;
 
     int channel_count() const { return channels_; }
-    int latency_samples() const { return (has_graphic_ || bypass_) ? block_size_ - 1 : 0; }
+    int latency_samples() const { return (has_graphic_ || delay_only_ || bypass_) ? block_size_ - 1 : 0; }
 
 private:
     struct Complex {
@@ -74,6 +74,7 @@ private:
     bool bypass_ = false;
     bool has_ls_ = false;
     bool has_graphic_ = false;
+    bool delay_only_ = false;
     Biquad ls_proto_;
     std::vector<double> fir_;
     std::vector<Complex> h_spec_;

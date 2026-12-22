@@ -85,6 +85,18 @@ static void run_checks()
         double g = gain_db(flat, hz);
         check(std::fabs(g) < 0.05, "flat curve is 0 dB", g);
     }
+    {
+        EqEngine eng;
+        const unsigned frames = 4800;
+        std::vector<float> in = sine(440.0, 48000.0, 2, frames), out(in.size());
+        bool ok = eng.init(flat, 48000.0, 2);
+        eng.process(out.data(), in.data(), frames);
+        const size_t delay = (size_t)eng.latency_samples() * 2;
+        bool same = ok && eng.latency_samples() == 127 && delay > 0;
+        for (size_t i = delay; same && i < out.size(); i++)
+            same = out[i] == in[i - delay];
+        check(same, "flat curve keeps latency and passes audio", (double)eng.latency_samples());
+    }
 
     LightEqConfig cfg = flat;
     for (EqBand& b : cfg.bands)
