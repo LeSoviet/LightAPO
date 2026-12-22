@@ -5,8 +5,9 @@ Short internal handoff between models, chats and sessions. Newest entry first. A
 ## 2026-12-22 - pending work checklist
 
 - Added `docs/todo.md` with actionable checklist: PR #48 silence-gap fix, installer reparse-point/log hardening, preset = complete profile (EQ + limiter/normalizer) persistence and built-in defaults, mixer button in main window + themed mixer UI rework, and LightAPM session/history redesign.
-- Merged PR #49 on `main` (`832a039`); PR #48 remains open with local fix branch `fix/recorder-flat-silence-reset` (commit `bc58655`).
-- Docs only; no code changes in this entry.
+- Merged PR #49 on `main` (`832a039`); fixed PR #48 with a silence-gap reset in `FlatFallback`, added continuous-audio tests, and merged it as `ab56058` (included `bc58655`).
+- Verified on the merged PR branch before merge: `scripts\build.bat` BUILD_OK, `test_engine` and `test_com` exit 0.
+- Next: preset/profile persistence decision, mixer button + themed mixer UI, installer security follow-up with Jokz.
 
 ## 2026-12-22 - README presentation polish
 

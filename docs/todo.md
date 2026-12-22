@@ -5,7 +5,7 @@ Actionable list of open items discussed for LightAPO and related Light apps. Che
 ## In flight
 
 - [x] PR #49 merged: accurate preset action feedback (`Done` / `Cancelled` / `Failed`), separate release test steps, and `$env:SIGN_PFX_BASE64` fix.
-- [ ] PR #48 recorder flat tap: add the silence-gap reset fix for `FlatFallback` (local branch `fix/recorder-flat-silence-reset`, commit `bc58655`), re-verify `test_engine` + `test_com` after syncing with `main`, update PR #48 and merge.
+- [x] PR #48 merged: `fix(recorder): reset flat fallback after silence` (`bc58655`) included in `ab56058`; `test_engine` and `test_com` pass.
 
 ## Installer security (Jokz follow-up)
 
