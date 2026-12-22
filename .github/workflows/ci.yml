@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: cmd
+        run: scripts\build.bat
+      - name: Run engine tests
+        working-directory: build
+        shell: cmd
+        run: .\test_engine.exe
+      - name: Run COM/APO offline test
+        working-directory: build
+        shell: cmd
+        run: .\test_com.exe

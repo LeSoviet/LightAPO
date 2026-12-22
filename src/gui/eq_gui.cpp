@@ -15,6 +15,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include <gdiplus.h>
 
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -150,6 +151,12 @@ static const int kUpdateBtnL = 760;
 static const int kUpdateBtnT = 646;
 static const int kUpdateBtnR = 916;
 static const int kUpdateBtnB = 686;
+static const int kDiagCardY = 720;
+static const int kDiagCardH = 40;
+static const int kDiagBtnL = 776;
+static const int kDiagBtnT = 724;
+static const int kDiagBtnR = 916;
+static const int kDiagBtnB = 756;
 
 // Microphone page layout.
 static const int kMicVolCardY = 72;
@@ -306,6 +313,8 @@ static std::string g_update_latest;
 static std::string g_update_url;
 static bool g_update_btn_hover = false;
 static bool g_update_btn_pressed = false;
+static bool g_diag_btn_hover = false;
+static bool g_diag_btn_pressed = false;
 static bool g_bypass_hover = false;
 static bool g_bypass_pressed = false;
 static bool g_clip_guard = false;
@@ -555,6 +564,11 @@ static bool point_in_update_button(int x, int y)
     return point_in(x, y, kUpdateBtnL, kUpdateBtnT, kUpdateBtnR, kUpdateBtnB);
 }
 
+static bool point_in_diag_button(int x, int y)
+{
+    return point_in(x, y, kDiagBtnL, kDiagBtnT, kDiagBtnR, kDiagBtnB);
+}
+
 static int setting_row_at(int x, int y)
 {
     if (x < kSetRowX || x > kSetRowX + kSetRowW)
@@ -667,6 +681,8 @@ static void reset_page_interaction()
     g_back_pressed = false;
     g_update_btn_hover = false;
     g_update_btn_pressed = false;
+    g_diag_btn_hover = false;
+    g_diag_btn_pressed = false;
 }
 
 static int px(float v);
@@ -680,6 +696,7 @@ static void update_tray_icon(HWND hwnd);
 static void open_recordings_window(HWND owner);
 static void open_presets_window(HWND owner);
 static void maybe_auto_update_check(HWND hwnd);
+static void log_line(const char* fmt, ...);
 static HWND g_main_hwnd = nullptr;
 
 static bool open_meter_shared()
@@ -862,6 +879,7 @@ static void select_profile(HWND hwnd, const std::string& name)
 {
     LightEqConfig cfg;
     if (!load_profile_file(name, &cfg)) {
+        log_line("profile load failed: %s", name.c_str());
         set_status("Could not load profile");
         InvalidateRect(hwnd, nullptr, FALSE);
         return;
@@ -1652,6 +1670,33 @@ static std::wstring utf8_to_wide(const std::string& s)
     return out;
 }
 
+static void log_line(const char* fmt, ...)
+{
+    wchar_t path[MAX_PATH];
+    if (swprintf_s(path, MAX_PATH, L"%s\\lightapo.log", lighteq_data_dir()) <= 0)
+        return;
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (GetFileAttributesExW(path, GetFileExInfoStandard, &fad) &&
+        (fad.nFileSizeHigh > 0 || fad.nFileSizeLow > 512 * 1024)) {
+        wchar_t old_path[MAX_PATH];
+        if (swprintf_s(old_path, MAX_PATH, L"%s\\lightapo.log.old", lighteq_data_dir()) > 0)
+            MoveFileExW(path, old_path, MOVEFILE_REPLACE_EXISTING);
+    }
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path, L"ab") != 0 || !f)
+        return;
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    fprintf(f, "%04u-%02u-%02u %02u:%02u:%02u ",
+            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    va_list args;
+    va_start(args, fmt);
+    vfprintf(f, fmt, args);
+    va_end(args);
+    fputc('\n', f);
+    fclose(f);
+}
+
 static bool is_startup_enabled()
 {
     HKEY key = nullptr;
@@ -1798,6 +1843,10 @@ static void load_audio_driver_info()
         RegCloseKey(dev);
     }
     RegCloseKey(cls);
+    if (g_realtek_detected)
+        log_line("audio driver detected: %s %s", g_driver_name.c_str(), g_driver_version.c_str());
+    else
+        log_line("audio driver: no Realtek driver detected");
 }
 
 static bool realtek_popup_disabled()
@@ -2321,6 +2370,7 @@ static void start_update_check(HWND hwnd, bool manual)
         delete job;
         g_update_checking = false;
         g_update_error = true;
+        log_line("update check: could not start worker thread");
         if (manual)
             set_status("Could not check for updates");
         return;
@@ -2367,6 +2417,8 @@ static void handle_update_result(HWND hwnd, UpdateResult* res)
         g_update_url = res->url;
         reg_set_string(L"UpdateLatestVersion", utf8_to_wide(g_update_latest));
         reg_set_string(L"UpdateLatestUrl", utf8_to_wide(g_update_url));
+        log_line("update check ok (%s): latest=%s current=" LIGHTAPO_VERSION_ANSI,
+                 res->manual ? "manual" : "auto", g_update_latest.c_str());
         if (update_available()) {
             notify_update_once(hwnd);
             if (res->manual)
@@ -2376,6 +2428,7 @@ static void handle_update_result(HWND hwnd, UpdateResult* res)
         }
     } else {
         g_update_error = true;
+        log_line("update check failed (%s)", res->manual ? "manual" : "auto");
         if (res->manual)
             set_status("Could not check for updates");
     }
@@ -2391,6 +2444,313 @@ static void open_update_url()
     ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+static const wchar_t* kApoClsidW = L"{71D47AA9-D7AF-41F5-AE25-1C079DF0E33A}";
+static const wchar_t* kEfxValueName = L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},7";
+static const wchar_t* kSfxValueName = L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5";
+
+static std::wstring reg_read_value(HKEY root, const wchar_t* subkey, const wchar_t* name)
+{
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(root, subkey, 0, KEY_READ, &key) != ERROR_SUCCESS)
+        return std::wstring();
+    DWORD type = 0, size = 0;
+    std::wstring value;
+    if (RegQueryValueExW(key, name, nullptr, &type, nullptr, &size) == ERROR_SUCCESS &&
+        (type == REG_SZ || type == REG_EXPAND_SZ) && size >= sizeof(wchar_t)) {
+        value.resize(size / sizeof(wchar_t));
+        if (RegQueryValueExW(key, name, nullptr, &type, (BYTE*)&value[0], &size) != ERROR_SUCCESS)
+            value.clear();
+        else
+            while (!value.empty() && value.back() == L'\0')
+                value.pop_back();
+    }
+    RegCloseKey(key);
+    return value;
+}
+
+static void append_line(std::string& out, const char* fmt, ...)
+{
+    char buf[1024];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf_s(buf, sizeof(buf), _TRUNCATE, fmt, args);
+    va_end(args);
+    out += buf;
+    out += "\n";
+}
+
+static bool copy_text_to_clipboard(HWND owner, const std::string& utf8)
+{
+    std::wstring text = utf8_to_wide(utf8);
+    if (text.empty())
+        return false;
+    if (!OpenClipboard(owner))
+        return false;
+    EmptyClipboard();
+    size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    bool ok = false;
+    if (mem) {
+        void* dst = GlobalLock(mem);
+        if (dst) {
+            memcpy(dst, text.c_str(), bytes);
+            GlobalUnlock(mem);
+            if (SetClipboardData(CF_UNICODETEXT, mem))
+                ok = true;
+        }
+        if (!ok)
+            GlobalFree(mem);
+    }
+    CloseClipboard();
+    return ok;
+}
+
+static std::string tail_of_file(const std::wstring& path, DWORD max_bytes, int max_lines)
+{
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return "(not found)";
+    LARGE_INTEGER size = {};
+    if (!GetFileSizeEx(h, &size)) {
+        CloseHandle(h);
+        return "(unreadable)";
+    }
+    long long start = size.QuadPart > (long long)max_bytes
+                          ? size.QuadPart - (long long)max_bytes : 0;
+    LARGE_INTEGER pos = {};
+    pos.QuadPart = start;
+    SetFilePointerEx(h, pos, nullptr, FILE_BEGIN);
+    std::string data((size_t)(size.QuadPart - start), '\0');
+    DWORD read = 0;
+    if (!data.empty() && !ReadFile(h, &data[0], (DWORD)data.size(), &read, nullptr))
+        read = 0;
+    CloseHandle(h);
+    data.resize(read);
+    if (start > 0) {
+        size_t nl = data.find('\n');
+        if (nl != std::string::npos)
+            data.erase(0, nl + 1);
+    }
+    if (max_lines > 0) {
+        int lines = 0;
+        for (size_t i = data.size(); i > 0; i--) {
+            if (data[i - 1] == '\n' && ++lines > max_lines) {
+                data.erase(0, i);
+                break;
+            }
+        }
+    }
+    while (!data.empty() && (data.back() == '\n' || data.back() == '\r'))
+        data.pop_back();
+    return data.empty() ? "(empty)" : data;
+}
+
+static std::string describe_audio_endpoints()
+{
+    std::string out;
+    const wchar_t* render =
+        L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render";
+    HKEY root = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, render, 0, KEY_READ, &root) != ERROR_SUCCESS)
+        return "Endpoints: cannot open MMDevices Render key\n";
+    DWORD index = 0;
+    int count = 0;
+    for (;;) {
+        wchar_t guid[128] = {};
+        DWORD len = 128;
+        if (RegEnumKeyExW(root, index++, guid, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+            break;
+        std::wstring base = std::wstring(render) + L"\\" + guid;
+        std::wstring fx = base + L"\\FxProperties";
+        std::wstring props = base + L"\\Properties";
+        std::wstring name = reg_read_value(HKEY_LOCAL_MACHINE, props.c_str(),
+                                           L"{b3f8fa53-0004-438e-9003-51a46e139bfc},6");
+        if (name.empty())
+            name = reg_read_value(HKEY_LOCAL_MACHINE, props.c_str(),
+                                  L"{a45c254e-df1c-4efd-8020-67d146a850e0},2");
+        std::wstring efx = reg_read_value(HKEY_LOCAL_MACHINE, fx.c_str(), kEfxValueName);
+        std::wstring sfx = reg_read_value(HKEY_LOCAL_MACHINE, fx.c_str(), kSfxValueName);
+        HKEY ep = nullptr;
+        DWORD state = 0xFFFFFFFF, state_size = sizeof(state), state_type = 0;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, base.c_str(), 0, KEY_READ, &ep) == ERROR_SUCCESS) {
+            RegQueryValueExW(ep, L"DeviceState", nullptr, &state_type, (BYTE*)&state, &state_size);
+            RegCloseKey(ep);
+        }
+        bool ours = _wcsicmp(efx.c_str(), kApoClsidW) == 0;
+        std::string label = wide_to_utf8(name);
+        for (char& c : label) {
+            if (c == '\r' || c == '\n' || c == '\t')
+                c = ' ';
+        }
+        append_line(out, "Endpoint %s | state=%lu | LightAPO=%s | name=%s | EFX=%s | SFX=%s",
+                    wide_to_utf8(guid).c_str(),
+                    (unsigned long)state,
+                    ours ? "yes" : "no",
+                    label.empty() ? "(unknown)" : label.c_str(),
+                    efx.empty() ? "(none)" : wide_to_utf8(efx).c_str(),
+                    sfx.empty() ? "(none)" : wide_to_utf8(sfx).c_str());
+        count++;
+    }
+    RegCloseKey(root);
+    if (count == 0)
+        out += "Endpoints: none found\n";
+    return out;
+}
+
+static std::string format_unix_time(DWORD t)
+{
+    if (t == 0)
+        return "never";
+    time_t tt = (time_t)t;
+    tm local = {};
+    if (localtime_s(&local, &tt) != 0)
+        return "unknown";
+    char buf[64];
+    strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &local);
+    return buf;
+}
+
+static std::string sanitize_report_paths(const std::string& text)
+{
+    wchar_t profile_w[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableW(L"USERPROFILE", profile_w, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH)
+        return text;
+    std::string needle = wide_to_utf8(profile_w);
+    if (needle.empty())
+        return text;
+    const std::string replacement = "%USERPROFILE%";
+    std::string out;
+    out.reserve(text.size());
+    size_t i = 0;
+    while (i < text.size()) {
+        bool match = i + needle.size() <= text.size();
+        for (size_t j = 0; match && j < needle.size(); j++) {
+            char a = text[i + j];
+            char b = needle[j];
+            if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+            if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+            if (a != b)
+                match = false;
+        }
+        if (match) {
+            out += replacement;
+            i += needle.size();
+        } else {
+            out += text[i++];
+        }
+    }
+    return out;
+}
+
+static std::string build_diagnostics_report()
+{
+    std::string out;
+    out += "LightAPO diagnostics\n";
+    out += "====================\n";
+    wchar_t exe[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    append_line(out, "Version: %s", LIGHTAPO_VERSION_ANSI);
+    append_line(out, "Executable: %s", wide_to_utf8(exe).c_str());
+    append_line(out, "Data directory: %s", wide_to_utf8(lighteq_data_dir()).c_str());
+
+    std::wstring product = reg_read_value(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"ProductName");
+    std::wstring display = reg_read_value(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"DisplayVersion");
+    std::wstring build = reg_read_value(
+        HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"CurrentBuild");
+    DWORD ubr = 0, ubr_size = sizeof(ubr), ubr_type = 0;
+    HKEY cv = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
+                      0, KEY_READ, &cv) == ERROR_SUCCESS) {
+        RegQueryValueExW(cv, L"UBR", nullptr, &ubr_type, (BYTE*)&ubr, &ubr_size);
+        RegCloseKey(cv);
+    }
+    std::wstring os_name = product;
+    if (_wtoi(build.c_str()) >= 22000 && product.find(L"Windows 10") != std::wstring::npos)
+        os_name = L"Windows 11";
+    wchar_t locale[LOCALE_NAME_MAX_LENGTH] = L"unknown";
+    GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH);
+    append_line(out, "OS: %s %s build %s.%lu",
+                wide_to_utf8(os_name).c_str(), wide_to_utf8(display).c_str(),
+                wide_to_utf8(build).c_str(), (unsigned long)ubr);
+    append_line(out, "Locale: %s | UI scale: %.2f | Theme: %s | DPI-aware x64",
+                wide_to_utf8(locale).c_str(), g_scale, g_dark ? "dark" : "light");
+
+    out += "\n[Settings]\n";
+    append_line(out, "EQ: %s | preamp=%.2f dB | low shelf=%.2f dB @ %.0f Hz | bands=%d",
+                g_cfg.enabled ? "enabled" : "bypassed", g_cfg.preamp_db,
+                g_cfg.lowshelf_gain_db, g_cfg.lowshelf_fc, (int)g_cfg.bands.size());
+    append_line(out, "Profile: %s | profiles available: %d", g_profile.c_str(), (int)g_profiles.size());
+    append_line(out, "Auto clip: %s | Startup: %s | Close to tray: %s | Always on top: %s",
+                g_clip_guard ? "on" : "off", is_startup_enabled() ? "on" : "off",
+                g_minimize_on_close ? "on" : "off", g_always_on_top ? "on" : "off");
+    append_line(out, "Start minimized: %s | Remember position: %s | MPO disabled: %s",
+                g_start_minimized ? "on" : "off", g_remember_pos ? "on" : "off",
+                mpo_disabled() ? "yes" : "no");
+
+    out += "\n[Realtek / audio]\n";
+    append_line(out, "Realtek driver detected: %s | name=%s | version=%s",
+                g_realtek_detected ? "yes" : "no",
+                g_driver_name.empty() ? "(none)" : g_driver_name.c_str(),
+                g_driver_version.empty() ? "(none)" : g_driver_version.c_str());
+    append_line(out, "Mic page available: %s | popup disabled: %s | connectors: %d",
+                g_mic_available ? "yes" : "no",
+                g_realtek_detected ? (rtk_popup_disabled() ? "yes" : "no") : "n/a",
+                (int)g_conn_pins.size());
+    if (g_mic_format_ok)
+        append_line(out, "Mic format: %d Hz %d-bit %d ch | mic boost: %.1f dB",
+                    g_mic_format.sample_rate, g_mic_format.bits, g_mic_format.channels,
+                    g_mic_boost_db);
+    append_line(out, "Recorder: source=%s | auto-level=%s | mic=%.1f dB | stereo=%.1f dB",
+                recorder_source_name(g_rec_source), g_rec_auto_level ? "on" : "off",
+                g_rec_mic_db, g_rec_stereo_db);
+
+    out += "\n[APO registration]\n";
+    std::wstring reg_clsid = L"SOFTWARE\\Classes\\CLSID\\";
+    reg_clsid += kApoClsidW;
+    std::wstring inproc = reg_clsid + L"\\InprocServer32";
+    std::wstring dll_path = reg_read_value(HKEY_LOCAL_MACHINE, inproc.c_str(), nullptr);
+    bool dll_ok = !dll_path.empty() &&
+                  GetFileAttributesW(dll_path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    HKEY apo_key = nullptr;
+    std::wstring apo_path = L"SOFTWARE\\Classes\\AudioEngine\\AudioProcessingObjects\\";
+    apo_path += kApoClsidW;
+    bool apo_registered =
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, apo_path.c_str(), 0, KEY_READ, &apo_key) == ERROR_SUCCESS;
+    if (apo_key)
+        RegCloseKey(apo_key);
+    append_line(out, "CLSID DLL: %s | exists: %s",
+                dll_path.empty() ? "(none)" : wide_to_utf8(dll_path).c_str(),
+                dll_ok ? "yes" : "no");
+    append_line(out, "AudioProcessingObjects key: %s", apo_registered ? "present" : "missing");
+    out += describe_audio_endpoints();
+
+    out += "\n[Updates]\n";
+    append_line(out, "Auto check: %s | checking: %s | last result: %s",
+                g_update_auto ? "on" : "off", g_update_checking ? "yes" : "no",
+                g_update_error ? "error" : (update_available() ? "update available"
+                                          : (g_update_checked ? "up to date" : "not checked")));
+    append_line(out, "Last check: %s | latest known: %s | current: %s",
+                format_unix_time(reg_get_dword(L"UpdateLastCheck", 0)).c_str(),
+                g_update_latest.empty() ? "(none)" : g_update_latest.c_str(),
+                LIGHTAPO_VERSION_ANSI);
+    if (!g_update_url.empty())
+        append_line(out, "Release URL: %s", g_update_url.c_str());
+
+    out += "\n[lightapo.log tail]\n";
+    std::wstring log_path = std::wstring(lighteq_data_dir()) + L"\\lightapo.log";
+    out += tail_of_file(log_path, 8192, 40);
+    out += "\n\n[install.log tail]\n";
+    std::wstring install_log = std::wstring(lighteq_data_dir()) + L"\\install.log";
+    out += tail_of_file(install_log, 4096, 20);
+    out += "\n";
+    return sanitize_report_paths(out);
+}
+
 static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify)
 {
     set_status("Saving MP3 recording...");
@@ -2401,10 +2761,12 @@ static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify)
     SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW));
     const char* err = recorder_last_error();
     if (err && err[0]) {
+        log_line("recording save failed: %s", err);
         prompt_alert(hwnd, "Recorder", err);
         set_status("Could not save the recording");
         return;
     }
+    log_line("recording saved: %s", recorder_last_file().c_str());
     std::string file = recorder_last_file();
     std::string name = file;
     size_t slash = name.find_last_of("\\/");
@@ -2440,6 +2802,8 @@ static void toggle_recording(HWND hwnd)
         recorder_set_manual_gains(g_rec_mic_db, g_rec_stereo_db);
         if (!recorder_start(g_rec_source, g_rec_auto_level)) {
             const char* err = recorder_last_error();
+            log_line("recorder start failed: %s",
+                     (err && err[0]) ? err : "unknown error");
             prompt_alert(hwnd, "Recorder",
                          (err && err[0]) ? err : "Could not start recording.");
             set_status("Could not start recording");
@@ -4608,6 +4972,15 @@ static void paint_settings(HDC dc)
     const char* btn_label = available ? "Update now" : (checking ? "Checking..." : "Check now");
     draw_plain_button(dc, kUpdateBtnL, kUpdateBtnT, kUpdateBtnR, kUpdateBtnB, btn_label,
                       g_update_btn_hover, g_update_btn_pressed, checking);
+
+    draw_card_rect(dc, kCardX, kDiagCardY, kCardW, kDiagCardH);
+    draw_text(dc, "Diagnostics", 44, kDiagCardY + 9, 118, 22,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+    draw_text(dc, "Copy a system report to paste into bug reports.", 168, kDiagCardY + 9, 586, 22,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font,
+              g_theme.text2);
+    draw_plain_button(dc, kDiagBtnL, kDiagBtnT, kDiagBtnR, kDiagBtnB, "Copy report",
+                      g_diag_btn_hover, g_diag_btn_pressed, false);
 }
 
 static void paint_microphone(HDC dc)
@@ -5477,6 +5850,11 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     g_update_btn_hover = true;
                     SetCapture(hwnd);
                     InvalidateRect(hwnd, nullptr, FALSE);
+                } else if (point_in_diag_button(x, y)) {
+                    g_diag_btn_pressed = true;
+                    g_diag_btn_hover = true;
+                    SetCapture(hwnd);
+                    InvalidateRect(hwnd, nullptr, FALSE);
                 } else {
                     int row = setting_row_at(x, y);
                     if (row >= 0) {
@@ -5545,6 +5923,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         g_update_btn_hover = over;
                         changed = true;
                     }
+                } else if (g_diag_btn_pressed) {
+                    bool over = point_in_diag_button(x, y);
+                    if (over != g_diag_btn_hover) {
+                        g_diag_btn_hover = over;
+                        changed = true;
+                    }
                 } else if (g_pressed_setting >= 0) {
                     int row = setting_row_at(x, y);
                     int hover = (row == g_pressed_setting) ? row : -1;
@@ -5556,11 +5940,13 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     bool bh = point_in_back(x, y);
                     int hr = setting_row_at(x, y);
                     bool uh = point_in_update_button(x, y) && !g_update_checking;
+                    bool dh = point_in_diag_button(x, y);
                     if (bh != g_back_hover || hr != g_hover_setting || uh != g_update_btn_hover ||
-                        mh != g_mic_nav_hover || ch != g_conn_nav_hover) {
+                        dh != g_diag_btn_hover || mh != g_mic_nav_hover || ch != g_conn_nav_hover) {
                         g_back_hover = bh;
                         g_hover_setting = hr;
                         g_update_btn_hover = uh;
+                        g_diag_btn_hover = dh;
                         g_mic_nav_hover = mh;
                         g_conn_nav_hover = ch;
                         changed = true;
@@ -5666,6 +6052,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_hover_setting = -1;
         g_update_btn_hover = false;
         g_update_btn_pressed = false;
+        g_diag_btn_hover = false;
+        g_diag_btn_pressed = false;
         g_mic_nav_hover = false;
         g_conn_nav_hover = false;
         g_mic_hover = MIC_CTL_NONE;
@@ -5741,6 +6129,22 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                             open_update_url();
                         else
                             start_update_check(hwnd, true);
+                    }
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
+                if (g_diag_btn_pressed) {
+                    g_diag_btn_pressed = false;
+                    bool click = point_in_diag_button(x, y);
+                    if (GetCapture() == hwnd)
+                        ReleaseCapture();
+                    if (click) {
+                        if (copy_text_to_clipboard(hwnd, build_diagnostics_report())) {
+                            log_line("diagnostics copied to clipboard");
+                            set_status("Diagnostics copied to clipboard");
+                        } else {
+                            set_status("Could not copy diagnostics");
+                        }
                     }
                     InvalidateRect(hwnd, nullptr, FALSE);
                     return 0;
@@ -5892,6 +6296,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_profile_hover = g_save_hover = g_ignore_hover = g_settings_hover = false;
                 g_update_btn_hover = false;
                 g_update_btn_pressed = false;
+                g_diag_btn_hover = false;
+                g_diag_btn_pressed = false;
                 refresh_settings_cache();
                 maybe_auto_update_check(hwnd);
                 set_status("");
@@ -6297,6 +6703,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     }
     g_unsaved = false;
     write_engine_config();
+    log_line("started LightAPO v" LIGHTAPO_VERSION_ANSI " profile=%s enabled=%d",
+             g_profile.c_str(), g_cfg.enabled ? 1 : 0);
 
     enable_dpi_awareness();
     Gdiplus::GdiplusStartupInput gdiplus_input;

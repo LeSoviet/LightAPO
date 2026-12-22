@@ -12,6 +12,7 @@ LightAPO is a standalone Windows audio toolkit that replaces Equalizer APO, Peac
 | `scripts\release-local.ps1 -BackupDir <dir>` | Build, test, package, optionally update backup and install the same build locally (verifies installed hash) |
 | `scripts\install.ps1` | Manual elevated installer (same logic embedded in the setup executable) |
 | `scripts\uninstall.ps1` | Elevated uninstaller (restores endpoint backup and removes files) |
+| `docs\testing-checklist.md` | Manual/VM/tester verification checklist for clean machines and hardware matrix |
 
 Add `-NoInstall` to `release-local.ps1` to build/package without installing locally.
 
@@ -35,6 +36,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
   - Config format: `enabled`, `preamp_db`, `lowshelf_fc`, `lowshelf_gain_db`, `graphic_eq=freq:gain,...` (31 bands from 20 Hz to 20 kHz).
 - `src/gui/eq_gui.cpp` - single custom-drawn GDI+ Win32 UI: main window, More settings (including automatic update check), Microphone, Connectors, Presets window, Recent recordings window, tray icon/menu.
   - Update check: background WinHTTP GET to GitHub Releases `latest` (max once per 24 h, cached in `HKCU\Software\LightAPO`, toggle `UpdateCheckEnabled`), never downloads or executes anything; only opens the release page via `ShellExecuteW`.
+  - Diagnostics in More copies a system report (OS, settings, Realtek detection, APO registration/endpoints, update state, tails of `lightapo.log`/`install.log`) with `%USERPROFILE%` redacted. `log_line()` appends to `%ProgramData%\LightAPO\lightapo.log` (rotated at 512 KB).
 - `src/gui/audio_recorder.cpp/.h` - WASAPI microphone capture, flat pre-EQ tap for stereo mix, loopback fallback, resampling, mixing, pause/resume, auto-level/limiter and MP3 encoding.
 - `src/gui/rtk_audio.cpp/.h` - Realtek COM/Core Audio backend (popup toggle, mic controls, jack retasking, recording mode).
 - `src/setup/setup.cpp` - self-contained setup executable: embeds payload as RCDATA, extracts to temp, runs `install.ps1`, installs `Uninstall.exe` and uninstall registry entry, self-elevates via `ShellExecuteEx`.
