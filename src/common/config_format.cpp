@@ -164,6 +164,9 @@ void clamp_lighteq_config(LightEqConfig* cfg)
                                       kLimiterLookaheadMax, 3.0);
 }
 
+// The audio service reads this file and any user can write it. A real one is under 1 KB.
+static const size_t kMaxConfigBytes = 256 * 1024;
+
 bool load_lighteq_config(const wchar_t* path, LightEqConfig* out)
 {
     FILE* f = nullptr;
@@ -173,9 +176,11 @@ bool load_lighteq_config(const wchar_t* path, LightEqConfig* out)
     std::string data;
     char buf[4096];
     size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
+    while (data.size() <= kMaxConfigBytes && (n = fread(buf, 1, sizeof(buf), f)) > 0)
         data.append(buf, n);
     fclose(f);
+    if (data.size() > kMaxConfigBytes)
+        return false;
 
     LightEqConfig cfg = default_lighteq_config();
     bool saw_graphic = false;

@@ -310,6 +310,27 @@ static double peak_db(const std::vector<float>& v)
     return 20.0 * std::log10(p);
 }
 
+static void run_config_size_checks()
+{
+    wchar_t dir[MAX_PATH], path[MAX_PATH];
+    GetTempPathW(MAX_PATH, dir);
+    GetTempFileNameW(dir, L"leq", 0, path);
+    LightEqConfig cfg;
+    for (int huge = 0; huge < 2; huge++) {
+        FILE* f = nullptr;
+        if (_wfopen_s(&f, path, L"wb") != 0 || !f)
+            break;
+        fputs("enabled=1\ngraphic_eq=100:1", f);
+        for (int i = 0; i < (huge ? 60000 : 1000); i++)
+            fputs(",1000:1", f);
+        fclose(f);
+        bool loaded = load_lighteq_config(path, &cfg);
+        check(loaded == !huge, huge ? "an oversized config file is rejected"
+                                    : "a config file with many bands still loads", 0);
+    }
+    DeleteFileW(path);
+}
+
 static void run_limiter_checks()
 {
     const int sr = 48000;
@@ -1027,6 +1048,7 @@ static void run_row_hit_checks()
 int main(int argc, char** argv)
 {
     run_checks();
+    run_config_size_checks();
     run_limiter_checks();
     run_mixer_checks();
     run_presets_checks();
