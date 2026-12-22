@@ -794,7 +794,28 @@ void LightEqAPO::APOProcess(UINT32 u32NumInputConnections,
     } else {
         outProp->u32BufferFlags = BUFFER_VALID;
     }
+    // Meter and clip detection see the raw engine output (so Auto clip still reacts),
+    // then a final safety limiter keeps the emitted audio within full scale.
     publish_meter(outFrames, frames, ch, silent);
+    if (!silent) {
+        const size_t total = (size_t)frames * ch;
+        float peak = 0.0f;
+        for (size_t i = 0; i < total; i++) {
+            float v = outFrames[i];
+            if (!std::isfinite(v)) {
+                outFrames[i] = 0.0f;
+                continue;
+            }
+            float a = v < 0.0f ? -v : v;
+            if (a > peak)
+                peak = a;
+        }
+        if (peak > 1.0f) {
+            const float gain = 1.0f / peak;
+            for (size_t i = 0; i < total; i++)
+                outFrames[i] *= gain;
+        }
+    }
     outProp->u32ValidFrameCount = frames;
 }
 
