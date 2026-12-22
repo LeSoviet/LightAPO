@@ -4566,36 +4566,42 @@ static void paint_settings(HDC dc)
 
     // Updates card: current version, last result and manual check / release link.
     draw_card_rect(dc, kCardX, kUpdateCardY, kCardW, kUpdateCardH);
-    draw_text(dc, "Updates", 44, kUpdateCardY + 8, 300, 20,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
-    draw_text(dc, "Installed v" LIGHTAPO_VERSION_ANSI, 500, kUpdateCardY + 8, 244, 20,
-              DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    draw_text(dc, "Updates", 44, kUpdateCardY + 8, 300, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
 
     bool available = update_available();
     bool checking = g_update_checking;
     std::string status_line;
     std::string hint_line;
-    COLORREF status_color = g_theme.text2;
+    COLORREF status_color = g_theme.text;
     if (available) {
         status_line = "Update available: v" + g_update_latest;
         status_color = g_theme.green;
-        hint_line = "Open the release page to download and install the new version.";
+        hint_line = "Installed v" LIGHTAPO_VERSION_ANSI
+                    ". Open the release page to download and install the new version.";
     } else if (checking) {
         status_line = "Checking for updates...";
-        hint_line = "Contacting GitHub Releases.";
+        status_color = g_theme.text2;
+        hint_line = "Installed v" LIGHTAPO_VERSION_ANSI ". Contacting GitHub Releases.";
     } else if (g_update_error) {
         status_line = "Could not check for updates";
-        hint_line = "Check your internet connection and try again.";
+        status_color = g_theme.text2;
+        hint_line = "Installed v" LIGHTAPO_VERSION_ANSI
+                    ". Check your internet connection and try again.";
     } else if (g_update_checked) {
         status_line = "You're up to date";
-        hint_line = "Checks GitHub Releases once a day. No personal data is sent.";
+        status_color = g_theme.text2;
+        hint_line = "Installed v" LIGHTAPO_VERSION_ANSI
+                    ". Checks GitHub Releases once a day. No personal data is sent.";
     } else {
         status_line = "Not checked yet";
-        hint_line = "Checks GitHub Releases once a day. No personal data is sent.";
+        status_color = g_theme.text2;
+        hint_line = "Installed v" LIGHTAPO_VERSION_ANSI
+                    ". Checks GitHub Releases once a day. No personal data is sent.";
     }
-    draw_text(dc, status_line.c_str(), 44, kUpdateCardY + 30, 690, 18,
+    draw_text(dc, status_line.c_str(), 44, kUpdateCardY + 25, 690, 22,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font, status_color);
-    draw_text(dc, hint_line.c_str(), 44, kUpdateCardY + 52, 690, 18,
+    draw_text(dc, hint_line.c_str(), 44, kUpdateCardY + 51, 690, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font,
               g_theme.text2);
 

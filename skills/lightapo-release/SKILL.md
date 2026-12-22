@@ -1,6 +1,6 @@
 ---
 name: lightapo-release
-description: Prepare and publish a LightAPO release: bump version, build, test, package, update backup, install locally, commit, tag, push and publish GitHub release assets. Use when the user asks to compile/release/push LightAPO.
+description: 'Prepare and publish a LightAPO release - bump version, build, test, package, update backup, install locally, commit, tag, push and publish GitHub release assets. Use when the user asks to compile, release or push LightAPO.'
 ---
 
 # LightAPO Release
