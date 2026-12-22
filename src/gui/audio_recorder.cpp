@@ -276,18 +276,23 @@ struct WasapiCapture {
         return 0.0f;
     }
 
-    void poll(std::vector<float>& out)
+    HRESULT poll(std::vector<float>& out)
     {
         if (!capture)
-            return;
+            return S_OK;
         UINT32 packet = 0;
-        while (SUCCEEDED(capture->GetNextPacketSize(&packet)) && packet > 0) {
+        for (;;) {
+            HRESULT hr = capture->GetNextPacketSize(&packet);
+            if (FAILED(hr))
+                return hr;
+            if (packet == 0)
+                break;
             BYTE* data = nullptr;
             UINT32 frames = 0;
             DWORD flags = 0;
-            HRESULT hr = capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
+            hr = capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
             if (FAILED(hr))
-                break;
+                return hr;
             if (frames > 0) {
                 std::vector<float> in_l(frames), in_r(frames);
                 bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || !data;
@@ -305,8 +310,11 @@ struct WasapiCapture {
                 }
                 resampler.process(in_l.data(), in_r.data(), frames, out);
             }
-            capture->ReleaseBuffer(frames);
+            hr = capture->ReleaseBuffer(frames);
+            if (FAILED(hr))
+                return hr;
         }
+        return S_OK;
     }
 };
 
@@ -535,16 +543,21 @@ static void record_thread(int source)
 
         while (!g_stop.load()) {
             if (g_paused.load()) {
+                HRESULT poll_hr = S_OK;
                 if (use_mic) {
-                    mic.poll(mic_buf);
+                    poll_hr = mic.poll(mic_buf);
                     mic_buf.clear();
                 }
-                if (use_stereo) {
+                if (SUCCEEDED(poll_hr) && use_stereo) {
                     if (use_flat)
                         flat.poll(stereo_buf);
                     else
-                        stereo.poll(stereo_buf);
+                        poll_hr = stereo.poll(stereo_buf);
                     stereo_buf.clear();
+                }
+                if (FAILED(poll_hr)) {
+                    set_error("Audio device disconnected");
+                    break;
                 }
                 g_peak_l.store(0.0f);
                 g_peak_r.store(0.0f);
@@ -553,13 +566,18 @@ static void record_thread(int source)
                 Sleep(10);
                 continue;
             }
+            HRESULT poll_hr = S_OK;
             if (use_mic)
-                mic.poll(mic_buf);
-            if (use_stereo) {
+                poll_hr = mic.poll(mic_buf);
+            if (SUCCEEDED(poll_hr) && use_stereo) {
                 if (use_flat)
                     flat.poll(stereo_buf);
                 else
-                    stereo.poll(stereo_buf);
+                    poll_hr = stereo.poll(stereo_buf);
+            }
+            if (FAILED(poll_hr)) {
+                set_error("Audio device disconnected");
+                break;
             }
 
             size_t fm = mic_buf.size() / 2;

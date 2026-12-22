@@ -331,6 +331,7 @@ static int g_rec_source = RECORDER_SOURCE_STEREO;
 static bool g_rec_auto_level = true;
 static float g_rec_mic_db = 0.0f;
 static float g_rec_stereo_db = 0.0f;
+static bool g_rec_ui_active = false;
 static float g_rec_meter_l = 0.0f;
 static float g_rec_meter_r = 0.0f;
 static float g_rec_num_l = 0.0f;
@@ -2813,6 +2814,7 @@ static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify)
     UpdateWindow(hwnd);
     SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_WAIT));
     recorder_stop();
+    g_rec_ui_active = false;
     SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW));
     const std::string err = recorder_last_error();
     if (!err.empty()) {
@@ -2863,6 +2865,7 @@ static void toggle_recording(HWND hwnd)
                          err.empty() ? "Could not start recording." : err.c_str());
             set_status("Could not start recording");
         } else {
+            g_rec_ui_active = true;
             set_status("Recording...");
         }
     }
@@ -6675,6 +6678,22 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             RecorderVisualizer rv;
             recorder_get_visualizer(&rv);
             bool recording = recorder_is_recording();
+            if (g_rec_ui_active && !recording) {
+                g_rec_ui_active = false;
+                std::string err = recorder_last_error();
+                if (!err.empty()) {
+                    log_line("recording stopped: %s", err.c_str());
+                    std::string msg = err;
+                    std::string last = recorder_last_file();
+                    if (!last.empty())
+                        msg += "\n\nThe recorded audio was saved.";
+                    prompt_alert(hwnd, "Recorder", msg.c_str());
+                    set_status("Recording stopped: audio device disconnected");
+                }
+                recorder_stop();
+                update_tray_icon(hwnd);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
             bool active = recording && !recorder_is_paused();
             if (active) {
                 g_rec_meter_l += (rv.peak_l - g_rec_meter_l) * 0.45f;
