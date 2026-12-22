@@ -1,6 +1,8 @@
 #define _WIN32_WINNT 0x0601
 #include <windows.h>
 #include <shellapi.h>
+#include <objbase.h>
+#include <sddl.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cwchar>
@@ -183,13 +185,71 @@ static void remove_tree(const std::wstring& dir)
     RemoveDirectoryW(dir.c_str());
 }
 
-static std::wstring temp_dir()
+static bool create_secure_dir(const std::wstring& path, DWORD* err)
+{
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)",
+            SDDL_REVISION_1, &sd, nullptr)) {
+        if (err)
+            *err = GetLastError();
+        return false;
+    }
+    SECURITY_ATTRIBUTES sa = {};
+    sa.nLength = sizeof(sa);
+    sa.lpSecurityDescriptor = sd;
+    sa.bInheritHandle = FALSE;
+    BOOL ok = CreateDirectoryW(path.c_str(), &sa);
+    DWORD last = ok ? 0 : GetLastError();
+    LocalFree(sd);
+    if (err)
+        *err = last;
+    return ok != FALSE;
+}
+
+// Create a random temporary directory writable only by Administrators and SYSTEM.
+// Creation fails if the path already exists; nothing from the user-writable temp dir is reused.
+static bool create_secure_temp_dir(std::wstring& out)
 {
     wchar_t temp[MAX_PATH];
-    wchar_t path[MAX_PATH];
-    GetTempPathW(MAX_PATH, temp);
-    swprintf_s(path, MAX_PATH, L"%sLightAPO-Setup-%lu", temp, GetCurrentProcessId());
-    ensure_dir(path);
+    DWORD n = GetTempPathW(MAX_PATH, temp);
+    if (n == 0 || n >= MAX_PATH)
+        return false;
+    for (int attempt = 0; attempt < 8; attempt++) {
+        GUID guid = {};
+        if (CoCreateGuid(&guid) != S_OK)
+            return false;
+        wchar_t name[96];
+        swprintf_s(name, 96,
+                   L"LightAPO-%08lX%04X%04X-%02X%02X%02X%02X%02X%02X%02X%02X",
+                   (unsigned long)guid.Data1, (unsigned)guid.Data2, (unsigned)guid.Data3,
+                   (unsigned)guid.Data4[0], (unsigned)guid.Data4[1],
+                   (unsigned)guid.Data4[2], (unsigned)guid.Data4[3],
+                   (unsigned)guid.Data4[4], (unsigned)guid.Data4[5],
+                   (unsigned)guid.Data4[6], (unsigned)guid.Data4[7]);
+        if (name[0] == L'\0')
+            return false;
+        std::wstring path = std::wstring(temp) + name;
+        DWORD err = 0;
+        if (create_secure_dir(path, &err)) {
+            out = path;
+            return true;
+        }
+        if (err != ERROR_ALREADY_EXISTS)
+            return false;
+    }
+    return false;
+}
+
+static std::wstring system32_path(const wchar_t* leaf)
+{
+    wchar_t dir[MAX_PATH];
+    UINT n = GetSystemDirectoryW(dir, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH)
+        return std::wstring();
+    std::wstring path(dir, n);
+    path += L"\\";
+    path += leaf;
     return path;
 }
 
@@ -250,11 +310,15 @@ static HWND show_wait(HINSTANCE inst, const wchar_t* text)
 static int run_script(HINSTANCE inst, const std::wstring& script,
                       const std::wstring& workdir, const wchar_t* message)
 {
-    std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"" + script + L"\"";
+    std::wstring ps = system32_path(L"WindowsPowerShell\\v1.0\\powershell.exe");
+    if (ps.empty() || GetFileAttributesW(ps.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return -1;
+    std::wstring cmd = L"\"" + ps + L"\" -NoProfile -ExecutionPolicy Bypass -File \"" +
+                       script + L"\"";
     STARTUPINFOW si = {};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi = {};
-    if (!CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, TRUE,
+    if (!CreateProcessW(ps.c_str(), &cmd[0], nullptr, nullptr, TRUE,
                         CREATE_NO_WINDOW, nullptr, workdir.c_str(), &si, &pi)) {
         return -1;
     }
@@ -342,7 +406,12 @@ static void relaunch_elevated(const std::wstring& params)
 
 static int do_install(HINSTANCE inst)
 {
-    std::wstring tmp = temp_dir();
+    std::wstring tmp;
+    if (!create_secure_temp_dir(tmp)) {
+        MessageBoxW(nullptr, L"Could not create a secure temporary folder.",
+                    L"LightAPO Setup", MB_ICONERROR | MB_OK);
+        return 1;
+    }
     if (!extract_payload(tmp)) {
         remove_tree(tmp);
         MessageBoxW(nullptr, L"Could not extract the installer payload.",
@@ -374,7 +443,12 @@ static int do_install(HINSTANCE inst)
 
 static int do_uninstall(HINSTANCE inst)
 {
-    std::wstring tmp = temp_dir();
+    std::wstring tmp;
+    if (!create_secure_temp_dir(tmp)) {
+        MessageBoxW(nullptr, L"Could not create a secure temporary folder.",
+                    L"LightAPO Setup", MB_ICONERROR | MB_OK);
+        return 1;
+    }
     if (!extract_payload(tmp)) {
         remove_tree(tmp);
         MessageBoxW(nullptr, L"Could not extract the uninstaller payload.",
@@ -439,33 +513,45 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
         std::wstring self = module_path();
         std::wstring uninstall_path = uninstall_exe();
         if (_wcsicmp(self.c_str(), uninstall_path.c_str()) == 0) {
-            wchar_t temp[MAX_PATH];
-            wchar_t copy[MAX_PATH];
-            GetTempPathW(MAX_PATH, temp);
-            swprintf_s(copy, MAX_PATH, L"%sLightAPO-Uninstall-%lu.exe", temp, GetCurrentProcessId());
-            if (CopyFileW(self.c_str(), copy, FALSE)) {
-                wchar_t args[96];
-                swprintf_s(args, 96, L"--uninstall --wait-pid %lu", GetCurrentProcessId());
-                std::wstring cmd = L"\"" + std::wstring(copy) + L"\" " + args;
-                STARTUPINFOW si = {};
-                si.cb = sizeof(si);
-                PROCESS_INFORMATION pi = {};
-                if (CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, 0,
-                                   nullptr, nullptr, &si, &pi)) {
-                    CloseHandle(pi.hThread);
-                    CloseHandle(pi.hProcess);
-                    return 0;
+            std::wstring copy_dir;
+            if (create_secure_temp_dir(copy_dir)) {
+                std::wstring copy_path = copy_dir + L"\\LightAPO-Uninstall.exe";
+                if (CopyFileW(self.c_str(), copy_path.c_str(), FALSE)) {
+                    wchar_t args[96];
+                    swprintf_s(args, 96, L"--uninstall --wait-pid %lu", GetCurrentProcessId());
+                    std::wstring cmd = L"\"" + copy_path + L"\" " + args;
+                    STARTUPINFOW si = {};
+                    si.cb = sizeof(si);
+                    PROCESS_INFORMATION pi = {};
+                    if (CreateProcessW(copy_path.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0,
+                                       nullptr, nullptr, &si, &pi)) {
+                        CloseHandle(pi.hThread);
+                        CloseHandle(pi.hProcess);
+                        return 0;
+                    }
                 }
+                remove_tree(copy_dir);
             }
+            MessageBoxW(nullptr, L"Could not start the uninstaller.",
+                        L"LightAPO Setup", MB_ICONERROR | MB_OK);
+            return 1;
         }
         int rc = do_uninstall(inst);
         if (_wcsicmp(self.c_str(), uninstall_path.c_str()) != 0) {
-            // Running from a temporary copy launched by Uninstall.exe: remove it shortly after exit.
-            std::wstring del = L"cmd.exe /c ping -n 2 127.0.0.1 >nul & del /f /q \"" + self + L"\"";
+            // Running from a temporary copy launched by Uninstall.exe: remove it and its folder after exit.
+            std::wstring self_dir = self;
+            size_t slash = self_dir.find_last_of(L"\\/");
+            if (slash != std::wstring::npos)
+                self_dir.resize(slash);
+            std::wstring cmd_exe = system32_path(L"cmd.exe");
+            std::wstring del = L"\"" + cmd_exe +
+                               L"\" /c ping -n 2 127.0.0.1 >nul & del /f /q \"" + self +
+                               L"\" & rmdir \"" + self_dir + L"\"";
             STARTUPINFOW si = {};
             si.cb = sizeof(si);
             PROCESS_INFORMATION pi = {};
-            if (CreateProcessW(nullptr, &del[0], nullptr, nullptr, FALSE,
+            if (!cmd_exe.empty() &&
+                CreateProcessW(cmd_exe.c_str(), &del[0], nullptr, nullptr, FALSE,
                                CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
                 CloseHandle(pi.hThread);
                 CloseHandle(pi.hProcess);
