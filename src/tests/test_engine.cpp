@@ -175,7 +175,7 @@ static void run_checks()
           cfg.limiter_release_ms == 100.0, "parser reads limiter settings", 0);
     ok = load_text("preamp_db=0\n", &cfg);
     check(ok && !cfg.limiter_enabled && cfg.limiter_ceiling_db == -1.0 &&
-          cfg.limiter_release_ms == 50.0, "limiter defaults: off, -1 dB, 50 ms", 0);
+          cfg.limiter_release_ms == 0.0, "limiter defaults: off, -1 dB, automatic", 0);
     ok = load_text("limiter_enabled=0\nlimiter_ceiling_db=-99\nlimiter_release_ms=-5\n", &cfg);
     check(ok && !cfg.limiter_enabled && cfg.limiter_ceiling_db == kLimiterCeilingMin &&
           cfg.limiter_release_ms == kLimiterReleaseMin, "parser clamps limiter settings", 0);

@@ -25,7 +25,7 @@ struct LightEqConfig {
     std::vector<EqBand> bands;
     bool limiter_enabled = false;
     double limiter_ceiling_db = -1.0;
-    double limiter_release_ms = 50.0; // 0 = automatic
+    double limiter_release_ms = 0.0; // 0 = automatic
     double limiter_lookahead_ms = 3.0;
 };
 

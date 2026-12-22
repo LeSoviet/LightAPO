@@ -1,0 +1,20 @@
+# LightAPO - Floating Memory
+
+Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
+
+## 2026-12-22 - v1.2.15 limiter smoothing, mixer and install wait
+
+- Release `v1.2.15` (published by Release CI workflow). Merged contributor PRs #38, #39, #40:
+  - #38: limiter moved to `src/apo/limiter.{h,cpp}` with moving-minimum release + box-filter smoothing, new limiter tests in `test_engine`; default release kept automatic (0 ms) as follow-up on main; `build.bat` test_com also excludes `atls.lib`.
+  - #39 / #30: per-app **Mixer** window in `src/gui/mixer_window.*`, `mixer_sessions.*`, `mixer_logic.h`, `ui_theme.h` (volume, pan, mute, solo with saved `MixerSoloMuted` recovery, meters, master volume + limiter controls incl. `limiter_lookahead_ms`). Opened from tray `Mixer...`. Follow-up on main removed the header Mixer button so the preset selector keeps its 244 px width (no ellipsis); Auto clip stays paused while limiter is on.
+  - #40: `install.ps1` waits for `LightAPO`/`LightEQ` processes to exit and retries DLL/EXE copy for ~5 s.
+- Remaining open issues: #16 (split remaining `eq_gui.cpp` modules), #11 (Authenticode signing pending certificate), #4 (pagefile-backed per-endpoint shared ring replacing `flat.bin`).
+
+## 2026-12-22 - v1.2.14 soft output limiter
+
+- Release `v1.2.14` (version bump commit `af6164b`, PR #37). Published by the `Release` GitHub Actions workflow (build + tests + SHA-256 + build provenance attestation). Installed locally and verified.
+- #29 soft limiter: `src/apo/apo_engine.cpp/.h` implements a stereo-linked 3 ms lookahead limiter (instant attack, hold, exponential release, no RT allocations) after EQ/preamp/low-shelf, also active when EQ is bypassed. `src/common/config_format.*` adds `limiter_enabled` (default off), `limiter_ceiling_db` (-12..0, default -1), `limiter_release_ms` (0 = auto 80 ms). `src/common/meter_shared.h` publishes gain reduction dB. GUI exposes Tray > Output limiter (Enabled, Ceiling, Release) and `GR x.x dB` in the Peak meter. Diagnostics reports limiter settings.
+- Tests: `test_engine` covers parser clamp, ceiling enforcement, linked stereo gain, 271-sample total latency at 48 kHz and quiet passthrough; `test_com` covers APO + flat capture checks.
+- Earlier same day: #35 single-precision runtime FFT (`v1.2.13`), #36 extracted update check helpers to `src/common/update_check.*` with tests (first step of #16), #27 replaced #31 for flat-tap heartbeat/cleanup, #34 UTF-8 preset/recording paths, #33 CI release workflow, #32 hard safety limiter, #28 flat-curve fast path. `v1.2.12` and `v1.2.13` also built by CI.
+- Open issues: #30 per-app mixer proposal, #16 split remaining `eq_gui.cpp` modules, #11 Authenticode signing (needs certificate), #4 pagefile-backed per-endpoint shared ring replacing `flat.bin`. #3 closed as fixed by #27.
+- Contributor j0KZ has been greenlit on #29/#30/#4; check for duplicate/open PRs before starting work on those issues.

@@ -143,7 +143,7 @@ void clamp_lighteq_config(LightEqConfig* cfg)
     cfg->limiter_ceiling_db = limit(cfg->limiter_ceiling_db, kLimiterCeilingMin,
                                     kLimiterCeilingMax, -1.0);
     cfg->limiter_release_ms = limit(cfg->limiter_release_ms, kLimiterReleaseMin,
-                                    kLimiterReleaseMax, 50.0);
+                                    kLimiterReleaseMax, 0.0);
     cfg->limiter_lookahead_ms = limit(cfg->limiter_lookahead_ms, kLimiterLookaheadMin,
                                       kLimiterLookaheadMax, 3.0);
 }

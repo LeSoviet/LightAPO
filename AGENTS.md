@@ -91,6 +91,15 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 - After code changes run `scripts\build.bat` and `build\test_engine.exe`; for UI/recorder changes also verify the affected flows manually or with controlled smoke tests.
 - When releasing: update `app_version.h`, run `release-local.ps1 -BackupDir <backup-dir>` (installs the same build locally), then commit/tag/push/publish with clean repo status.
 
+## Memory
+
+`docs\memory.md` is the shared floating memory for this repository, used as a short internal handoff between models, chats and sessions.
+
+- Read `docs\memory.md` at the start of every task, after this file.
+- After any meaningful change, merge, release, investigation or design decision, update `docs\memory.md` (newest entry first) with date, commit/tag, files touched, summary of the change, how it was verified and open follow-ups.
+- Keep entries concise bullets; prune details that are no longer useful so the file stays short.
+- Never put secrets, tokens, personal paths or machine-specific configuration in it.
+
 ## Skills
 
 - `skills\lightapo-engineering\SKILL.md` - implementation and debugging guide for APO, GUI, recorder and installer changes.
