@@ -28,4 +28,6 @@ jobs:
         run: |
           Set-Service Audiosrv -StartupType Automatic
           Start-Service Audiosrv
+          # Here this folder belongs to the runner user; Windows gives it to SYSTEM and Setup checks it.
+          icacls "$env:SystemRoot\Logs" /setowner "*S-1-5-32-544"
           .\src\tests\test_setup.ps1
