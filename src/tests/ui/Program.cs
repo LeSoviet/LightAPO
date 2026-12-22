@@ -99,6 +99,8 @@ static class Program
         foreach (var c in Controls().Where(c => c.IsEnabled && c.AutomationId != "curve" && c.ControlType != ControlType.Text))
         {
             var r = c.BoundingRectangle;
+            if (!Native.OnScreen(r))
+                continue; // Windows does not paint what a small screen leaves out
             r.Offset(-area.X, -area.Y);
             Mouse(0x200, r.Left + r.Width / 2, r.Top + r.Height / 2);
             r.Inflate(3, 3);
@@ -742,6 +744,8 @@ static class Native
     [DllImport("user32.dll")] public static extern bool UpdateWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int ht, int flags);
     [DllImport("kernel32.dll")] public static extern bool QueryProcessCycleTime(IntPtr process, out ulong cycles);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int which);
+    public static bool OnScreen(Rectangle r) => new Rectangle(0, 0, GetSystemMetrics(0), GetSystemMetrics(1)).Contains(r);
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
