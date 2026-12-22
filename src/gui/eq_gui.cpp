@@ -5099,6 +5099,18 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
 
+    case WM_ENDSESSION:
+        // Windows ends the process after this message, without WM_DESTROY.
+        if (wp) {
+            if (g_save_pending) {
+                KillTimer(hwnd, TIMER_SAVE);
+                write_engine_config();
+                g_save_pending = false;
+            }
+            recorder_stop();
+        }
+        return 0;
+
     case WM_DESTROY:
         if (g_remember_pos)
             save_window_position(hwnd);
