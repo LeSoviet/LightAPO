@@ -28,6 +28,9 @@ Use Hyper-V or VMware with snapshots; repeat for Windows 10 and the latest Windo
    - Installed exe version matches the setup version and uninstaller version.
 4. **Uninstall**
    - Run `Uninstall.exe`; app files, registry entries and APO registration are removed.
+   - Presets and settings are kept or deleted as answered; recordings are always kept.
+   - With solo active in the mixer, the other apps are audible again afterwards.
+   - An MPO change made from LightAPO is reverted.
    - Audio continues to work normally after reboot.
 5. **Display and locale**
    - 100%, 125%, 150%, 200% DPI; light and dark theme.

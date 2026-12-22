@@ -1677,6 +1677,8 @@ static void toggle_setting(HWND hwnd, int id)
     } else if (id == SETTINGS_ID_MPO) {
         bool target = !mpo_disabled();
         if (set_mpo_disabled(target)) {
+            // Tells the uninstaller whether this system-wide change came from LightAPO.
+            reg_set_dword(L"MpoDisabledByApp", target ? 1 : 0);
             prompt_alert(hwnd, "Restart required",
                          target ? "MPO disabled.\n\nRestart Windows to apply the change."
                                 : "MPO restored.\n\nRestart Windows to apply the change.");
@@ -4268,6 +4270,14 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             KillTimer(hwnd, TIMER_TRAY_CLICK);
             present_tray_menu(hwnd);
             break;
+        }
+        return 0;
+
+    case WM_COMMAND:
+        // Setup asks for a clean exit: it ends a recording and restores apps muted by solo.
+        if (LOWORD(wp) == TRAY_ID_QUIT) {
+            g_really_quit = true;
+            DestroyWindow(hwnd);
         }
         return 0;
 

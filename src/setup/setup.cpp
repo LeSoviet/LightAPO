@@ -28,6 +28,7 @@
 static const wchar_t* kUninstallKey = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\LightAPO";
 static const wchar_t* kWaitClass = L"LightAPOInstallWait";
 static const wchar_t* g_waitText = L"";
+static bool g_quiet = false; // --quiet: no windows, only the exit code
 
 static std::wstring system_base(const wchar_t* env_name, const wchar_t* fallback)
 {
@@ -307,14 +308,19 @@ static HWND show_wait(HINSTANCE inst, const wchar_t* text)
     return hwnd;
 }
 
-static int run_script(HINSTANCE inst, const std::wstring& script,
+static int show_message(const std::wstring& text, UINT type)
+{
+    return g_quiet ? IDOK : MessageBoxW(nullptr, text.c_str(), L"LightAPO Setup", type);
+}
+
+static int run_script(HINSTANCE inst, const std::wstring& script, const std::wstring& script_args,
                       const std::wstring& workdir, const wchar_t* message)
 {
     std::wstring ps = system32_path(L"WindowsPowerShell\\v1.0\\powershell.exe");
     if (ps.empty() || GetFileAttributesW(ps.c_str()) == INVALID_FILE_ATTRIBUTES)
         return -1;
     std::wstring cmd = L"\"" + ps + L"\" -NoProfile -ExecutionPolicy Bypass -File \"" +
-                       script + L"\"";
+                       script + L"\"" + script_args;
     STARTUPINFOW si = {};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi = {};
@@ -322,7 +328,7 @@ static int run_script(HINSTANCE inst, const std::wstring& script,
                         CREATE_NO_WINDOW, nullptr, workdir.c_str(), &si, &pi)) {
         return -1;
     }
-    HWND wait = show_wait(inst, message);
+    HWND wait = g_quiet ? nullptr : show_wait(inst, message);
     MSG msg;
     for (;;) {
         DWORD wr = MsgWaitForMultipleObjects(1, &pi.hProcess, FALSE, 50, QS_ALLINPUT);
@@ -378,8 +384,26 @@ static void register_uninstall()
     set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"InstallLocation", install_dir());
     set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"DisplayIcon", icon);
     set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"UninstallString", uninstall);
+    set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"QuietUninstallString", uninstall + L" --quiet");
     set_reg_dword(HKEY_LOCAL_MACHINE, kUninstallKey, L"NoModify", 1);
     set_reg_dword(HKEY_LOCAL_MACHINE, kUninstallKey, L"NoRepair", 1);
+}
+
+// Let LightAPO quit by itself, so it finishes a recording and restores apps muted by solo.
+// Versions without this command ignore it and the script stops them.
+static void close_running_app()
+{
+    const WPARAM quit_command = 2002; // TRAY_ID_QUIT
+    HWND hwnd = FindWindowW(L"LightAPOWindow", nullptr);
+    DWORD pid = 0;
+    if (!hwnd || !GetWindowThreadProcessId(hwnd, &pid))
+        return;
+    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!process)
+        return;
+    PostMessageW(hwnd, WM_COMMAND, quit_command, 0);
+    WaitForSingleObject(process, 5000);
+    CloseHandle(process);
 }
 
 static void relaunch_elevated(const std::wstring& params)
@@ -394,9 +418,7 @@ static void relaunch_elevated(const std::wstring& params)
     sei.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&sei)) {
         if (GetLastError() != ERROR_CANCELLED) {
-            MessageBoxW(nullptr,
-                        L"LightAPO Setup needs administrator rights.",
-                        L"LightAPO Setup", MB_ICONERROR | MB_OK);
+            show_message(L"LightAPO Setup needs administrator rights.", MB_ICONERROR | MB_OK);
         }
         return;
     }
@@ -464,17 +486,16 @@ static int do_install(HINSTANCE inst)
 {
     std::wstring tmp;
     if (!create_secure_temp_dir(tmp)) {
-        MessageBoxW(nullptr, L"Could not create a secure temporary folder.",
-                    L"LightAPO Setup", MB_ICONERROR | MB_OK);
+        show_message(L"Could not create a secure temporary folder.", MB_ICONERROR | MB_OK);
         return 1;
     }
     if (!extract_payload(tmp)) {
         remove_tree(tmp);
-        MessageBoxW(nullptr, L"Could not extract the installer payload.",
-                    L"LightAPO Setup", MB_ICONERROR | MB_OK);
+        show_message(L"Could not extract the installer payload.", MB_ICONERROR | MB_OK);
         return 1;
     }
-    int rc = run_script(inst, tmp + L"\\scripts\\install.ps1", tmp,
+    close_running_app();
+    int rc = run_script(inst, tmp + L"\\scripts\\install.ps1", L"", tmp,
                         L"Installing LightAPO...\n\nPlease wait while the audio service is configured.");
     if (rc != 0) {
         remove_tree(tmp);
@@ -484,7 +505,7 @@ static int do_install(HINSTANCE inst)
             msg += std::wstring(windows_dir) + L"\\Logs\\LightAPO-install.log for details.";
         else
             msg += L"the Windows Logs folder for details.";
-        MessageBoxW(nullptr, msg.c_str(), L"LightAPO Setup", MB_ICONERROR | MB_OK);
+        show_message(msg, MB_ICONERROR | MB_OK);
         return rc;
     }
     remove_tree(tmp);
@@ -493,42 +514,51 @@ static int do_install(HINSTANCE inst)
     std::wstring uninstall_path = uninstall_exe();
     CopyFileW(self.c_str(), uninstall_path.c_str(), FALSE);
     register_uninstall();
-    launch_installed_app();
+    if (!g_quiet)
+        launch_installed_app();
 
-    MessageBoxW(nullptr,
-                L"LightAPO was installed successfully.\n\n"
-                L"A LightAPO shortcut was created on the desktop.",
-                L"LightAPO Setup", MB_ICONINFORMATION | MB_OK);
+    show_message(L"LightAPO was installed successfully.\n\n"
+                 L"A LightAPO shortcut was created on the desktop.",
+                 MB_ICONINFORMATION | MB_OK);
     return 0;
 }
 
-static int do_uninstall(HINSTANCE inst)
+static int do_uninstall(HINSTANCE inst, bool remove_data)
 {
+    if (!g_quiet && !remove_data) {
+        int answer = show_message(
+            L"Also delete your presets, history and settings?\n\n"
+            L"Yes: delete everything.\n"
+            L"No: keep them for a future install.\n\n"
+            L"Recordings in your Music folder are always kept.",
+            MB_ICONQUESTION | MB_YESNOCANCEL | MB_DEFBUTTON2);
+        if (answer != IDYES && answer != IDNO)
+            return 0;
+        remove_data = answer == IDYES;
+    }
     std::wstring tmp;
     if (!create_secure_temp_dir(tmp)) {
-        MessageBoxW(nullptr, L"Could not create a secure temporary folder.",
-                    L"LightAPO Setup", MB_ICONERROR | MB_OK);
+        show_message(L"Could not create a secure temporary folder.", MB_ICONERROR | MB_OK);
         return 1;
     }
     if (!extract_payload(tmp)) {
         remove_tree(tmp);
-        MessageBoxW(nullptr, L"Could not extract the uninstaller payload.",
-                    L"LightAPO Setup", MB_ICONERROR | MB_OK);
+        show_message(L"Could not extract the uninstaller payload.", MB_ICONERROR | MB_OK);
         return 1;
     }
-    int rc = run_script(inst, tmp + L"\\scripts\\uninstall.ps1", tmp,
+    close_running_app();
+    int rc = run_script(inst, tmp + L"\\scripts\\uninstall.ps1",
+                        remove_data ? L" -RemoveData" : L"", tmp,
                         L"Uninstalling LightAPO...\n\nPlease wait while the audio service is restored.");
     remove_tree(tmp);
     if (rc != 0) {
-        MessageBoxW(nullptr,
-                    L"LightAPO uninstall failed.\n\n"
-                    L"Check the audio service and try again from an elevated prompt.",
-                    L"LightAPO Setup", MB_ICONERROR | MB_OK);
+        show_message(L"LightAPO uninstall failed.\n\n"
+                     L"Restart Windows and try again.",
+                     MB_ICONERROR | MB_OK);
         return rc;
     }
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, kUninstallKey);
-    MessageBoxW(nullptr, L"LightAPO was uninstalled.", L"LightAPO Setup",
-                MB_ICONINFORMATION | MB_OK);
+    show_message(L"LightAPO was uninstalled.", MB_ICONINFORMATION | MB_OK);
     return 0;
 }
 
@@ -537,12 +567,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool uninstall = false;
+    bool removeData = false;
     bool extractOnly = false;
     std::wstring extractDir;
     DWORD waitPid = 0;
     for (int i = 1; i < argc; i++) {
         if (wcscmp(argv[i], L"--uninstall") == 0) {
             uninstall = true;
+        } else if (wcscmp(argv[i], L"--quiet") == 0) {
+            g_quiet = true;
+        } else if (wcscmp(argv[i], L"--remove-data") == 0) {
+            removeData = true;
         } else if (wcscmp(argv[i], L"--extract") == 0 && i + 1 < argc) {
             extractOnly = true;
             extractDir = argv[++i];
@@ -565,8 +600,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
         }
     }
 
+    std::wstring flags = uninstall ? L"--uninstall" : L"";
+    if (g_quiet)
+        flags += L" --quiet";
+    if (removeData)
+        flags += L" --remove-data";
+
     if (!is_admin()) {
-        relaunch_elevated(uninstall ? L"--uninstall" : L"");
+        relaunch_elevated(flags);
         return 0;
     }
 
@@ -579,7 +620,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
                 std::wstring copy_path = copy_dir + L"\\LightAPO-Uninstall.exe";
                 if (CopyFileW(self.c_str(), copy_path.c_str(), FALSE)) {
                     wchar_t args[96];
-                    swprintf_s(args, 96, L"--uninstall --wait-pid %lu", GetCurrentProcessId());
+                    swprintf_s(args, 96, L"%s --wait-pid %lu", flags.c_str(), GetCurrentProcessId());
                     std::wstring cmd = L"\"" + copy_path + L"\" " + args;
                     STARTUPINFOW si = {};
                     si.cb = sizeof(si);
@@ -593,11 +634,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
                 }
                 remove_tree(copy_dir);
             }
-            MessageBoxW(nullptr, L"Could not start the uninstaller.",
-                        L"LightAPO Setup", MB_ICONERROR | MB_OK);
+            show_message(L"Could not start the uninstaller.", MB_ICONERROR | MB_OK);
             return 1;
         }
-        int rc = do_uninstall(inst);
+        int rc = do_uninstall(inst, removeData);
         if (_wcsicmp(self.c_str(), uninstall_path.c_str()) != 0) {
             // Running from a temporary copy launched by Uninstall.exe: remove it and its folder after exit.
             std::wstring self_dir = self;

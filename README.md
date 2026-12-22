@@ -73,7 +73,7 @@ Download `LightAPO-Setup.exe` from [Releases](https://github.com/LightSuite/Ligh
 | --- | --- |
 | Install or upgrade | Run `LightAPO-Setup.exe` |
 | Manual install (elevated) | `.\scripts\install.ps1` |
-| Uninstall | Settings > Apps, or `.\scripts\uninstall.ps1` |
+| Uninstall | Settings > Apps, or `.\scripts\uninstall.ps1`. It asks whether to keep presets and settings (`-RemoveData` deletes them) |
 
 ## Compatibility and limitations
 
