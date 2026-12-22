@@ -44,6 +44,11 @@ Native Windows audio toolkit for sound control: 31-band graphic EQ, presets, per
 - Per-app volume, pan, mute and solo on the default output.
 - Master soft limiter (off by default): ceiling, 1.5/3/6 ms lookahead and automatic or manual release.
 
+### Normalizer
+- Loudness leveling module separate from the mixer, opened from the Normalizer button under Mixer (or the tray menu).
+- ReplayGain 1.0 on-the-fly loudness normalization over a rolling 30 s window (restarts after 1.5 s of silence), with a peak-based gain ceiling: target offset (-12..+12 dB, 0 dB default), max boost (+10 dB), max cut (25 dB) and response (1 s default), with a live gain readout; off by default.
+- Mixer: per-app and Windows volume faders with an optional logarithmic curve (-60 dB to 0 dB) alongside the default squared fader curve.
+
 ### Recorder
 - Sources: microphone, stereo mix or both.
 - Flat stereo capture taken before the EQ, with pause/resume and MP3 output to `Music\LightAPO Recordings`.
@@ -55,7 +60,7 @@ Native Windows audio toolkit for sound control: 31-band graphic EQ, presets, per
 
 ### Desktop integration
 - Light and dark Windows 11-style UI, per-monitor DPI aware.
-- Tray icon and menu for EQ, presets, recorder, limiter, mixer, settings and updates; left-clicking the tray icon shows EQ state and the active preset in a notification.
+- Tray icon and menu for EQ, presets, recorder, limiter, mixer, normalizer, settings and updates; left-clicking the tray icon shows EQ state and the active preset in a notification.
 - Settings: start with Windows, start minimized, always on top, remember window position and MPO toggle.
 - More page: update check (GitHub Releases, at most once per day) and diagnostics report.
 
