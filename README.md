@@ -1,6 +1,13 @@
 # LightAPO
 
-A lightweight, native Windows Audio Processing Object (APO) with its own Win32 control panel: a system-wide 31-band equalizer, presets and history, a tray icon, and extra Realtek audio controls without needing Equalizer APO, Peace or Realtek Audio Console.
+**Author:** Daniel Khadour
+
+LightAPO is a lightweight, native Windows audio toolkit that brings together in one app what normally requires four separate tools:
+
+- **Equalizer APO** — system-wide Audio Processing Object with a 31-band graphic EQ.
+- **Peace** — presets, history snapshots, modern UI and tray controls.
+- **Realtek Audio Console controls** — front panel popup, microphone effects/format, jack retasking and recording device mode.
+- **Free PC Audio Recorder** — microphone/stereo-mix recording, MP3 auto-save, pause/resume, visualizer, flat pre-EQ capture and recent recordings.
 
 Built in C++ with the Windows Audio Engine and Win32 APIs. No Electron, no .NET runtime, no third-party dependencies.
 
@@ -10,9 +17,13 @@ Download `LightAPO-Setup.exe` from [Releases](https://github.com/LeSoviet/LightA
 
 A manual package (`LightAPO-v*-win64.zip`) is also available with the same setup executable, binaries, scripts, resources, screenshots and source.
 
+## Demo
+
+![LightAPO demo](docs/screenshots/demo.gif)
+
 ## Screenshots
 
-![LightAPO main window and recent recordings](docs/screenshots/collage-main.png)
+![LightAPO main window and presets window](docs/screenshots/collage-main.png)
 
 ![LightAPO settings, microphone and connectors pages](docs/screenshots/collage-pages.png)
 
@@ -65,7 +76,7 @@ A manual package (`LightAPO-v*-win64.zip`) is also available with the same setup
 
 The setup executable embeds the application and runs the install script automatically. It:
 
-- Copies `LightAPO.dll` and `LightAPO.exe` to `C:\Program Files\LightAPO`.
+- Copies `LightAPO.dll` and `LightAPO.exe` to `%ProgramFiles%\LightAPO`.
 - Registers the APO with COM.
 - Attaches the APO to endpoints previously configured for Equalizer APO or LightAPO; on a clean system it attaches to active playback endpoints.
 - Saves the original endpoint values to `backup.json` so uninstall can restore them.
@@ -82,7 +93,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
 
 The script performs the same installation and also creates the desktop shortcut.
 
-After installation, launch `C:\Program Files\LightAPO\LightAPO.exe` or the desktop shortcut. For automatic startup, enable **Start with Windows (minimized)** in Settings.
+After installation, launch `%ProgramFiles%\LightAPO\LightAPO.exe` or the desktop shortcut. For automatic startup, enable **Start with Windows (minimized)** in Settings.
 
 ### Upgrading
 
@@ -90,7 +101,7 @@ Run the new `LightAPO-Setup.exe` over the existing installation. Existing preset
 
 ### Uninstall
 
-Open **Settings > Apps > Installed apps**, find **LightAPO** and choose **Uninstall** (or run `C:\Program Files\LightAPO\Uninstall.exe --uninstall`). You can also run from an elevated PowerShell in the extracted release folder:
+Open **Settings > Apps > Installed apps**, find **LightAPO** and choose **Uninstall** (or run `%ProgramFiles%\LightAPO\Uninstall.exe --uninstall`). You can also run from an elevated PowerShell in the extracted release folder:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\uninstall.ps1
@@ -165,7 +176,7 @@ LightAPO\
 
 ## Notes
 
-- Runtime data (config, profiles, history, meter file, flat-capture buffer and installer backup) is stored in `C:\ProgramData\LightEQ`. The folder name is kept for compatibility with earlier builds.
+- Runtime data (config, profiles, history, meter file, flat-capture buffer and installer backup) is stored in `%ProgramData%\LightAPO`. Installations upgrading from older builds migrate files from the legacy `%ProgramData%\LightEQ` folder automatically.
 - Settings are stored per user under `HKCU\Software\LightAPO`.
 - Flat recording uses a shared pre-EQ ring buffer published by the APO; if the buffer is unavailable (APO not loaded), the recorder falls back to standard WASAPI loopback.
 - Recordings are saved automatically in `Music\LightAPO Recordings` as timestamped MP3 files.

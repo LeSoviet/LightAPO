@@ -1,5 +1,7 @@
 #include "config_format.h"
 
+#include <windows.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -7,19 +9,77 @@
 #include <cstring>
 #include <string>
 
+static std::wstring program_data_base()
+{
+    wchar_t buf[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"ProgramData", buf, MAX_PATH);
+    if (n > 0 && n < MAX_PATH)
+        return std::wstring(buf, n);
+    wchar_t win[MAX_PATH];
+    DWORD wn = GetWindowsDirectoryW(win, MAX_PATH);
+    if (wn > 0 && wn < MAX_PATH) {
+        std::wstring s(win, wn);
+        size_t colon = s.find(L':');
+        if (colon != std::wstring::npos)
+            return s.substr(0, colon + 1) + L"\\ProgramData";
+    }
+    return L"ProgramData";
+}
+
+static const std::wstring& data_dir_ref()
+{
+    static const std::wstring dir = []() {
+        std::wstring base = program_data_base();
+        std::wstring new_dir = base + L"\\LightAPO";
+        if (GetFileAttributesW(new_dir.c_str()) != INVALID_FILE_ATTRIBUTES)
+            return new_dir;
+        std::wstring legacy_dir = base + L"\\LightEQ";
+        if (GetFileAttributesW(legacy_dir.c_str()) != INVALID_FILE_ATTRIBUTES)
+            return legacy_dir;
+        return new_dir;
+    }();
+    return dir;
+}
+
+const wchar_t* lighteq_data_dir()
+{
+    return data_dir_ref().c_str();
+}
+
+const wchar_t* lighteq_profiles_dir()
+{
+    static const std::wstring dir = data_dir_ref() + L"\\profiles";
+    return dir.c_str();
+}
+
+const wchar_t* lighteq_history_dir()
+{
+    static const std::wstring dir = data_dir_ref() + L"\\history";
+    return dir.c_str();
+}
+
+const wchar_t* lighteq_active_profile_path()
+{
+    static const std::wstring path = data_dir_ref() + L"\\active_profile.txt";
+    return path.c_str();
+}
+
 const wchar_t* lighteq_config_path()
 {
-    return L"C:\\ProgramData\\LightEQ\\config.txt";
+    static const std::wstring path = data_dir_ref() + L"\\config.txt";
+    return path.c_str();
 }
 
 const wchar_t* lighteq_meter_path()
 {
-    return L"C:\\ProgramData\\LightEQ\\meter.bin";
+    static const std::wstring path = data_dir_ref() + L"\\meter.bin";
+    return path.c_str();
 }
 
 const wchar_t* lighteq_flat_path()
 {
-    return L"C:\\ProgramData\\LightEQ\\flat.bin";
+    static const std::wstring path = data_dir_ref() + L"\\flat.bin";
+    return path.c_str();
 }
 
 LightEqConfig default_lighteq_config()

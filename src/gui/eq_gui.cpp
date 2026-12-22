@@ -358,8 +358,6 @@ static int g_hover_band = -1;
 static int g_wheel_accum = 0;
 static bool g_save_pending = false;
 
-static const wchar_t* kProfilesDir = L"C:\\ProgramData\\LightEQ\\profiles";
-static const wchar_t* kActiveProfilePath = L"C:\\ProgramData\\LightEQ\\active_profile.txt";
 static std::vector<std::string> g_profiles;
 static std::string g_profile;
 
@@ -665,7 +663,7 @@ static void close_meter_shared()
 
 static bool save_atomic(const LightEqConfig& cfg)
 {
-    CreateDirectoryW(L"C:\\ProgramData\\LightEQ", nullptr);
+    CreateDirectoryW(lighteq_data_dir(), nullptr);
     const wchar_t* final_path = lighteq_config_path();
     wchar_t tmp_path[MAX_PATH];
     wcscpy_s(tmp_path, final_path);
@@ -685,7 +683,7 @@ static bool profile_path_for(const std::string& name, wchar_t* out)
     wchar_t wname[MAX_PATH];
     if (MultiByteToWideChar(CP_ACP, 0, name.c_str(), -1, wname, MAX_PATH) <= 0)
         return false;
-    return swprintf_s(out, MAX_PATH, L"%s\\%s.txt", kProfilesDir, wname) > 0;
+    return swprintf_s(out, MAX_PATH, L"%s\\%s.txt", lighteq_profiles_dir(), wname) > 0;
 }
 
 static bool profile_exists(const std::string& name)
@@ -721,7 +719,7 @@ static bool save_profile_file(const std::string& name, const LightEqConfig& cfg)
 static void save_active_profile_name()
 {
     FILE* f = nullptr;
-    if (_wfopen_s(&f, kActiveProfilePath, L"wb") == 0 && f) {
+    if (_wfopen_s(&f, lighteq_active_profile_path(), L"wb") == 0 && f) {
         fwrite(g_profile.c_str(), 1, g_profile.size(), f);
         fwrite("\n", 1, 1, f);
         fclose(f);
@@ -731,7 +729,7 @@ static void save_active_profile_name()
 static std::string read_active_profile_name()
 {
     FILE* f = nullptr;
-    if (_wfopen_s(&f, kActiveProfilePath, L"rb") != 0 || !f)
+    if (_wfopen_s(&f, lighteq_active_profile_path(), L"rb") != 0 || !f)
         return "";
     char buf[256] = {};
     size_t n = fread(buf, 1, sizeof(buf) - 1, f);
@@ -747,22 +745,29 @@ static std::string read_active_profile_name()
 
 static void scan_profile_dir()
 {
-    CreateDirectoryW(L"C:\\ProgramData\\LightEQ", nullptr);
-    CreateDirectoryW(kProfilesDir, nullptr);
+    CreateDirectoryW(lighteq_data_dir(), nullptr);
+    CreateDirectoryW(lighteq_profiles_dir(), nullptr);
     if (!profile_exists("Default"))
         save_profile_file("Default", default_lighteq_config());
 
     g_profiles.clear();
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA("C:\\ProgramData\\LightEQ\\profiles\\*.txt", &fd);
+    std::wstring pattern = std::wstring(lighteq_profiles_dir()) + L"\\*.txt";
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
     if (h != INVALID_HANDLE_VALUE) {
         do {
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
                 continue;
-            std::string n = fd.cFileName;
-            if (n.size() > 4 && _stricmp(n.c_str() + n.size() - 4, ".txt") == 0)
-                g_profiles.push_back(n.substr(0, n.size() - 4));
-        } while (FindNextFileA(h, &fd));
+            std::wstring wname = fd.cFileName;
+            if (wname.size() > 4 && _wcsicmp(wname.c_str() + wname.size() - 4, L".txt") == 0) {
+                char name[MAX_PATH];
+                if (WideCharToMultiByte(CP_ACP, 0, wname.c_str(), -1, name, MAX_PATH, nullptr, nullptr) > 0) {
+                    std::string n(name);
+                    if (n.size() > 4)
+                        g_profiles.push_back(n.substr(0, n.size() - 4));
+                }
+            }
+        } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
     std::sort(g_profiles.begin(), g_profiles.end(),
@@ -781,8 +786,6 @@ static void init_profiles()
     std::string active = read_active_profile_name();
     if (!active.empty() && profile_exists(active)) {
         g_profile = active;
-    } else if (profile_exists("GPRO Enero2025")) {
-        g_profile = "GPRO Enero2025";
     } else {
         g_profile = "Default";
     }
@@ -820,7 +823,7 @@ static void history_dir_w(const std::string& profile, wchar_t* out, int cch)
 {
     wchar_t wprofile[MAX_PATH];
     MultiByteToWideChar(CP_ACP, 0, profile.c_str(), -1, wprofile, MAX_PATH);
-    swprintf_s(out, cch, L"C:\\ProgramData\\LightEQ\\history\\%s", wprofile);
+    swprintf_s(out, cch, L"%s\\%s", lighteq_history_dir(), wprofile);
 }
 
 static void snapshot_profile(const std::string& profile)
@@ -838,7 +841,7 @@ static void snapshot_profile(const std::string& profile)
         data.append(buf, n);
     fclose(f);
 
-    CreateDirectoryW(L"C:\\ProgramData\\LightEQ\\history", nullptr);
+    CreateDirectoryW(lighteq_history_dir(), nullptr);
     wchar_t dir[MAX_PATH];
     history_dir_w(profile, dir, MAX_PATH);
     CreateDirectoryW(dir, nullptr);

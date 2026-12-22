@@ -12,15 +12,61 @@
 #define IDR_PAYLOAD_UNINSTALL 104
 #define IDR_PAYLOAD_CONFIG 105
 #define IDR_PAYLOAD_PROFILE_DEFAULT 106
-#define IDR_PAYLOAD_PROFILE_GPRO 107
+#define IDR_PAYLOAD_PROFILE_BASS_CLARITY 107
+#define IDR_PAYLOAD_PROFILE_CLASSICAL 108
+#define IDR_PAYLOAD_PROFILE_DANCE 109
+#define IDR_PAYLOAD_PROFILE_JAZZ 110
+#define IDR_PAYLOAD_PROFILE_LATE_NIGHT 111
+#define IDR_PAYLOAD_PROFILE_POP 112
+#define IDR_PAYLOAD_PROFILE_ROCK 113
+#define IDR_PAYLOAD_PROFILE_WARM_BASS 114
 
-static const wchar_t* kInstallDir = L"C:\\Program Files\\LightAPO";
-static const wchar_t* kInstallExe = L"C:\\Program Files\\LightAPO\\LightAPO.exe";
-static const wchar_t* kUninstallExe = L"C:\\Program Files\\LightAPO\\Uninstall.exe";
 static const wchar_t* kUninstallKey = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\LightAPO";
-static const wchar_t* kAppVersion = L"1.2.0";
+static const wchar_t* kAppVersion = L"1.2.1";
 static const wchar_t* kWaitClass = L"LightAPOInstallWait";
 static const wchar_t* g_waitText = L"";
+
+static std::wstring system_base(const wchar_t* env_name, const wchar_t* fallback)
+{
+    wchar_t buf[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(env_name, buf, MAX_PATH);
+    if (n > 0 && n < MAX_PATH)
+        return std::wstring(buf, n);
+    wchar_t win[MAX_PATH];
+    DWORD wn = GetWindowsDirectoryW(win, MAX_PATH);
+    if (wn > 0 && wn < MAX_PATH) {
+        std::wstring s(win, wn);
+        size_t colon = s.find(L':');
+        if (colon != std::wstring::npos)
+            return s.substr(0, colon + 1) + fallback;
+    }
+    return fallback[0] == L'\\' ? std::wstring(fallback + 1) : std::wstring(fallback);
+}
+
+static std::wstring program_files_dir()
+{
+    return system_base(L"ProgramFiles", L"\\Program Files");
+}
+
+static std::wstring program_data_dir()
+{
+    return system_base(L"ProgramData", L"\\ProgramData");
+}
+
+static std::wstring install_dir()
+{
+    return program_files_dir() + L"\\LightAPO";
+}
+
+static std::wstring install_exe()
+{
+    return install_dir() + L"\\LightAPO.exe";
+}
+
+static std::wstring uninstall_exe()
+{
+    return install_dir() + L"\\Uninstall.exe";
+}
 
 static bool is_admin()
 {
@@ -95,8 +141,22 @@ static bool extract_payload(const std::wstring& root)
            write_resource(IDR_PAYLOAD_CONFIG, root + L"\\resources\\default_config.txt") &&
            write_resource(IDR_PAYLOAD_PROFILE_DEFAULT,
                           root + L"\\resources\\profiles\\Default.txt") &&
-           write_resource(IDR_PAYLOAD_PROFILE_GPRO,
-                          root + L"\\resources\\profiles\\GPRO Enero2025.txt");
+           write_resource(IDR_PAYLOAD_PROFILE_BASS_CLARITY,
+                          root + L"\\resources\\profiles\\Bass Clarity.txt") &&
+           write_resource(IDR_PAYLOAD_PROFILE_CLASSICAL,
+                          root + L"\\resources\\profiles\\Classical.txt") &&
+           write_resource(IDR_PAYLOAD_PROFILE_DANCE,
+                          root + L"\\resources\\profiles\\Dance.txt") &&
+           write_resource(IDR_PAYLOAD_PROFILE_JAZZ,
+                          root + L"\\resources\\profiles\\Jazz.txt") &&
+           write_resource(IDR_PAYLOAD_PROFILE_LATE_NIGHT,
+                          root + L"\\resources\\profiles\\Late Night.txt") &&
+           write_resource(IDR_PAYLOAD_PROFILE_POP,
+                          root + L"\\resources\\profiles\\Pop.txt") &&
+           write_resource(IDR_PAYLOAD_PROFILE_ROCK,
+                          root + L"\\resources\\profiles\\Rock.txt") &&
+           write_resource(IDR_PAYLOAD_PROFILE_WARM_BASS,
+                          root + L"\\resources\\profiles\\Warm Bass.txt");
 }
 
 static void remove_tree(const std::wstring& dir)
@@ -245,12 +305,12 @@ static void set_reg_dword(HKEY root, const wchar_t* subkey, const wchar_t* name,
 
 static void register_uninstall()
 {
-    std::wstring uninstall = L"\"" + std::wstring(kUninstallExe) + L"\" --uninstall";
-    std::wstring icon = std::wstring(kInstallExe) + L",0";
+    std::wstring uninstall = L"\"" + uninstall_exe() + L"\" --uninstall";
+    std::wstring icon = install_exe() + L",0";
     set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"DisplayName", L"LightAPO");
     set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"DisplayVersion", kAppVersion);
     set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"Publisher", L"LightAPO contributors");
-    set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"InstallLocation", kInstallDir);
+    set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"InstallLocation", install_dir());
     set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"DisplayIcon", icon);
     set_reg_sz(HKEY_LOCAL_MACHINE, kUninstallKey, L"UninstallString", uninstall);
     set_reg_dword(HKEY_LOCAL_MACHINE, kUninstallKey, L"NoModify", 1);
@@ -292,16 +352,16 @@ static int do_install(HINSTANCE inst)
                         L"Installing LightAPO...\n\nPlease wait while the audio service is configured.");
     if (rc != 0) {
         remove_tree(tmp);
-        MessageBoxW(nullptr,
-                    L"LightAPO installation failed.\n\n"
-                    L"Check C:\\ProgramData\\LightEQ\\install.log for details.",
-                    L"LightAPO Setup", MB_ICONERROR | MB_OK);
+        std::wstring msg = L"LightAPO installation failed.\n\nCheck ";
+        msg += program_data_dir() + L"\\LightAPO\\install.log for details.";
+        MessageBoxW(nullptr, msg.c_str(), L"LightAPO Setup", MB_ICONERROR | MB_OK);
         return rc;
     }
     remove_tree(tmp);
 
     std::wstring self = module_path();
-    CopyFileW(self.c_str(), kUninstallExe, FALSE);
+    std::wstring uninstall_path = uninstall_exe();
+    CopyFileW(self.c_str(), uninstall_path.c_str(), FALSE);
     register_uninstall();
 
     MessageBoxW(nullptr,
@@ -376,7 +436,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
 
     if (uninstall) {
         std::wstring self = module_path();
-        if (_wcsicmp(self.c_str(), kUninstallExe) == 0) {
+        std::wstring uninstall_path = uninstall_exe();
+        if (_wcsicmp(self.c_str(), uninstall_path.c_str()) == 0) {
             wchar_t temp[MAX_PATH];
             wchar_t copy[MAX_PATH];
             GetTempPathW(MAX_PATH, temp);
@@ -397,7 +458,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
             }
         }
         int rc = do_uninstall(inst);
-        if (_wcsicmp(self.c_str(), kUninstallExe) != 0) {
+        if (_wcsicmp(self.c_str(), uninstall_path.c_str()) != 0) {
             // Running from a temporary copy launched by Uninstall.exe: remove it shortly after exit.
             std::wstring del = L"cmd.exe /c ping -n 2 127.0.0.1 >nul & del /f /q \"" + self + L"\"";
             STARTUPINFOW si = {};

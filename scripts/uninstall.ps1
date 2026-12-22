@@ -1,7 +1,8 @@
 $ErrorActionPreference = "Stop"
 
-$InstallDir = "C:\Program Files\LightAPO"
-$DataDir = "C:\ProgramData\LightEQ"
+$InstallDir = Join-Path $env:ProgramFiles "LightAPO"
+$DataDir = Join-Path $env:ProgramData "LightAPO"
+$LegacyDataDir = Join-Path $env:ProgramData "LightEQ"
 $ApoClsid = "{71D47AA9-D7AF-41F5-AE25-1C079DF0E33A}"
 $EqPreClsid = "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}"
 $EqPostClsid = "{EC1CC9CE-FAED-4822-828A-82A81A6F018F}"
@@ -54,6 +55,10 @@ function Remove-RegistryValue([string]$subKey, [string]$name) {
 }
 
 $backupPath = Join-Path $DataDir "backup.json"
+if (-not (Test-Path -LiteralPath $backupPath)) {
+    $legacyBackup = Join-Path $LegacyDataDir "backup.json"
+    if (Test-Path -LiteralPath $legacyBackup) { $backupPath = $legacyBackup }
+}
 if (Test-Path $backupPath) {
     $backup = Get-Content $backupPath -Raw | ConvertFrom-Json
     $renderRoot = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render"

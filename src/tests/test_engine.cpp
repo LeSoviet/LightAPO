@@ -9,7 +9,7 @@
 
 int main(int argc, char** argv)
 {
-    const wchar_t* cfg_path = (argc > 1) ? L"C:\\ProgramData\\LightEQ\\config.txt" : lighteq_config_path();
+    const wchar_t* cfg_path = lighteq_config_path();
     LightEqConfig cfg = default_lighteq_config();
     if (argc > 1) {
         wchar_t wpath[MAX_PATH] = {};

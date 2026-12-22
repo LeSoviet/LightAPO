@@ -16,6 +16,10 @@ struct LightEqConfig {
     std::vector<EqBand> bands;
 };
 
+const wchar_t* lighteq_data_dir();
+const wchar_t* lighteq_profiles_dir();
+const wchar_t* lighteq_history_dir();
+const wchar_t* lighteq_active_profile_path();
 const wchar_t* lighteq_config_path();
 const wchar_t* lighteq_meter_path();
 const wchar_t* lighteq_flat_path();

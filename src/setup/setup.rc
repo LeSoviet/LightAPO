@@ -8,11 +8,18 @@
 104 RCDATA "scripts\\uninstall.ps1"
 105 RCDATA "resources\\default_config.txt"
 106 RCDATA "resources\\profiles\\Default.txt"
-107 RCDATA "resources\\profiles\\GPRO Enero2025.txt"
+107 RCDATA "resources\\profiles\\Bass Clarity.txt"
+108 RCDATA "resources\\profiles\\Classical.txt"
+109 RCDATA "resources\\profiles\\Dance.txt"
+110 RCDATA "resources\\profiles\\Jazz.txt"
+111 RCDATA "resources\\profiles\\Late Night.txt"
+112 RCDATA "resources\\profiles\\Pop.txt"
+113 RCDATA "resources\\profiles\\Rock.txt"
+114 RCDATA "resources\\profiles\\Warm Bass.txt"
 
 1 VERSIONINFO
-FILEVERSION 1,2,0,0
-PRODUCTVERSION 1,2,0,0
+FILEVERSION 1,2,1,0
+PRODUCTVERSION 1,2,1,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0
 FILEOS VOS_NT_WINDOWS32
@@ -24,11 +31,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "LightAPO contributors"
       VALUE "FileDescription", "LightAPO Setup"
-      VALUE "FileVersion", "1.2.0"
+      VALUE "FileVersion", "1.2.1"
       VALUE "InternalName", "LightAPO-Setup"
       VALUE "OriginalFilename", "LightAPO-Setup.exe"
       VALUE "ProductName", "LightAPO"
-      VALUE "ProductVersion", "1.2.0"
+      VALUE "ProductVersion", "1.2.1"
     END
   END
   BLOCK "VarFileInfo"

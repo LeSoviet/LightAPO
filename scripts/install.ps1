@@ -1,8 +1,9 @@
 $ErrorActionPreference = "Stop"
 
 $SourceDir = Split-Path $PSScriptRoot -Parent
-$InstallDir = "C:\Program Files\LightAPO"
-$DataDir = "C:\ProgramData\LightEQ"
+$InstallDir = Join-Path $env:ProgramFiles "LightAPO"
+$DataDir = Join-Path $env:ProgramData "LightAPO"
+$LegacyDataDir = Join-Path $env:ProgramData "LightEQ"
 $ApoClsid = "{71D47AA9-D7AF-41F5-AE25-1C079DF0E33A}"
 $EqPreClsid = "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}"
 $EqPostClsid = "{EC1CC9CE-FAED-4822-828A-82A81A6F018F}"
@@ -39,6 +40,15 @@ if (-not (Test-Path $dllSource) -or -not (Test-Path $exeSource)) {
 $audioWasRunning = (Get-Service -Name Audiosrv).Status -eq "Running"
 if ($audioWasRunning) { Stop-Service -Name Audiosrv -Force }
 Get-Process LightAPO,LightEQ -ErrorAction SilentlyContinue | Stop-Process -Force
+
+if ((Test-Path -LiteralPath $LegacyDataDir) -and ($LegacyDataDir -ne $DataDir)) {
+    Get-ChildItem -LiteralPath $LegacyDataDir -Force | ForEach-Object {
+        $dst = Join-Path $DataDir $_.Name
+        if (-not (Test-Path -LiteralPath $dst)) {
+            Copy-Item -LiteralPath $_.FullName -Destination $dst -Recurse -Force
+        }
+    }
+}
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Copy-Item $dllSource (Join-Path $InstallDir "LightAPO.dll") -Force
