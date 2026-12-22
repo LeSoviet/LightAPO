@@ -17,6 +17,7 @@ namespace Gdiplus { using std::max; using std::min; }
 #include "config_format.h"
 #include "mixer_sessions.h"
 #include "mixer_window.h"
+#include "ui_text.h"
 
 // Layout in logical pixels (96 DPI).
 static const int kWinW = 1000;
@@ -203,12 +204,14 @@ static void box(HDC dc, float l, float t, float r, float b, float radius, COLORR
 static void text(HDC dc, const std::wstring& s, int x, int y, int w, int h, UINT align,
                  HFONT font, COLORREF c)
 {
+    RECT rc = { px((float)x), px((float)y), px((float)(x + w)), px((float)(y + h)) };
+    const UINT final_align = align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
+    if (ui_text_draw(dc, s, rc, final_align, font, c))
+        return;
     HGDIOBJ old = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, c);
-    RECT rc = { px((float)x), px((float)y), px((float)(x + w)), px((float)(y + h)) };
-    DrawTextW(dc, s.c_str(), (int)s.size(), &rc,
-              align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    DrawTextW(dc, s.c_str(), (int)s.size(), &rc, final_align);
     SelectObject(dc, old);
 }
 

@@ -35,6 +35,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "diagnostics.h"
 #include "tray.h"
 #include "recordings_window.h"
+#include "ui_text.h"
 
 #ifdef _MSC_VER
 #pragma comment(lib, "gdiplus.lib")
@@ -2734,11 +2735,14 @@ static void draw_text(HDC dc, const std::string& s, int x, int y, int w, int h, 
                       HFONT font, COLORREF color)
 {
     std::wstring ws = utf8_to_wide(s);
+    RECT r = { px((float)x), px((float)y), px((float)(x + w)), px((float)(y + h)) };
+    const UINT final_fmt = fmt | DT_NOPREFIX | DT_NOCLIP;
+    if (ui_text_draw(dc, ws, r, final_fmt, font, color))
+        return;
     HFONT old = (HFONT)SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, color);
-    RECT r = { px((float)x), px((float)y), px((float)(x + w)), px((float)(y + h)) };
-    DrawTextW(dc, ws.c_str(), (int)ws.size(), &r, fmt | DT_NOPREFIX | DT_NOCLIP);
+    DrawTextW(dc, ws.c_str(), (int)ws.size(), &r, final_fmt);
     SelectObject(dc, old);
 }
 
