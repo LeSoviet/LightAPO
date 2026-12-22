@@ -2,6 +2,14 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - redesign: README, pictures and documents
+
+- Branch `redesign/11-docs`, the last one. New README text and pictures; the old GIF and collages are gone because they showed the old window.
+- `--readme` in the UI tests makes the pictures with made-up apps, connectors and sound.
+- Order for the pull requests: `fix/*` branches, `feat/accessibility-pr`, then `redesign/01-themes` to `redesign/11-docs`. `docs/redesign/plan.md` says which stage is in each branch.
+- Verified: full build, `test_engine`, `test_com` and the UI tests with every page in the six themes.
+- Next: review by the owner, install and try it on a real computer with `docs/testing-checklist.md`, version bump, address for Send report.
+
 ## 2026-12-22 - redesign stage 10: Presets and Recordings inside the window
 
 - Branch `redesign/10-windows`. The last two separate windows are now pages, so everything is in one window and works with the keyboard and screen readers. About 900 lines less.

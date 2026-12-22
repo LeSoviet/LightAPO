@@ -4,7 +4,7 @@
 <h1 align="center">LightAPO</h1>
 <p align="center">
   <strong>Native Windows audio toolkit in one lightweight Win32 app.</strong><br>
-  31-band graphic EQ, presets, per-app mixer, output limiter, flat MP3 recorder and Realtek controls.
+  Equalizer with three modes, presets, per-app mixer, output limiter, loudness meter and flat MP3 recorder.
 </p>
 <p align="center">
   <a href="https://github.com/LightSuite/LightAPO/releases/latest"><img src="https://img.shields.io/github/v/release/LightSuite/LightAPO?style=for-the-badge&logo=github&label=release&color=2ea44f" alt="Latest release"></a>
@@ -16,7 +16,6 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/LightSuite/LightAPO?style=for-the-badge&color=blue" alt="MIT License"></a>
 </p>
 <p align="center">
-  <a href="#demo">Demo</a> ·
   <a href="#features">Features</a> ·
   <a href="#download">Download</a> ·
   <a href="#installation">Installation</a> ·
@@ -25,39 +24,42 @@
   <a href="#building">Building</a>
 </p>
 
-Native Windows audio toolkit for sound control: 31-band graphic EQ, presets, per-app mixer, output limiter, flat MP3 recorder and Realtek controls in one lightweight Win32 app.
-
-## Demo
+An equalizer for everything your PC plays, with a mixer, a limiter, a loudness meter and a recorder in the same window.
 
 <p align="center">
-  <img src="docs/screenshots/demo.gif" alt="LightAPO demo" width="640">
+  <img src="docs/screenshots/advanced.png" alt="LightAPO with the Advanced equalizer, the recorder and the Master meter" width="900">
 </p>
 
 ## Features
 
-### EQ and output
-- 31-band graphic EQ with preamp and low-shelf bass control.
-- Live peak meter, power-icon bypass and automatic clip guard.
-- Built-in and custom full-profile presets (EQ, preamp, bass shelf and limiter/normalizer settings) with snapshot history.
+### Equalizer
+- **Simple**: 4, 6 or 8 points that you drag on a curve.
+- **Advanced**: up to 24 bands with six shapes (bell, shelves, cuts and notch) and the sound behind the curve.
+- **Original**: the 31-band graphic equalizer.
+- Bass control shared by the three modes, preamp and Auto clip, which lowers the preamp when the sound clips.
+- Built-in presets and your own, with their earlier versions.
 
-### Mixer
-- Per-app volume, pan, mute and solo on the default output.
-- Master soft limiter (off by default): ceiling, 1.5/3/6 ms lookahead and automatic or manual release.
+### Master and mixer
+- Peak, RMS and loudness (LUFS) meter, and the Windows volume.
+- Folding mixer with volume, balance, mute and solo for each app.
+- Output limiter (off by default): ceiling, 1.5/3/6 ms lookahead and automatic or manual release.
 
 ### Recorder
-- Sources: microphone, stereo mix or both.
-- Flat stereo capture taken before the EQ, with pause/resume and MP3 output to `Music\LightAPO Recordings`.
-- Auto-level or manual microphone/stereo levels, L/R meter and a recent recordings window with play/stop and copy to clipboard.
+- Records the PC audio, a microphone or both, as MP3 in `Music\LightAPO Recordings`.
+- The PC audio is recorded as it was before the equalizer.
+- Auto level or your own levels, pause and resume, and a list of recordings to play or copy.
 
-### Realtek
-- Microphone volume, mute, boost, noise suppression, echo cancellation and format.
-- Front-panel popup, jack retasking and recording-device mode. Requires a compatible Realtek driver.
+### Microphone and connectors
+- With any driver: volume, mute and level of each microphone, and boost, automatic gain and format when the device has them.
+- The connectors of the PC with their place, color and use, as Windows reports them.
+- With a Realtek driver: change the use of a connector, front panel options, noise suppression and echo cancellation.
 
-### Desktop integration
-- Light and dark Windows 11-style UI, per-monitor DPI aware.
-- Tray icon and menu for EQ, presets, recorder, limiter, mixer, settings and updates; left-clicking the tray icon shows EQ state and the active preset in a notification.
-- Settings: start with Windows, start minimized, always on top, remember window position and MPO toggle.
-- More page: update check (GitHub Releases, at most once per day) and diagnostics report.
+### Windows integration
+- Six themes: Dark (with a choice of accent and background), Light, Retro 98, Blue 2001, Studio and Paper.
+- Works with the keyboard and with screen readers, and follows the scale of each screen.
+- Tray icon with a menu for the equalizer, presets, recorder and mixer.
+- Checks for updates at most once a day, and never downloads them by itself.
+- Settings, Help prepares a report of a problem, ready to paste in a GitHub issue. You see all of it before you copy it.
 
 ## Download
 
@@ -84,19 +86,24 @@ Download `LightAPO-Setup.exe` from [Releases](https://github.com/LightSuite/Ligh
 | Audio path | Shared-mode only; exclusive-mode and ASIO streams bypass the APO (Microsoft-documented behavior) |
 | Recorder | WASAPI loopback is shared-mode only and cannot capture DRM-protected content |
 | New audio endpoints | Headsets, USB, Bluetooth or HDMI/DisplayPort outputs connected after installation need Setup re-run (or manual repair) to attach the APO |
-| Realtek pages | Microphone and Connectors require a compatible Realtek driver and are unavailable on other audio hardware |
+| Realtek only | Changing the use of a connector, the front panel options, noise suppression and echo cancellation. The rest works with any driver |
 | Permissions | Administrator rights are required for install, uninstall and the MPO toggle (reboot required); the app itself runs without elevation |
 
 Windows 11 APO note: LightAPO is a legacy `IAudioSystemEffects` APO. It handles `APOInitSystemEffects`, `APOInitSystemEffects2` and sized `APOInitSystemEffects3` initialization data, but does not implement the Windows 11 CAPX `IAudioSystemEffects3` interface or its Settings, Notifications, Logging and Threading frameworks. On Windows 11 it relies on the legacy APO compatibility path.
 
 ## Screenshots
 
+| Simple | Original |
+| --- | --- |
+| <img src="docs/screenshots/simple.png" alt="Simple mode, with six points on a curve"> | <img src="docs/screenshots/original.png" alt="Original mode, with 31 faders"> |
+| **Mixer and limiter** | **Connectors** |
+| <img src="docs/screenshots/mixer.png" alt="Mixer open under the equalizer"> | <img src="docs/screenshots/connectors.png" alt="Connectors page in Settings"> |
+
 <p align="center">
-  <img src="docs/screenshots/collage-main.png" alt="LightAPO main window and presets window" width="900">
+  <img src="docs/screenshots/themes.png" alt="The six themes: Dark, Light, Retro 98, Blue 2001, Studio and Paper">
 </p>
-<p align="center">
-  <img src="docs/screenshots/collage-pages.png" alt="LightAPO settings, microphone and connectors pages" width="950">
-</p>
+
+The apps, connectors and sound of these pictures are examples.
 
 ## Building
 

@@ -6,7 +6,8 @@
 // disturb them and no window appears. Add --visible to watch them on the normal desktop, and
 // --tour to save a picture of every page in every theme in build\ui-shots. --weight measures
 // processor and memory instead of testing: Windows does not draw on a desktop nobody sees, so the
-// app opens for half a minute on the normal one, behind the other windows.
+// app opens for half a minute on the normal one, behind the other windows. --readme makes the
+// pictures of docs\screenshots.
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -81,6 +82,19 @@ static class Program
     }
 
     static void Mouse(int message, int x, int y, int keys = 0) => Native.SendMessage(hwnd, message, keys, Native.Pack(x, y));
+
+    static Point Center(string id)
+    {
+        var r = Find(id).BoundingRectangle;
+        return new Point(r.Left + r.Width / 2 - area.X, r.Top + r.Height / 2 - area.Y);
+    }
+
+    static void Click(string id)
+    {
+        var p = Center(id);
+        Mouse(0x201, p.X, p.Y, 1);
+        Mouse(0x202, p.X, p.Y);
+    }
 
     // The mouse over a control must change that control and nothing else.
     static string WrongHover()
@@ -188,7 +202,12 @@ static class Program
             string self = $"\"{Environment.ProcessPath}\" ";
             if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet")
                 self += $"\"{typeof(Program).Assembly.Location}\" ";
-            return Native.RunOnHiddenDesktop(self + $"\"{root}\" --visible" + (args.Contains("--tour") ? " --tour" : ""));
+            return Native.RunOnHiddenDesktop(self + $"\"{root}\" --visible" + (args.Contains("--tour") ? " --tour" : "") + (args.Contains("--readme") ? " --readme" : ""));
+        }
+        if (args.Contains("--readme"))
+        {
+            Session(root, 0, 100, (_, config, _) => Pictures(config, Path.Combine(root, "docs", "screenshots")));
+            return failures;
         }
         bool tour = args.Contains("--tour");
         Session(root, 0, 100, (app, config, automation) => Run(app, config, automation, tour));
@@ -197,6 +216,67 @@ static class Program
         Session(root, 3, 200, (_, _, _) => Look("200", 3));
         Console.WriteLine(failures == 0 ? "UI_TESTS_OK" : $"{failures} UI test(s) failed");
         return failures == 0 ? 0 : 1;
+    }
+
+    static void Pictures(string config, string folder)
+    {
+        string preset = Path.Combine(Path.GetDirectoryName(config)!, "profiles", "My headphones.txt");
+        double[] gains = { 4, 4, 4.5, 4.5, 4, 3, 1.5, 0, -1, -2, -2.5, -2.5, -2, -1, 0, 0.5, 0, -0.5, 0, 1, 2, 3, 3.5, 3, 2, 0.5, -1, 0, 1.5, 2.5, 3 };
+        double[] bands = { 20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150,
+                           4000, 5000, 6300, 8000, 10000, 12500, 16000, 20000 };
+        string original = string.Join(",", bands.Zip(gains, (f, g) => FormattableString.Invariant($"{f}:{g}")));
+        void Quiet()
+        {
+            Until(() => window.FindFirstChild("status") == null);
+            Mouse(0x200, 2, 2);
+            Thread.Sleep(400);
+        }
+        void Take(string name)
+        {
+            Quiet();
+            Shot(Path.Combine(folder, name + ".png")).Dispose();
+        }
+        void Mode(string mode)
+        {
+            Click("mode-" + mode);
+            Until(() => State("mode-" + mode) == ToggleState.On);
+        }
+        File.WriteAllText(preset, "enabled=1\npreamp_db=-4\nlowshelf_fc=90\nlowshelf_gain_db=3\neq_mode=advanced\ngraphic_eq=" + original +
+            "\noriginal_eq=" + original + "\nsimple_eq=bell:180:-2:1:1,bell:420:-1.5:1:1,bell:1000:1:1:1,bell:3000:3:1.2:1,bell:6500:-2.5:2:1,bell:12000:3.5:1:1" +
+            "\nadvanced_eq=bell:210:-3.5:1.1:1,bell:2800:4:1.4:1,notch:6300:0:6:1,highshelf:11000:3:0.7:1\n");
+        using var sound = new Sound(config);
+        Find("preset").Patterns.Invoke.Pattern.Invoke();
+        Until(() => Native.FindWindow("#32768", null) != IntPtr.Zero);
+        Press(0x28);
+        Press(0x0D);
+        Check(Until(() => Find("preset").Name == "Preset: My headphones"), "the preset of the pictures opens");
+        Take("advanced");
+        Mode("simple");
+        Take("simple");
+        Mode("original");
+        Take("original");
+        Click("mixer");
+        Take("mixer");
+        Click("mixer");
+        Mode("advanced");
+        Click("revert");
+        using var themes = new Bitmap(area.Width * 3 / 2 + 32, area.Height + 16);
+        using var canvas = Graphics.FromImage(themes);
+        canvas.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+        for (int theme = 5; theme >= 0; theme--)
+        {
+            OpenPage("appearance");
+            Click("theme-" + theme);
+            Until(() => State("theme-" + theme) == ToggleState.On);
+            Click("back");
+            Until(() => window.FindFirstChild("preset") != null);
+            Quiet();
+            using var shot = Shot();
+            canvas.DrawImage(shot, theme % 3 * (area.Width / 2 + 16), theme / 3 * (area.Height / 2 + 16), area.Width / 2, area.Height / 2);
+        }
+        themes.Save(Path.Combine(folder, "themes.png"), ImageFormat.Png);
+        OpenPage("connectors");
+        Take("connectors");
     }
 
     // Opens a clean copy of the app with one of the sound cards of fake_audio.cpp.
@@ -425,18 +505,6 @@ static class Program
         bool Saved(string line) => Until(() => Config().Split('\n').Contains(line));
 
         var origin = area.Location;
-        Point Center(string id)
-        {
-            var r = Find(id).BoundingRectangle;
-            return new Point(r.Left + r.Width / 2 - origin.X, r.Top + r.Height / 2 - origin.Y);
-        }
-        void Click(string id)
-        {
-            var p = Center(id);
-            Mouse(0x201, p.X, p.Y, 1);
-            Mouse(0x202, p.X, p.Y);
-        }
-
         // What a screen reader finds on the main page.
         Check(Controls().Count(c => c.AutomationId.StartsWith("band-")) == 31, "all 31 bands are visible to Windows");
         string problems = Problems();

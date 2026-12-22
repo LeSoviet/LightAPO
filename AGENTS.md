@@ -30,7 +30,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
   - Publishes output meter data to `meter.bin` (`src/common/meter_shared.h`).
   - Publishes pre-EQ stereo input to a shared ring buffer (`flat.bin`, `LightEqFlatShared`, 240000 frames) for flat recording, only while the recorder heartbeat (`recorder_tick`) is recent.
   - APO CLSID is stable product identity; do not change it.
-- `src/apo/apo_engine.cpp` - DSP engine: preamp, low shelf, 31-band graphic EQ, minimum-phase filters.
+- `src/apo/apo_engine.cpp` - DSP engine: preamp, low shelf, minimum-phase filter with the curve of the equalizer.
 - `src/apo/limiter.*` - optional output limiter used by `EqEngine` (moving minimum, release and cascaded box filters over the lookahead). The gain must never step or rise above what a delayed sample needs.
 - `src/common/config_format.*` - config/profile text format and portable path resolution.
   - `lighteq_data_dir()` resolves `%ProgramData%\LightAPO`; if that does not exist but legacy `%ProgramData%\LightEQ` exists, it falls back to the legacy directory.
@@ -57,7 +57,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 - `src/setup/setup.cpp` - self-contained setup executable: embeds payload as RCDATA, extracts to temp, runs `install.ps1`, installs `Uninstall.exe` and uninstall registry entry, self-elevates via `ShellExecuteEx`.
 - `resources/` - app icon, Win32 resource script, default config and bundled public profiles.
 - `scripts/` - build, install, uninstall and local release workflow.
-- `docs/screenshots/` - README demo GIF and collages.
+- `docs/screenshots/` - README pictures. Make them again with `dotnet run --project src\tests\ui -c Release -- . --readme` when the window changes; never use pictures of a real PC.
 
 ## Recorder Invariants
 

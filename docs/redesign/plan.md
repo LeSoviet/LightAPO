@@ -1,6 +1,6 @@
 # Plan final del rediseño
 
-Fecha: 2026-12-22. Los bocetos están aprobados ([sketches](sketches/)). **Todavía no se programa nada:** falta conversarlo con Daniel y después recibir la aprobación para empezar.
+Fecha: 2026-12-22. Los bocetos están aprobados ([sketches](sketches/)) y las 14 etapas están programadas. Falta que Daniel las revise y probar la app instalada.
 
 La investigación que respalda cada decisión está en [research.md](research.md) y los colores en [palettes.md](palettes.md).
 
@@ -78,6 +78,24 @@ Cada etapa es un PR pequeño que deja la app funcionando. Van una después de ot
 
 En todas se corre además la lista de comprobación de la skill `lightapo-redesign`: compilación, pruebas del motor, pruebas de interfaz, capturas y peso.
 
+### Dónde quedó cada etapa
+
+Algunas etapas se juntaron porque tocaban lo mismo. Cada rama va sobre la anterior.
+
+| Rama | Etapas |
+|---|---|
+| `redesign/01-themes` | 1 y 13 |
+| `redesign/02-eq-modes` | 6 |
+| `redesign/03-meter` | 4 |
+| `redesign/04-window` | 2, 3 y 10 |
+| `redesign/05-mixer` | 5 |
+| `redesign/06-simple-advanced` | 7 y 8 |
+| `redesign/07-spectrum` | 9 |
+| `redesign/08-devices` | 11 |
+| `redesign/09-diagnostics` | 12 |
+| `redesign/10-windows` | 14. Presets y Recordings quedaron como páginas de la ventana, no como ventanas aparte |
+| `redesign/11-docs` | README, imágenes y documentos |
+
 ## Estimación
 
 Es el **tiempo de trabajo de Claude**, con compilación y pruebas locales. No incluye tu revisión ni la de Daniel, las esperas de GitHub, la instalación ni las pruebas en equipos de otras personas.
@@ -122,7 +140,7 @@ El peor caso supone rehacer partes tras probarlas: sobre todo las etapas 4, 5 y 
 
 - Instalación y desinstalación reales con los arreglos 1 a 6, y sus pruebas automáticas en GitHub.
 - Una grabación real durante el apagado de Windows, y el uso con el Narrador.
-- Consumo de Spectrum y de LUFS.
+- El medidor, LUFS y Spectrum con sonido real en la app instalada. Con sonido de prueba, la ventana usa 0,19 % de CPU y 0,46 % con Spectrum.
 - Señales y tolerancias de EBU Tech 3341.
 - Reducción de ruido y de eco en equipos que no son Realtek.
 - El borrador de correo con textos largos: algunos programas podrían cortarlo. Si ocurre, se copia el texto y se abre un borrador vacío.

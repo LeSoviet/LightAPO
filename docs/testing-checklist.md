@@ -37,7 +37,13 @@ Use Hyper-V or VMware with snapshots; repeat for Windows 10 and the latest Windo
 5. **Display and locale**
    - 100%, 125%, 150%, 200% DPI; the six themes.
    - User with spaces/Unicode in the name; locale with decimal comma (comma or point accepted in config/UI).
-6. **Network**
+6. **Sound**
+   - The three modes change the sound, and a preset made in an older version sounds the same as before.
+   - The meter and Spectrum follow the sound, and stop when it stops.
+   - Volume, balance, mute and solo change only that app. Closing the mixer ends any solo.
+   - Record PC audio, microphone and both, with a pause. The PC audio in the file has no equalizer.
+   - Recordings: Play, Stop and Copy, then paste the file in another app.
+7. **Network**
    - Offline: app starts normally, Check now shows a clear error, no crash or dialog loop.
    - Auto check runs at most once per 24 hours (HKCU\Software\LightAPO\UpdateLastCheck).
    - Proxy environment: WinHTTP honours system proxy settings.
