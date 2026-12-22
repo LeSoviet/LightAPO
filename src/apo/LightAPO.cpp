@@ -77,6 +77,8 @@ private:
     void watcher_loop();
     EqEngine* build_engine_from_file();
     void drain_engines();
+    void retire_engine(EqEngine* eng);
+    void drain_retired();
     void open_meter();
     void close_meter();
     void publish_meter(const float* frames, UINT32 frame_count, UINT32 ch, bool silent);
@@ -500,11 +502,33 @@ void LightEqAPO::drain_engines()
     EqEngine* p = pending_.exchange(nullptr, std::memory_order_acq_rel);
     if (p)
         delete p;
-    EqEngine* r = retired_.exchange(nullptr, std::memory_order_acq_rel);
-    if (r)
-        delete r;
+    drain_retired();
     warmup_left_ = 0;
     fade_pos_ = 0;
+}
+
+// Called from the real-time audio thread: push the engine onto a lock-free list
+// instead of freeing it here.
+void LightEqAPO::retire_engine(EqEngine* eng)
+{
+    if (!eng)
+        return;
+    EqEngine* head = retired_.load(std::memory_order_relaxed);
+    do {
+        eng->retire_next = head;
+    } while (!retired_.compare_exchange_weak(head, eng, std::memory_order_release,
+                                             std::memory_order_relaxed));
+}
+
+// Called from the watcher thread (or UnlockForProcess after the watcher stops).
+void LightEqAPO::drain_retired()
+{
+    EqEngine* list = retired_.exchange(nullptr, std::memory_order_acquire);
+    while (list) {
+        EqEngine* next = list->retire_next;
+        delete list;
+        list = next;
+    }
 }
 
 DWORD WINAPI LightEqAPO::watcher_proc(LPVOID param)
@@ -548,9 +572,7 @@ void LightEqAPO::watcher_loop()
         if (WaitForSingleObject(stop_event_, 250) != WAIT_TIMEOUT)
             break;
 
-        EqEngine* r = retired_.exchange(nullptr, std::memory_order_acq_rel);
-        if (r)
-            delete r;
+        drain_retired();
 
         WIN32_FILE_ATTRIBUTE_DATA fad;
         if (!GetFileAttributesExW(path, GetFileExInfoStandard, &fad)) {
@@ -578,9 +600,7 @@ void LightEqAPO::watcher_loop()
             }
         }
     }
-    EqEngine* r = retired_.exchange(nullptr, std::memory_order_acq_rel);
-    if (r)
-        delete r;
+    drain_retired();
     EqEngine* p = pending_.exchange(nullptr, std::memory_order_acq_rel);
     if (p)
         delete p;
@@ -695,7 +715,7 @@ void LightEqAPO::APOProcess(UINT32 u32NumInputConnections,
         } else {
             EqEngine* prev = pending_.exchange(pending, std::memory_order_acq_rel);
             if (prev)
-                delete prev;
+                retire_engine(prev);
         }
     }
 
@@ -754,9 +774,7 @@ void LightEqAPO::APOProcess(UINT32 u32NumInputConnections,
                     EqEngine* old = old_engine_;
                     old_engine_ = nullptr;
                     warmup_left_ = 0;
-                    EqEngine* prev = retired_.exchange(old, std::memory_order_acq_rel);
-                    if (prev)
-                        delete prev;
+                    retire_engine(old);
                 }
                 continue;
             }
