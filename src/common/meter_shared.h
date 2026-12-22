@@ -16,10 +16,8 @@ struct LightEqMeterShared {
 };
 
 static const LONG LIGHTEQ_METER_MAGIC = 0x4C45514D; // 'LEQM'
-// Bump the magic when the shared layout changes so old files are reinitialized.
-static const LONG LIGHTEQ_FLAT_MAGIC = 0x4C454652; // 'LEQF' v2
+static const LONG LIGHTEQ_FLAT_MAGIC = 0x4C454651; // 'LEQF'
 static const int LIGHTEQ_FLAT_RING_FRAMES = 240000; // 5 s at 48 kHz
-static const DWORD LIGHTEQ_FLAT_HEARTBEAT_MS = 2000;
 
 struct LightEqFlatShared {
     volatile LONG magic;
@@ -30,8 +28,6 @@ struct LightEqFlatShared {
     volatile LONG update_tick;
     volatile LONG write_lock;
     volatile LONG ref_count;
-    // Last time the recorder touched the tap; 0 when nobody is recording.
-    volatile LONG reader_tick;
     float samples[LIGHTEQ_FLAT_RING_FRAMES * 2];
 };
 
