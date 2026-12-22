@@ -2,6 +2,35 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - v1.2.20 release
+
+- Release `v1.2.20` via the `Release` CI workflow. Includes README cleanup, UI spacing/text hierarchy rules, presets window scrollbars plus user/default sections (edited default detection), tray left-click status notification with `NIF_REALTIME` throttle, and installer auto-launch of LightAPO after install.
+- Verified locally: `scripts\build.bat` BUILD_OK, `test_engine` exit 0, `test_com` exit 0, `release-local.ps1` install hash matches build, presets window checked visually.
+
+## 2026-12-22 - UI spacing and text hierarchy rules
+
+- Added mandatory UI spacing (4/8/12/16 px scale, >= 8 px gutters, centered scrollbars) and text hierarchy rules to `AGENTS.md` and `skills\lightapo-engineering\SKILL.md`; mirrored the rule in LightMonitor's `AGENTS.md` and skill.
+- Presets window hierarchy: added small semibold font (`g_small_bold_font`), exposed `small_bold_font`/`title_font` to `PresetsHost`; title 26 semibold, subtitle small secondary, column headers 14 semibold primary, section headers small semibold uppercase secondary, body standard, status feedback small semibold accent.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine` and `test_com` exit 0, installed local build, visually checked presets window screenshot.
+
+## 2026-12-22 - installer auto-launch, tray notification throttle, presets sections
+
+- `src/setup/setup.cpp`: after a successful install, launches `LightAPO.exe` through the shell user token (`CreateProcessWithTokenW`, `explorer.exe` fallback) before the success dialog. Setup message flow otherwise unchanged.
+- `src/gui/tray.cpp` and LightMonitor `src/lightmonitor.c`: tray status notifications use `NIF_INFO | NIF_REALTIME` so repeated left clicks discard instead of queueing stale toasts.
+- Presets window (`presets_logic.*`, `presets_window.cpp`, `resources/LightAPO.rc`): added visible draggable scrollbars for profiles/history; profiles grouped into "Your presets" (created or edited by user) above "Default presets". Bundled profile RCDATA is embedded in the GUI exe to detect edited defaults by content comparison; user-first order also applies to tray preset list.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine` exit 0 (new scrollbar/section checks), `test_com` exit 0, local install matches build, presets window visually checked (sections, scrollbar spacing, scrolling).
+
+## 2026-12-22 - tray left-click status notification
+
+- Single left click on the tray icon now shows a Windows notification with `EQ: On/Off` and `Preset: <active preset>` instead of opening the tray menu; right click still opens the menu and double click restores the window.
+- Added `tray_status_summary()` in `src/gui/tray_logic.h`, wired it in `src/gui/eq_gui.cpp` (`TIMER_TRAY_CLICK`) and covered it with two `test_engine` checks.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine` exit 0, `test_com` exit 0.
+
+## 2026-12-22 - README cleanup
+
+- Rewrote `README.md` into concise sections (EQ/output, mixer, recorder, Realtek, desktop integration, download/install, requirements, screenshots, build) and tightened build/release instructions.
+- Docs only; no code or build changes. Verified all referenced screenshots and license file exist.
+
 ## 2026-12-22 - v1.2.19 issue 16 refactor merged
 
 - Merged PRs #44 (presets/history), #45 (diagnostics report), #46 (tray icon/menu), #47 (recordings window), rebasing each onto main to resolve shared-file conflicts (`eq_gui.cpp`, `scripts/build.bat`, `src/tests/test_engine.cpp`).
