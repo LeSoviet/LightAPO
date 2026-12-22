@@ -6,7 +6,8 @@ Short internal handoff between models, chats and sessions. Newest entry first. A
 
 - Release `v1.2.17` (CI workflow). PR #42 (fixes #4): APO reads `PKEY_AudioEndpoint_GUID` from `pAPOEndpointProperties` and uses `flat-<endpoint GUID>.bin` (`lighteq_flat_path_for_endpoint`), legacy `flat.bin` fallback; removed persistent `write_lock`/`ref_count` (magic `LEF3`); recorder opens default endpoint ring then legacy and falls back to WASAPI loopback if the tap sequence stalls >1.5 s; install/uninstall clear legacy and per-endpoint rings.
 - PR #43 (refs #11): optional Authenticode signing in `Release` workflow via repo secrets `WINDOWS_PFX_BASE64` / `WINDOWS_PFX_PASSWORD`; signs exe/dll, rebuilds setup with `scripts\build.bat setup`, signs setup; skipped when secrets absent. Certificate still needed to actually sign.
-- Remaining open: #16 (more `eq_gui.cpp` modules), #11 (provide certificate secrets), #4 live hardware verification of multi-endpoint capture.
+- Remaining open: #16 (more `eq_gui.cpp` modules), #4 live hardware verification of multi-endpoint capture.
+- #11 closed as not planned: no paid Authenticode certificate; CI build + GitHub provenance attestations + SHA-256 are in place and the workflow keeps optional signing steps ready for `WINDOWS_PFX_BASE64` / `WINDOWS_PFX_PASSWORD` secrets if a certificate or free OSS signing service becomes available.
 
 ## 2026-12-22 - v1.2.16 preset helpers module
 
