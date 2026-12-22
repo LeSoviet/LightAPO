@@ -16,8 +16,9 @@ struct LightEqMeterShared {
 };
 
 static const LONG LIGHTEQ_METER_MAGIC = 0x4C45514D; // 'LEQM'
-static const LONG LIGHTEQ_FLAT_MAGIC = 0x4C454651; // 'LEQF'
+static const LONG LIGHTEQ_FLAT_MAGIC = 0x4C454632; // 'LEF2' (added recorder_tick)
 static const int LIGHTEQ_FLAT_RING_FRAMES = 240000; // 5 s at 48 kHz
+static const DWORD LIGHTEQ_FLAT_HEARTBEAT_MS = 2000;
 
 struct LightEqFlatShared {
     volatile LONG magic;
@@ -28,8 +29,22 @@ struct LightEqFlatShared {
     volatile LONG update_tick;
     volatile LONG write_lock;
     volatile LONG ref_count;
+    volatile LONG recorder_tick; // recorder heartbeat, 0 = not recording
     float samples[LIGHTEQ_FLAT_RING_FRAMES * 2];
 };
+
+// The APO captures only while the heartbeat is recent, so a crashed recorder stops it.
+inline void leqf_heartbeat(LightEqFlatShared* s)
+{
+    LONG now = (LONG)GetTickCount();
+    InterlockedExchange(&s->recorder_tick, now ? now : 1);
+}
+
+inline bool leqf_recording(const LightEqFlatShared* s)
+{
+    LONG tick = s->recorder_tick;
+    return tick != 0 && (DWORD)(GetTickCount() - (DWORD)tick) < LIGHTEQ_FLAT_HEARTBEAT_MS;
+}
 
 inline LONG leqm_float_to_bits(float v)
 {

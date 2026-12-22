@@ -7,17 +7,89 @@
 #include <audiomediatype.h>
 #include <audioenginebaseapo.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <vector>
+#include <string>
+
+#include "meter_shared.h"
 
 static const GUID kClsid = {
     0x71D47AA9, 0xD7AF, 0x41F5, { 0xAE, 0x25, 0x1C, 0x07, 0x9D, 0xF0, 0xE3, 0x3A }
 };
 
+static bool samples_are_zero(const LightEqFlatShared* s)
+{
+    for (float v : s->samples)
+        if (v != 0.0f)
+            return false;
+    return true;
+}
+
+static void pump(IAudioProcessingObjectRT* rt, int blocks)
+{
+    std::vector<float> data(480 * 2);
+    for (int i = 0; i < blocks; i++) {
+        std::fill(data.begin(), data.end(), 0.25f);
+        APO_CONNECTION_PROPERTY prop = {};
+        prop.pBuffer = (UINT_PTR)data.data();
+        prop.u32ValidFrameCount = 480;
+        prop.u32BufferFlags = BUFFER_VALID;
+        prop.u32Signature = APO_CONNECTION_PROPERTY_SIGNATURE;
+        APO_CONNECTION_PROPERTY out = prop;
+        APO_CONNECTION_PROPERTY* in_list[1] = { &prop };
+        APO_CONNECTION_PROPERTY* out_list[1] = { &out };
+        rt->APOProcess(1, in_list, 1, out_list);
+    }
+}
+
+static bool check_flat(bool ok, const char* name)
+{
+    printf("%s %s\n", ok ? "PASS" : "FAIL", name);
+    return ok;
+}
+
+// The pre-EQ tap must hold audio only while a recorder is alive.
+static bool test_flat_capture(IAudioProcessingObjectRT* rt, const std::wstring& path)
+{
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    HANDLE map = file == INVALID_HANDLE_VALUE ? nullptr
+        : CreateFileMappingW(file, nullptr, PAGE_READWRITE, 0, sizeof(LightEqFlatShared), nullptr);
+    LightEqFlatShared* s = map ? (LightEqFlatShared*)MapViewOfFile(
+        map, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(LightEqFlatShared)) : nullptr;
+    bool ok = check_flat(s != nullptr, "flat.bin is available");
+    if (s) {
+        pump(rt, 10);
+        ok &= check_flat(s->sequence == 0 && samples_are_zero(s), "no capture without a recorder");
+        leqf_heartbeat(s);
+        pump(rt, 10);
+        ok &= check_flat(s->sequence == 4800 && s->samples[0] == 0.25f, "captures while recording");
+        InterlockedExchange(&s->recorder_tick, 0);
+        Sleep(800);
+        ok &= check_flat(samples_are_zero(s), "audio is cleared after recording");
+        InterlockedExchange(&s->recorder_tick, (LONG)(GetTickCount() - 5000) | 1);
+        pump(rt, 10);
+        ok &= check_flat(s->sequence == 4800 && samples_are_zero(s), "stale heartbeat stops capture");
+        UnmapViewOfFile(s);
+    }
+    if (map) CloseHandle(map);
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    return ok;
+}
+
 int main(int argc, char** argv)
 {
+    // Keep the test away from the installed app's data and live audio.
+    wchar_t temp[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring base = std::wstring(temp) + L"LightAPO-test-" + std::to_wstring(GetCurrentProcessId());
+    const std::wstring data = base + L"\\LightAPO";
+    CreateDirectoryW(base.c_str(), nullptr);
+    CreateDirectoryW(data.c_str(), nullptr);
+    SetEnvironmentVariableW(L"ProgramData", base.c_str());
     (void)argc; (void)argv;
     HMODULE dll = LoadLibraryA("LightAPO.dll");
     if (!dll) { printf("LoadLibrary failed %lu\n", GetLastError()); return 1; }
@@ -110,6 +182,8 @@ int main(int argc, char** argv)
     FILE* f = fopen("test_com_out.raw", "wb");
     if (f) { fwrite(buf.data(), sizeof(float), buf.size(), f); fclose(f); }
 
+    const bool flat_ok = test_flat_capture(rt, data + L"\\flat.bin");
+
     hr = cfg->UnlockForProcess();
     printf("UnlockForProcess: 0x%08lX\n", hr);
     if (FAILED(hr)) return 1;
@@ -128,5 +202,9 @@ int main(int argc, char** argv)
     factory->Release();
     mt->Release();
     FreeLibrary(dll);
-    return 0;
+    DeleteFileW((data + L"\\flat.bin").c_str());
+    DeleteFileW((data + L"\\meter.bin").c_str());
+    RemoveDirectoryW(data.c_str());
+    RemoveDirectoryW(base.c_str());
+    return flat_ok ? 0 : 1;
 }

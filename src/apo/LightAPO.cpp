@@ -84,6 +84,7 @@ private:
     void publish_meter(const float* frames, UINT32 frame_count, UINT32 ch, bool silent);
     void open_flat();
     void close_flat();
+    void clear_flat_if_idle();
     void publish_flat(const float* frames, UINT32 frame_count, UINT32 ch, bool silent);
 
     long refCount_;
@@ -117,6 +118,7 @@ private:
     HANDLE flat_file_;
     HANDLE flat_map_;
     LightEqFlatShared* flat_;
+    std::atomic<bool> flat_dirty_;
 
     FILETIME last_write_;
     ULONGLONG last_size_;
@@ -163,6 +165,7 @@ LightEqAPO::LightEqAPO(IUnknown* pUnkOuter)
       flat_file_(INVALID_HANDLE_VALUE),
       flat_map_(nullptr),
       flat_(nullptr),
+      flat_dirty_(false),
       have_file_stamp_(false)
 {
     last_write_ = {};
@@ -213,9 +216,13 @@ void LightEqAPO::open_flat()
         InterlockedExchange(&flat_->update_tick, 0);
         InterlockedExchange(&flat_->write_lock, 0);
         InterlockedExchange(&flat_->ref_count, 0);
+        InterlockedExchange(&flat_->recorder_tick, 0);
         memset(flat_->samples, 0, sizeof(flat_->samples));
         InterlockedExchange(&flat_->magic, LIGHTEQ_FLAT_MAGIC);
     }
+    // Audio left behind by a recorder that crashed while nothing was playing.
+    flat_dirty_.store(true);
+    clear_flat_if_idle();
     InterlockedExchange(&flat_->sample_rate, (LONG)sample_rate_);
     InterlockedExchange(&flat_->channels, 2);
     InterlockedIncrement(&flat_->ref_count);
@@ -225,6 +232,7 @@ void LightEqAPO::open_flat()
 void LightEqAPO::close_flat()
 {
     if (flat_) {
+        clear_flat_if_idle();
         LONG ref = InterlockedDecrement(&flat_->ref_count);
         if (ref <= 0) {
             InterlockedExchange(&flat_->ref_count, 0);
@@ -244,9 +252,17 @@ void LightEqAPO::close_flat()
     }
 }
 
+// Never called from the real-time thread.
+void LightEqAPO::clear_flat_if_idle()
+{
+    if (!flat_ || leqf_recording(flat_) || !flat_dirty_.exchange(false))
+        return;
+    memset(flat_->samples, 0, sizeof(flat_->samples));
+}
+
 void LightEqAPO::publish_flat(const float* frames, UINT32 frame_count, UINT32 ch, bool silent)
 {
-    if (!flat_ || frame_count == 0 || ch == 0)
+    if (!flat_ || frame_count == 0 || ch == 0 || !leqf_recording(flat_))
         return;
     if (InterlockedCompareExchange(&flat_->write_lock, 1, 0) != 0)
         return;
@@ -263,6 +279,7 @@ void LightEqAPO::publish_flat(const float* frames, UINT32 frame_count, UINT32 ch
         flat_->samples[(size_t)idx * 2] = l;
         flat_->samples[(size_t)idx * 2 + 1] = r;
     }
+    flat_dirty_.store(true);
     MemoryBarrier();
     InterlockedExchange(&flat_->sequence, seq + (LONG)frame_count);
     InterlockedExchange(&flat_->update_tick, (LONG)GetTickCount());
@@ -573,6 +590,7 @@ void LightEqAPO::watcher_loop()
             break;
 
         drain_retired();
+        clear_flat_if_idle();
 
         WIN32_FILE_ATTRIBUTE_DATA fad;
         if (!GetFileAttributesExW(path, GetFileExInfoStandard, &fad)) {

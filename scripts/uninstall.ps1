@@ -119,5 +119,9 @@ foreach ($file in @("LightAPO.exe", "LightAPO.dll", "Uninstall.exe")) {
     if (Test-Path $path) { Remove-Item $path -Force -ErrorAction SilentlyContinue }
 }
 if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force -ErrorAction SilentlyContinue }
+# flat.bin holds captured audio; config and presets are kept.
+foreach ($dir in @($DataDir, $LegacyDataDir)) {
+    Remove-Item -LiteralPath (Join-Path $dir "flat.bin") -Force -ErrorAction SilentlyContinue
+}
 Restart-Service -Name Audiosrv -Force
 Write-Output "Uninstalled LightAPO APO. Audio service restarted."
