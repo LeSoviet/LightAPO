@@ -13,6 +13,9 @@ public:
     void process(float* out, const float* in, unsigned frames);
     void reset();
 
+    // Internal link used by the APO to retire engines off the real-time thread.
+    EqEngine* retire_next = nullptr;
+
     int channel_count() const { return channels_; }
     int latency_samples() const { return (has_graphic_ || bypass_) ? block_size_ - 1 : 0; }
 
