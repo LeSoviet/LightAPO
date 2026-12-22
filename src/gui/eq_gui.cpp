@@ -704,6 +704,8 @@ static void open_recordings_window(HWND owner);
 static void open_presets_window(HWND owner);
 static void maybe_auto_update_check(HWND hwnd);
 static void log_line(const char* fmt, ...);
+static std::string wide_to_utf8(const std::wstring& w);
+static std::wstring utf8_to_wide(const std::string& s);
 static HWND g_main_hwnd = nullptr;
 
 static bool open_meter_shared()
@@ -771,10 +773,10 @@ static bool save_atomic(const LightEqConfig& cfg)
 
 static bool profile_path_for(const std::string& name, wchar_t* out)
 {
-    wchar_t wname[MAX_PATH];
-    if (MultiByteToWideChar(CP_ACP, 0, name.c_str(), -1, wname, MAX_PATH) <= 0)
+    std::wstring wname = utf8_to_wide(name);
+    if (wname.empty())
         return false;
-    return swprintf_s(out, MAX_PATH, L"%s\\%s.txt", lighteq_profiles_dir(), wname) > 0;
+    return swprintf_s(out, MAX_PATH, L"%s\\%s.txt", lighteq_profiles_dir(), wname.c_str()) > 0;
 }
 
 static bool profile_exists(const std::string& name)
@@ -831,7 +833,18 @@ static std::string read_active_profile_name()
     size_t start = 0;
     while (start < s.size() && (s[start] == ' ' || s[start] == '\t'))
         start++;
-    return s.substr(start);
+    s = s.substr(start);
+    if (s.empty())
+        return s;
+    // New files are UTF-8; old active_profile.txt files may still be in the ANSI code page.
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.c_str(), (int)s.size(), nullptr, 0) > 0)
+        return s;
+    int nw = MultiByteToWideChar(CP_ACP, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    if (nw <= 0)
+        return s;
+    std::wstring ws((size_t)nw, L'\0');
+    MultiByteToWideChar(CP_ACP, 0, s.c_str(), (int)s.size(), &ws[0], nw);
+    return wide_to_utf8(ws);
 }
 
 static void scan_profile_dir()
@@ -851,12 +864,9 @@ static void scan_profile_dir()
                 continue;
             std::wstring wname = fd.cFileName;
             if (wname.size() > 4 && _wcsicmp(wname.c_str() + wname.size() - 4, L".txt") == 0) {
-                char name[MAX_PATH];
-                if (WideCharToMultiByte(CP_ACP, 0, wname.c_str(), -1, name, MAX_PATH, nullptr, nullptr) > 0) {
-                    std::string n(name);
-                    if (n.size() > 4)
-                        g_profiles.push_back(n.substr(0, n.size() - 4));
-                }
+                std::string n = wide_to_utf8(wname);
+                if (n.size() > 4)
+                    g_profiles.push_back(n.substr(0, n.size() - 4));
             }
         } while (FindNextFileW(h, &fd));
         FindClose(h);
@@ -913,9 +923,8 @@ static std::vector<std::string> g_history_files;
 
 static void history_dir_w(const std::string& profile, wchar_t* out, int cch)
 {
-    wchar_t wprofile[MAX_PATH];
-    MultiByteToWideChar(CP_ACP, 0, profile.c_str(), -1, wprofile, MAX_PATH);
-    swprintf_s(out, cch, L"%s\\%s", lighteq_history_dir(), wprofile);
+    std::wstring wprofile = utf8_to_wide(profile);
+    swprintf_s(out, cch, L"%s\\%s", lighteq_history_dir(), wprofile.c_str());
 }
 
 static void snapshot_profile(const std::string& profile)
@@ -979,9 +988,7 @@ static void list_history_files(const std::string& profile)
     for (const auto& wn : names) {
         wchar_t full[MAX_PATH];
         swprintf_s(full, MAX_PATH, L"%s\\%s", dir, wn.c_str());
-        char path[MAX_PATH];
-        WideCharToMultiByte(CP_ACP, 0, full, -1, path, MAX_PATH, nullptr, nullptr);
-        g_history_files.push_back(path);
+        g_history_files.push_back(wide_to_utf8(full));
     }
 }
 
@@ -1030,10 +1037,9 @@ static std::string history_label(const std::string& profile, const std::string& 
 
 static void apply_history_file(HWND hwnd, const std::string& path)
 {
-    wchar_t wpath[MAX_PATH];
-    MultiByteToWideChar(CP_ACP, 0, path.c_str(), -1, wpath, MAX_PATH);
+    std::wstring wpath = utf8_to_wide(path);
     LightEqConfig cfg;
-    if (!load_lighteq_config(wpath, &cfg)) {
+    if (wpath.empty() || !load_lighteq_config(wpath.c_str(), &cfg)) {
         set_status("Could not load history");
         InvalidateRect(hwnd, nullptr, FALSE);
         return;
@@ -1084,9 +1090,9 @@ static void finish_prompt(HWND dlg, PromptState* st, bool ok)
         return;
     }
     if (ok && st->input && st->edit) {
-        char buf[256] = {};
-        GetWindowTextA(st->edit, buf, sizeof(buf));
-        st->result = buf;
+        wchar_t buf[256] = {};
+        GetWindowTextW(st->edit, buf, 256);
+        st->result = wide_to_utf8(buf);
     }
     st->ok = ok;
     DestroyWindow(dlg);
@@ -1103,11 +1109,12 @@ static LRESULT CALLBACK prompt_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)st);
         if (st->input) {
             HINSTANCE inst = cs->hInstance;
-            HWND edit = CreateWindowExA(0, "EDIT", st->initial,
+            std::wstring winit = utf8_to_wide(st->initial);
+            HWND edit = CreateWindowExW(0, L"EDIT", winit.c_str(),
                                         WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
                                         px(32), px(52), px(346), px(22), hwnd,
                                         (HMENU)(INT_PTR)1001, inst, nullptr);
-            SendMessageA(edit, WM_SETFONT, (WPARAM)g_font, TRUE);
+            SendMessageW(edit, WM_SETFONT, (WPARAM)g_font, TRUE);
             st->edit = edit;
         }
         return 0;
@@ -1598,7 +1605,8 @@ static void show_profile_menu(HWND hwnd)
         return;
     for (size_t i = 0; i < g_profiles.size(); i++) {
         UINT flags = MF_STRING | (g_profiles[i] == g_profile ? MF_CHECKED : 0);
-        AppendMenuA(menu, flags, PROFILE_ID_BASE + (int)i, g_profiles[i].c_str());
+        std::wstring wlabel = utf8_to_wide(g_profiles[i]);
+        AppendMenuW(menu, flags, PROFILE_ID_BASE + (int)i, wlabel.c_str());
     }
     list_history_files(g_profile);
     HMENU hist_menu = CreatePopupMenu();
@@ -1622,7 +1630,8 @@ static void show_profile_menu(HWND hwnd)
                     }
                 }
                 std::string label = history_label(g_profile, entry_date_key[i], ordinal, same_day);
-                AppendMenuA(hist_menu, MF_STRING, HISTORY_ID_BASE + i, label.c_str());
+                std::wstring wlabel = utf8_to_wide(label);
+                AppendMenuW(hist_menu, MF_STRING, HISTORY_ID_BASE + i, wlabel.c_str());
             }
         }
         AppendMenuA(menu, MF_POPUP, (UINT_PTR)hist_menu, "History");
@@ -1882,16 +1891,13 @@ static void load_audio_driver_info()
         }
         if (match) {
             g_realtek_detected = true;
-            char narrow[256];
-            WideCharToMultiByte(CP_ACP, 0, desc, -1, narrow, sizeof(narrow), nullptr, nullptr);
-            g_driver_name = narrow;
+            g_driver_name = wide_to_utf8(desc);
             wchar_t ver[128] = {};
             size = sizeof(ver);
             type = 0;
             if (RegQueryValueExW(dev, L"DriverVersion", nullptr, &type, (BYTE*)ver, &size) == ERROR_SUCCESS &&
                 type == REG_SZ) {
-                WideCharToMultiByte(CP_ACP, 0, ver, -1, narrow, sizeof(narrow), nullptr, nullptr);
-                g_driver_version = narrow;
+                g_driver_version = wide_to_utf8(ver);
             }
             RegCloseKey(dev);
             break;
@@ -2201,18 +2207,6 @@ static void show_recorder_source_menu(HWND hwnd)
                                     : "Auto-level disabled - manual levels");
         InvalidateRect(hwnd, nullptr, FALSE);
     }
-}
-
-static std::wstring acp_to_wide(const std::string& s)
-{
-    if (s.empty())
-        return std::wstring();
-    int n = MultiByteToWideChar(CP_ACP, 0, s.c_str(), (int)s.size(), nullptr, 0);
-    if (n <= 0)
-        return std::wstring();
-    std::wstring out((size_t)n, L'\0');
-    MultiByteToWideChar(CP_ACP, 0, s.c_str(), (int)s.size(), &out[0], n);
-    return out;
 }
 
 static void show_native_notification(HWND hwnd, const char* title, const char* body)
@@ -2833,7 +2827,7 @@ static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify)
         name = name.substr(slash + 1);
     bool copied = false;
     if (copy_to_clipboard && !file.empty())
-        copied = copy_file_to_clipboard(hwnd, acp_to_wide(file));
+        copied = copy_file_to_clipboard(hwnd, utf8_to_wide(file));
     if (copied)
         set_status("Recording saved and copied to clipboard");
     else
@@ -3152,7 +3146,8 @@ static void show_tray_menu(HWND hwnd)
     if (preset_menu) {
         for (size_t i = 0; i < g_profiles.size(); i++) {
             UINT flags = MF_STRING | (g_profiles[i] == g_profile ? MF_CHECKED : 0);
-            AppendMenuA(preset_menu, flags, PROFILE_ID_BASE + (int)i, g_profiles[i].c_str());
+            std::wstring wlabel = utf8_to_wide(g_profiles[i]);
+            AppendMenuW(preset_menu, flags, PROFILE_ID_BASE + (int)i, wlabel.c_str());
         }
         AppendMenuA(preset_menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuA(preset_menu, MF_STRING, TRAY_ID_PRESETS, "Manage presets...");
@@ -3460,11 +3455,12 @@ static void fill_circle(HDC dc, float cx, float cy, float radius, COLORREF fill,
 static void draw_text(HDC dc, const std::string& s, int x, int y, int w, int h, UINT fmt,
                       HFONT font, COLORREF color)
 {
+    std::wstring ws = utf8_to_wide(s);
     HFONT old = (HFONT)SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, color);
     RECT r = { px((float)x), px((float)y), px((float)(x + w)), px((float)(y + h)) };
-    DrawTextA(dc, s.c_str(), -1, &r, fmt | DT_NOPREFIX | DT_NOCLIP);
+    DrawTextW(dc, ws.c_str(), (int)ws.size(), &r, fmt | DT_NOPREFIX | DT_NOCLIP);
     SelectObject(dc, old);
 }
 
@@ -3891,18 +3887,6 @@ static const int kRecWinScrollW = 8;
 static const int kRecWinScrollTop = kRecWinListY;
 static const int kRecWinScrollH = kRecWinVisibleRows * kRecWinRowPitch;
 
-static std::string recwin_wide_to_acp(const std::wstring& s)
-{
-    if (s.empty())
-        return std::string();
-    int n = WideCharToMultiByte(CP_ACP, 0, s.c_str(), (int)s.size(), nullptr, 0, nullptr, nullptr);
-    if (n <= 0)
-        return std::string();
-    std::string out((size_t)n, '\0');
-    WideCharToMultiByte(CP_ACP, 0, s.c_str(), (int)s.size(), &out[0], n, nullptr, nullptr);
-    return out;
-}
-
 static void load_recordings_list()
 {
     g_recwin.items.clear();
@@ -3921,7 +3905,7 @@ static void load_recordings_list()
                 continue;
             RecordingEntry e;
             e.path = folder + L"\\" + fd.cFileName;
-            e.name = recwin_wide_to_acp(fd.cFileName);
+            e.name = wide_to_utf8(fd.cFileName);
             e.mtime = fd.ftLastWriteTime;
             FILETIME local;
             FileTimeToLocalFileTime(&fd.ftLastWriteTime, &local);
@@ -5690,21 +5674,21 @@ static float fit_scale(UINT dpi, const RECT& work)
     return s;
 }
 
-static HFONT make_font(int size, int weight, const char* face, const char* fallback)
+static HFONT make_font(int size, int weight, const wchar_t* face, const wchar_t* fallback)
 {
-    HFONT font = CreateFontA(-px((float)size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
+    HFONT font = CreateFontW(-px((float)size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
                              OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                              DEFAULT_PITCH, face);
     // Windows 10 has no Segoe UI Variable: check what was really selected.
     HDC dc = GetDC(nullptr);
     HGDIOBJ old = SelectObject(dc, font);
-    char actual[LF_FACESIZE] = {};
-    GetTextFaceA(dc, LF_FACESIZE, actual);
+    wchar_t actual[LF_FACESIZE] = {};
+    GetTextFaceW(dc, LF_FACESIZE, actual);
     SelectObject(dc, old);
     ReleaseDC(nullptr, dc);
-    if (lstrcmpiA(actual, face) != 0) {
+    if (lstrcmpiW(actual, face) != 0) {
         DeleteObject(font);
-        font = CreateFontA(-px((float)size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
+        font = CreateFontW(-px((float)size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
                            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                            DEFAULT_PITCH, fallback);
     }
@@ -5713,10 +5697,10 @@ static HFONT make_font(int size, int weight, const char* face, const char* fallb
 
 static void create_gdi_objects()
 {
-    g_font = make_font(14, FW_NORMAL, "Segoe UI Variable Text", "Segoe UI");
-    g_small_font = make_font(11, FW_NORMAL, "Segoe UI Variable Small", "Segoe UI");
-    g_title_font = make_font(14, FW_SEMIBOLD, "Segoe UI Variable Text", "Segoe UI");
-    g_header_font = make_font(26, FW_SEMIBOLD, "Segoe UI Variable Display", "Segoe UI");
+    g_font = make_font(14, FW_NORMAL, L"Segoe UI Variable Text", L"Segoe UI");
+    g_small_font = make_font(11, FW_NORMAL, L"Segoe UI Variable Small", L"Segoe UI");
+    g_title_font = make_font(14, FW_SEMIBOLD, L"Segoe UI Variable Text", L"Segoe UI");
+    g_header_font = make_font(26, FW_SEMIBOLD, L"Segoe UI Variable Display", L"Segoe UI");
 }
 
 static void destroy_gdi_objects()
