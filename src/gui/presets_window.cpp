@@ -1,6 +1,7 @@
 #define _WIN32_WINNT 0x0A00
 #define NOMINMAX
 #include <windows.h>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -333,6 +334,10 @@ bool apply_history_file(HWND hwnd, const std::string& path)
 static const int kPresetInlineHistoryX = 28;
 static const int kPresetInlineHistoryW = 652;
 static const int kPresetInlineHistoryScrollX = 692;
+// Embedded in the main window the layout stretches to its full 960x824
+// client (no centering offset); top-level keeps the 728x568 layout.
+static const int kPresetEmbedOffX = 0;
+static const int kPresetEmbedOffY = 0;
 static const int kPresetHeaderNavL = 592;
 static const int kPresetHeaderNavT = 23;
 static const int kPresetHeaderNavR = 696;
@@ -349,6 +354,7 @@ struct HistoryRow {
 struct PresetsWindowState {
     HWND hwnd = nullptr;
     HWND owner = nullptr;
+    bool embedded = false;
     bool show_history = false;
     int hover_user = -1;
     int pressed_user = -1;
@@ -378,14 +384,101 @@ struct PresetsWindowState {
 
 static PresetsWindowState g_presets;
 
+static int presets_logical_x(int physical)
+{
+    int v = g_host->logical_x(physical);
+    return g_presets.embedded ? v - kPresetEmbedOffX : v;
+}
+
+static int presets_logical_y(int physical)
+{
+    int v = g_host->logical_x(physical);
+    return g_presets.embedded ? v - kPresetEmbedOffY : v;
+}
+
+static int presets_visible_rows()
+{
+    return g_presets.embedded ? 8 : kPresetVisibleRows;
+}
+
+static int presets_win_w()
+{
+    return g_presets.embedded ? 960 : kPresetWinW;
+}
+
+static int presets_win_h()
+{
+    return g_presets.embedded ? 824 : kPresetWinH;
+}
+
+static int presets_card_w()
+{
+    return g_presets.embedded ? 458 : kPresetColCardW;
+}
+
+static int presets_card_bottom()
+{
+    return g_presets.embedded ? 506 : (kPresetColCardY + kPresetColCardH);
+}
+
+static int presets_list_w()
+{
+    return presets_card_w() - 44;
+}
+
+static int presets_right_list_x()
+{
+    return (g_presets.embedded ? 486 : 372) + 12;
+}
+
+static int presets_scroll_x(int col)
+{
+    const int lx = col ? presets_right_list_x() : kPresetLeftX;
+    return lx + presets_list_w() + 12;
+}
+
+static int presets_hist_w()
+{
+    return g_presets.embedded ? 884 : kPresetInlineHistoryW;
+}
+
+static int presets_hist_list_x()
+{
+    return kPresetInlineHistoryX;
+}
+
+// Embedded combined mode: snapshots live in a bottom panel (518..788,
+// list at y=560, 5 rows); elsewhere they fill the history view as before.
+static bool presets_snap_combined()
+{
+    return g_presets.embedded && !g_presets.show_history;
+}
+
+static int presets_snap_visible_rows()
+{
+    return presets_snap_combined() ? 5 : kPresetVisibleRows;
+}
+
+static int presets_snap_list_y()
+{
+    return presets_snap_combined() ? 560 : kPresetListY;
+}
+
+static int presets_hist_scroll_x()
+{
+    return g_presets.embedded ? 924 : kPresetInlineHistoryScrollX;
+}
+
 static void presetwin_clamp_scroll()
 {
+    const int vis = presets_visible_rows();
     g_presets.user_scroll = preset_clamp_scroll((int)g_presets.user_rows.size(),
-                                                g_presets.user_scroll);
+                                                g_presets.user_scroll, vis);
     g_presets.default_scroll = preset_clamp_scroll((int)g_presets.default_rows.size(),
-                                                   g_presets.default_scroll);
+                                                   g_presets.default_scroll, vis);
     g_presets.history_scroll = preset_clamp_scroll((int)g_presets.history_rows.size(),
-                                                   g_presets.history_scroll);
+                                                   g_presets.history_scroll,
+                                                   presets_snap_visible_rows());
 }
 
 static void presetwin_reload()
@@ -455,11 +548,62 @@ static void presetwin_reload_history()
     presetwin_clamp_scroll();
 }
 
-static const char* kIconStar = "\xEE\x9C\xB4"; // U+E734, every preset and snapshot row
+static const char* kIconStar = "\xEE\x9C\xB4"; // U+E734 fallback if the stock icon fails
+
+// Native Windows audio-files stock icon: crisp at row size, unlike a small
+// outline glyph. Loaded once, drawn for every preset/snapshot row.
+static HICON g_preset_stock_icon = nullptr;
+
+static HICON preset_stock_icon()
+{
+    if (!g_preset_stock_icon) {
+        SHSTOCKICONINFO sii{};
+        sii.cbSize = sizeof(sii);
+        if (SUCCEEDED(SHGetStockIconInfo(SIID_AUDIOFILES, SHGFI_ICON | SHGFI_LARGEICON, &sii)))
+            g_preset_stock_icon = sii.hIcon;
+    }
+    return g_preset_stock_icon;
+}
+
+static void draw_preset_row_icon(HDC dc, int x, int y, const Theme& theme, bool current)
+{
+    if (HICON icon = preset_stock_icon()) {
+        DrawIconEx(dc, g_host->px((float)x), g_host->px((float)y), icon,
+                   g_host->px(24.0f), g_host->px(24.0f), 0, nullptr, DI_NORMAL);
+    } else {
+        g_host->text(dc, kIconStar, x + 4, y - 8, 16, kPresetRowH,
+                     DT_CENTER | DT_VCENTER | DT_SINGLELINE, *g_host->icon_font,
+                     current ? theme.accent : theme.text2);
+    }
+}
+
+static bool presets_embedded_mode()
+{
+    return g_host->embedded_windows && *g_host->embedded_windows;
+}
+
+static int preset_header_nav_l()
+{
+    return g_presets.embedded ? 736 : kPresetHeaderNavL;
+}
+
+static int preset_header_nav_r()
+{
+    return g_presets.embedded ? 840 : kPresetHeaderNavR;
+}
 
 static bool preset_header_action_hit(int x, int y)
 {
-    return x >= kPresetHeaderNavL && x <= kPresetHeaderNavR &&
+    if (g_presets.embedded)
+        return false; // No Snapshots/Back button while embedded.
+    return x >= preset_header_nav_l() && x <= preset_header_nav_r() &&
+           y >= kPresetHeaderNavT && y <= kPresetHeaderNavB;
+}
+
+// Embedded only: top-level Presets has no Close button (title bar closes it).
+static bool preset_header_close_hit(int x, int y)
+{
+    return g_presets.embedded && x >= 848 && x <= 928 &&
            y >= kPresetHeaderNavT && y <= kPresetHeaderNavB;
 }
 
@@ -491,16 +635,17 @@ static COLORREF preset_shade(COLORREF c, float f)
 static void paint_preset_column(HDC dc, const Theme& theme, int col,
                                 const std::vector<PresetListRow>& rows,
                                 int scroll, int hover, int pressed, int list_x, int list_w,
-                                int scroll_x, const char* icon, const char* empty_text)
+                                int scroll_x, const char* empty_text)
 {
     const std::string& profile = *g_host->profile;
+    const int vis = presets_visible_rows();
     int count = (int)rows.size();
     if (count == 0) {
         g_host->text(dc, empty_text, list_x + 4, kPresetListY + 10, list_w, 20,
                      DT_LEFT | DT_VCENTER | DT_SINGLELINE, *g_host->small_font, theme.text2);
         return;
     }
-    for (int slot = 0; slot < kPresetVisibleRows; slot++) {
+    for (int slot = 0; slot < vis; slot++) {
         int idx = scroll + slot;
         if (idx >= count)
             break;
@@ -518,13 +663,11 @@ static void paint_preset_column(HDC dc, const Theme& theme, int col,
         if (current)
             g_host->fill_round(dc, (float)list_x, (float)y, (float)(list_x + 3),
                                (float)(y + kPresetRowH), 1.5f, theme.accent, nullptr);
-        g_host->text(dc, icon, list_x + 12, y, 16, kPresetRowH,
-                     DT_CENTER | DT_VCENTER | DT_SINGLELINE, *g_host->icon_font,
-                     current ? theme.accent : theme.text2);
+        draw_preset_row_icon(dc, list_x + 8, y + 8, theme, current);
         std::string label = row.label;
         if (current && *g_host->unsaved)
             label += " *";
-        g_host->text(dc, label, list_x + 36, y, list_w - 44 - kPresetRowActionAreaW,
+        g_host->text(dc, label, list_x + 40, y, list_w - 48 - kPresetRowActionAreaW,
                      kPresetRowH, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                      *g_host->font, theme.text);
         int al = list_x + list_w - kPresetRowActionAreaW;
@@ -545,18 +688,18 @@ static void paint_preset_column(HDC dc, const Theme& theme, int col,
                            (float)(y + 32), 4, fill, &border);
         g_host->text(dc, "Delete", al, y + 8, kPresetRowActionW, 24,
                      DT_CENTER | DT_VCENTER | DT_SINGLELINE, *g_host->button_font, fg);
-        if (slot < kPresetVisibleRows - 1 && idx + 1 < count)
+        if (slot < vis - 1 && idx + 1 < count)
             g_host->fill_round(dc, (float)(list_x + 12), (float)(y + kPresetRowPitch - 1),
                                (float)(list_x + list_w - 12), (float)(y + kPresetRowPitch),
                                0, theme.card_border, nullptr);
     }
-    if (count > kPresetVisibleRows) {
+    if (count > vis) {
         float sx = (float)scroll_x, sw = (float)kPresetScrollW;
         g_host->fill_round(dc, sx, (float)kPresetScrollTop, sx + sw,
-                           (float)(kPresetScrollTop + kPresetScrollH), sw * 0.5f, theme.track,
-                           nullptr);
-        int thumb_h = preset_scroll_thumb_h(count);
-        int thumb_y = preset_scroll_thumb_y(count, scroll);
+                           (float)(kPresetScrollTop + vis * kPresetRowPitch), sw * 0.5f,
+                           theme.track, nullptr);
+        int thumb_h = preset_scroll_thumb_h(count, vis);
+        int thumb_y = preset_scroll_thumb_y(count, scroll, vis);
         g_host->fill_round(dc, sx, (float)thumb_y, sx + sw, (float)(thumb_y + thumb_h),
                            sw * 0.5f, theme.text2, nullptr);
     }
@@ -564,39 +707,44 @@ static void paint_preset_column(HDC dc, const Theme& theme, int col,
 
 static void paint_inline_history(HDC dc, const Theme& theme)
 {
-    g_host->fill_round(dc, 16, (float)kPresetColCardY, 712,
-                       (float)(kPresetColCardY + kPresetColCardH), 8, theme.card,
-                       &theme.card_border);
+    const int vis = presets_snap_visible_rows();
+    const int list_y = presets_snap_list_y();
+    const int card_y = presets_snap_combined() ? 518 : kPresetColCardY;
+    const int card_bottom = presets_snap_combined() ? 788 : presets_card_bottom();
+    const int card_x = presets_hist_list_x() - 12;
+    const int card_right = presets_hist_scroll_x() + 20;
+    g_host->fill_round(dc, (float)card_x, (float)card_y, (float)card_right,
+                       (float)card_bottom, 8, theme.card, &theme.card_border);
     int snapshot_count = 0;
     for (const HistoryRow& r : g_presets.history_rows)
         if (!r.header)
             snapshot_count++;
     char title[64];
     snprintf(title, sizeof(title), "PRESET SNAPSHOTS (%d)", snapshot_count);
-    g_host->text(dc, title, kPresetInlineHistoryX, kPresetColCardY + 12,
-                 kPresetInlineHistoryW, 18, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+    g_host->text(dc, title, presets_hist_list_x(), card_y + 12,
+                 presets_hist_w(), 18, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                  *g_host->small_bold_font, theme.text2);
     int count = (int)g_presets.history_rows.size();
     if (count == 0) {
-        g_host->text(dc, "No snapshots yet.", kPresetInlineHistoryX + 4,
-                     kPresetListY + 10, kPresetInlineHistoryW, 20,
+        g_host->text(dc, "No snapshots yet.", presets_hist_list_x() + 4,
+                     list_y + 10, presets_hist_w(), 20,
                      DT_LEFT | DT_VCENTER | DT_SINGLELINE, *g_host->small_font, theme.text2);
     }
-    for (int slot = 0; slot < kPresetVisibleRows; slot++) {
+    for (int slot = 0; slot < vis; slot++) {
         int idx = g_presets.history_scroll + slot;
         if (idx >= count)
             break;
-        int y = kPresetListY + slot * kPresetRowPitch;
+        int y = list_y + slot * kPresetRowPitch;
         const HistoryRow& row = g_presets.history_rows[(size_t)idx];
         if (row.header) {
-            g_host->fill_round(dc, (float)kPresetInlineHistoryX, (float)(y + 4),
-                               (float)(kPresetInlineHistoryX + kPresetInlineHistoryW),
+            g_host->fill_round(dc, (float)presets_hist_list_x(), (float)(y + 4),
+                               (float)(presets_hist_list_x() + presets_hist_w()),
                                (float)(y + kPresetRowH - 4), 6, theme.control_hover, nullptr);
-            g_host->fill_round(dc, (float)kPresetInlineHistoryX, (float)(y + 4),
-                               (float)(kPresetInlineHistoryX + 3),
+            g_host->fill_round(dc, (float)presets_hist_list_x(), (float)(y + 4),
+                               (float)(presets_hist_list_x() + 3),
                                (float)(y + kPresetRowH - 4), 1.5f, theme.accent, nullptr);
-            g_host->text(dc, row.label.c_str(), kPresetInlineHistoryX + 12, y,
-                         kPresetInlineHistoryW - 24, kPresetRowH,
+            g_host->text(dc, row.label.c_str(), presets_hist_list_x() + 12, y,
+                         presets_hist_w() - 24, kPresetRowH,
                          DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                          *g_host->small_bold_font, theme.text);
             continue;
@@ -605,46 +753,50 @@ static void paint_inline_history(HDC dc, const Theme& theme)
         if (active) {
             COLORREF fill = g_presets.pressed_history == idx ? theme.control_pressed
                             : theme.control_hover;
-            g_host->fill_round(dc, (float)kPresetInlineHistoryX, (float)y,
-                               (float)(kPresetInlineHistoryX + kPresetInlineHistoryW),
+            g_host->fill_round(dc, (float)presets_hist_list_x(), (float)y,
+                               (float)(presets_hist_list_x() + presets_hist_w()),
                                (float)(y + kPresetRowH), 6, fill, nullptr);
         }
-        g_host->text(dc, kIconStar, kPresetInlineHistoryX + 12, y, 16, kPresetRowH,
-                     DT_CENTER | DT_VCENTER | DT_SINGLELINE, *g_host->icon_font,
-                     active ? theme.accent : theme.text2);
-        g_host->text(dc, row.label, kPresetInlineHistoryX + 36, y, kPresetInlineHistoryW - 44,
+        draw_preset_row_icon(dc, presets_hist_list_x() + 8, y + 8, theme, active);
+        g_host->text(dc, row.label, presets_hist_list_x() + 40, y, presets_hist_w() - 48,
                      kPresetRowH, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                      *g_host->font, theme.text);
-        if (slot < kPresetVisibleRows - 1 && idx + 1 < count &&
+        if (slot < vis - 1 && idx + 1 < count &&
             !g_presets.history_rows[(size_t)(idx + 1)].header)
-            g_host->fill_round(dc, (float)(kPresetInlineHistoryX + 12),
+            g_host->fill_round(dc, (float)(presets_hist_list_x() + 12),
                                (float)(y + kPresetRowPitch - 1),
-                               (float)(kPresetInlineHistoryX + kPresetInlineHistoryW - 12),
+                               (float)(presets_hist_list_x() + presets_hist_w() - 12),
                                (float)(y + kPresetRowPitch), 0, theme.card_border, nullptr);
     }
-    if (count > kPresetVisibleRows) {
-        float sx = (float)kPresetInlineHistoryScrollX, sw = (float)kPresetScrollW;
-        g_host->fill_round(dc, sx, (float)kPresetScrollTop, sx + sw,
-                           (float)(kPresetScrollTop + kPresetScrollH), sw * 0.5f, theme.track,
-                           nullptr);
-        int thumb_h = preset_scroll_thumb_h(count);
-        int thumb_y = preset_scroll_thumb_y(count, g_presets.history_scroll);
+    if (count > vis) {
+        float sx = (float)presets_hist_scroll_x(), sw = (float)kPresetScrollW;
+        g_host->fill_round(dc, sx, (float)list_y, sx + sw,
+                           (float)(list_y + vis * kPresetRowPitch), sw * 0.5f,
+                           theme.track, nullptr);
+        int thumb_h = preset_scroll_thumb_h(count, vis);
+        int thumb_y = preset_scroll_thumb_y(count, g_presets.history_scroll, vis, list_y);
         g_host->fill_round(dc, sx, (float)thumb_y, sx + sw, (float)(thumb_y + thumb_h),
                            sw * 0.5f, theme.text2, nullptr);
     }
 }
 
 static const int kPresetBackBtn = 100;
+static const int kPresetCloseBtn = 101;
 
 static void paint_presets_window(HDC dc)
 {
     const Theme& theme = *g_host->theme;
-    RECT all = { 0, 0, g_host->px((float)kPresetWinW), g_host->px((float)kPresetWinH) };
+    const int win_w = presets_win_w();
+    const int card_w = presets_card_w();
+    const int right_card_x = g_presets.embedded ? 486 : 372;
+    const int list_w = card_w - 44;
+    const int right_list_x = right_card_x + 12;
+    RECT all = { 0, 0, g_host->px((float)win_w), g_host->px((float)presets_win_h()) };
     HBRUSH bg = CreateSolidBrush(theme.bg);
     FillRect(dc, &all, bg);
     DeleteObject(bg);
 
-    g_host->fill_round(dc, 16, 6, 712, 70, 8, theme.card, &theme.card_border);
+    g_host->fill_round(dc, 16, 6, (float)(win_w - 16), 70, 8, theme.card, &theme.card_border);
     g_host->text(dc, g_presets.show_history ? "Preset snapshots" : "Presets", 32, 8, 400, 34,
                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, *g_host->header_font, theme.text);
     g_host->text(dc, g_presets.show_history
@@ -653,40 +805,46 @@ static void paint_presets_window(HDC dc)
                  32, 42, 480, 16, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                  *g_host->small_font, theme.text2);
     int header_btn = g_presets.show_history ? kPresetBackBtn : PA_HISTORY;
-    g_host->plain_button(dc, kPresetHeaderNavL, kPresetHeaderNavT,
-                         kPresetHeaderNavR, kPresetHeaderNavB,
-                         g_presets.show_history ? "Back" : "Snapshots",
-                         g_presets.hover_btn == header_btn,
-                         g_presets.pressed_btn == header_btn, false);
+    if (!g_presets.embedded)
+        g_host->plain_button(dc, preset_header_nav_l(), kPresetHeaderNavT,
+                             preset_header_nav_r(), kPresetHeaderNavB,
+                             g_presets.show_history ? "Back" : "Snapshots",
+                             g_presets.hover_btn == header_btn,
+                             g_presets.pressed_btn == header_btn, false);
+    if (g_presets.embedded)
+        g_host->plain_button(dc, 848, kPresetHeaderNavT, 928, kPresetHeaderNavB, "Close",
+                             g_presets.hover_btn == kPresetCloseBtn,
+                             g_presets.pressed_btn == kPresetCloseBtn, false);
 
     if (g_presets.show_history) {
         paint_inline_history(dc, theme);
     } else {
-        g_host->fill_round(dc, 16, (float)kPresetColCardY, 16 + kPresetColCardW,
-                           (float)(kPresetColCardY + kPresetColCardH), 8, theme.card,
-                           &theme.card_border);
-        g_host->fill_round(dc, 372, (float)kPresetColCardY, 372 + kPresetColCardW,
-                           (float)(kPresetColCardY + kPresetColCardH), 8, theme.card,
-                           &theme.card_border);
+        g_host->fill_round(dc, 16, (float)kPresetColCardY, (float)(16 + card_w),
+                           (float)presets_card_bottom(), 8, theme.card, &theme.card_border);
+        g_host->fill_round(dc, (float)right_card_x, (float)kPresetColCardY,
+                           (float)(right_card_x + card_w), (float)presets_card_bottom(), 8,
+                           theme.card, &theme.card_border);
 
         char left_title[64], right_title[64];
         snprintf(left_title, sizeof(left_title), "YOUR PRESETS (%d)",
                  (int)g_presets.user_rows.size());
         snprintf(right_title, sizeof(right_title), "DEFAULT PRESETS (%d)",
                  (int)g_presets.default_rows.size());
-        g_host->text(dc, left_title, kPresetLeftX, kPresetColCardY + 12, kPresetLeftW, 18,
+        g_host->text(dc, left_title, kPresetLeftX, kPresetColCardY + 12, list_w, 18,
                      DT_LEFT | DT_VCENTER | DT_SINGLELINE, *g_host->small_bold_font, theme.text2);
-        g_host->text(dc, right_title, kPresetRightX, kPresetColCardY + 12, kPresetRightW, 18,
+        g_host->text(dc, right_title, right_list_x, kPresetColCardY + 12, list_w, 18,
                      DT_LEFT | DT_VCENTER | DT_SINGLELINE, *g_host->small_bold_font, theme.text2);
 
         paint_preset_column(dc, theme, 0, g_presets.user_rows, g_presets.user_scroll,
                             g_presets.hover_user, g_presets.pressed_user,
-                            kPresetLeftX, kPresetLeftW, kPresetScrollX, kIconStar,
+                            kPresetLeftX, list_w, kPresetLeftX + list_w + 12,
                             "No custom presets yet");
         paint_preset_column(dc, theme, 1, g_presets.default_rows, g_presets.default_scroll,
                             g_presets.hover_default, g_presets.pressed_default,
-                            kPresetRightX, kPresetRightW, kPresetRightScrollX, kIconStar,
+                            right_list_x, list_w, right_list_x + list_w + 12,
                             "No default presets");
+        if (g_presets.embedded)
+            paint_inline_history(dc, theme);
     }
 
     bool has_status = !g_presets.status.empty();
@@ -694,7 +852,7 @@ static void paint_presets_window(HDC dc)
         ? g_presets.status
         : (g_presets.show_history ? "Use the mouse wheel to scroll the snapshots list."
                                   : "Use the mouse wheel over a list to scroll. Unsaved changes are marked with *.");
-    g_host->text(dc, status, 28, 538, 672, 18,
+    g_host->text(dc, status, 28, g_presets.embedded ? 796 : 538, win_w - 56, 18,
                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                  has_status ? *g_host->small_bold_font : *g_host->small_font,
                  has_status ? theme.accent : theme.text2);
@@ -713,7 +871,16 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         HDC mem = CreateCompatibleDC(hdc);
         HBITMAP bmp = CreateCompatibleBitmap(hdc, client.right, client.bottom);
         HGDIOBJ old = SelectObject(mem, bmp);
+        if (g_presets.embedded) {
+            HBRUSH bg = CreateSolidBrush(g_host->theme->bg);
+            FillRect(mem, &client, bg);
+            DeleteObject(bg);
+            SetViewportOrgEx(mem, g_host->px((float)kPresetEmbedOffX),
+                             g_host->px((float)kPresetEmbedOffY), nullptr);
+        }
         paint_presets_window(mem);
+        if (g_presets.embedded)
+            SetViewportOrgEx(mem, 0, 0, nullptr);
         BitBlt(hdc, 0, 0, client.right, client.bottom, mem, 0, 0, SRCCOPY);
         SelectObject(mem, old);
         DeleteObject(bmp);
@@ -723,26 +890,31 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_ACTIVATE:
         if (LOWORD(wp) != WA_INACTIVE) {
-            scan_profile_dir();
-            presetwin_reload();
-            if (g_presets.show_history)
-                presetwin_reload_history();
+            // Embedded: activation toggles often (parent focus, prompts);
+            // rescanning profiles every time caused visible flicker. The
+            // open path already loaded everything.
+            if (!g_presets.embedded) {
+                scan_profile_dir();
+                presetwin_reload();
+                if (g_presets.show_history)
+                    presetwin_reload_history();
+            }
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return 0;
     case WM_MOUSEMOVE: {
-        int x = g_host->logical_x((short)LOWORD(lp));
-        int y = g_host->logical_x((short)HIWORD(lp));
+        int x = presets_logical_x((short)LOWORD(lp));
+        int y = presets_logical_y((short)HIWORD(lp));
         if (g_presets.user_scroll_dragging || g_presets.default_scroll_dragging ||
             g_presets.history_scroll_dragging) {
             if (g_presets.user_scroll_dragging)
-                g_presets.user_scroll = preset_scroll_from_y(y, (int)g_presets.user_rows.size());
+                g_presets.user_scroll = preset_scroll_from_y(y, (int)g_presets.user_rows.size(), presets_visible_rows());
             if (g_presets.default_scroll_dragging)
                 g_presets.default_scroll =
-                    preset_scroll_from_y(y, (int)g_presets.default_rows.size());
+                    preset_scroll_from_y(y, (int)g_presets.default_rows.size(), presets_visible_rows());
             if (g_presets.history_scroll_dragging)
                 g_presets.history_scroll =
-                    preset_scroll_from_y(y, (int)g_presets.history_rows.size());
+                    preset_scroll_from_y(y, (int)g_presets.history_rows.size(), presets_snap_visible_rows(), presets_snap_list_y());
             presetwin_clamp_scroll();
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
@@ -753,28 +925,28 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         int btn = 0;
         int action_col = -1, action_row = -1, action_btn = 0;
         if (g_presets.show_history) {
-            int slot = preset_slot_at(x, y, kPresetInlineHistoryX, kPresetInlineHistoryW);
+            int slot = preset_slot_at(x, y, presets_hist_list_x(), presets_hist_w(), presets_snap_visible_rows(), presets_snap_list_y());
             if (slot >= 0 && g_presets.history_scroll + slot < (int)g_presets.history_rows.size() &&
                 !g_presets.history_rows[(size_t)(g_presets.history_scroll + slot)].header)
                 hh = g_presets.history_scroll + slot;
             if (g_presets.pressed_history >= 0 && hh != g_presets.pressed_history)
                 hh = -1;
         } else {
-            int uslot = preset_slot_at(x, y, kPresetLeftX, kPresetLeftW);
+            int uslot = preset_slot_at(x, y, kPresetLeftX, presets_list_w(), presets_visible_rows());
             hu = (uslot >= 0 && g_presets.user_scroll + uslot < (int)g_presets.user_rows.size())
                      ? g_presets.user_scroll + uslot : -1;
             if (g_presets.pressed_user >= 0 && hu != g_presets.pressed_user)
                 hu = -1;
             if (hu >= 0) {
                 int row_y = kPresetListY + (hu - g_presets.user_scroll) * kPresetRowPitch;
-                int a = preset_row_action_at(x, y, row_y, kPresetLeftX, kPresetLeftW);
+                int a = preset_row_action_at(x, y, row_y, kPresetLeftX, presets_list_w());
                 if (a != 0 && !preset_row_action_disabled(g_presets.user_rows[(size_t)hu].label, a)) {
                     action_col = 0;
                     action_row = hu;
                     action_btn = a;
                 }
             }
-            int dslot = preset_slot_at(x, y, kPresetRightX, kPresetRightW);
+            int dslot = preset_slot_at(x, y, presets_right_list_x(), presets_list_w(), presets_visible_rows());
             hd = (dslot >= 0 &&
                   g_presets.default_scroll + dslot < (int)g_presets.default_rows.size())
                      ? g_presets.default_scroll + dslot : -1;
@@ -782,7 +954,7 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 hd = -1;
             if (hd >= 0) {
                 int row_y = kPresetListY + (hd - g_presets.default_scroll) * kPresetRowPitch;
-                int a = preset_row_action_at(x, y, row_y, kPresetRightX, kPresetRightW);
+                int a = preset_row_action_at(x, y, row_y, presets_right_list_x(), presets_list_w());
                 if (a != 0 &&
                     !preset_row_action_disabled(g_presets.default_rows[(size_t)hd].label, a)) {
                     action_col = 1;
@@ -790,8 +962,20 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     action_btn = a;
                 }
             }
+            if (g_presets.embedded) {
+                int sslot = preset_slot_at(x, y, presets_hist_list_x(), presets_hist_w(),
+                                           presets_snap_visible_rows(), presets_snap_list_y());
+                if (sslot >= 0 &&
+                    g_presets.history_scroll + sslot < (int)g_presets.history_rows.size() &&
+                    !g_presets.history_rows[(size_t)(g_presets.history_scroll + sslot)].header)
+                    hh = g_presets.history_scroll + sslot;
+                if (g_presets.pressed_history >= 0 && hh != g_presets.pressed_history)
+                    hh = -1;
+            }
         }
-        if (preset_header_action_hit(x, y))
+        if (preset_header_close_hit(x, y))
+            btn = kPresetCloseBtn;
+        else if (preset_header_action_hit(x, y))
             btn = g_presets.show_history ? kPresetBackBtn : PA_HISTORY;
         if (g_presets.pressed_btn != 0 && btn != g_presets.pressed_btn)
             btn = 0;
@@ -828,8 +1012,14 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     case WM_LBUTTONDOWN: {
-        int x = g_host->logical_x((short)LOWORD(lp));
-        int y = g_host->logical_x((short)HIWORD(lp));
+        int x = presets_logical_x((short)LOWORD(lp));
+        int y = presets_logical_y((short)HIWORD(lp));
+        if (preset_header_close_hit(x, y)) {
+            g_presets.pressed_btn = kPresetCloseBtn;
+            SetCapture(hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
         if (preset_header_action_hit(x, y)) {
             g_presets.pressed_btn = g_presets.show_history ? kPresetBackBtn : PA_HISTORY;
             SetCapture(hwnd);
@@ -838,14 +1028,14 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (g_presets.show_history) {
             int hcount = (int)g_presets.history_rows.size();
-            if (preset_scrollbar_hit(x, y, hcount, kPresetInlineHistoryScrollX)) {
+            if (preset_scrollbar_hit(x, y, hcount, presets_hist_scroll_x(), presets_snap_visible_rows(), presets_snap_list_y())) {
                 g_presets.history_scroll_dragging = true;
-                g_presets.history_scroll = preset_scroll_from_y(y, hcount);
+                g_presets.history_scroll = preset_scroll_from_y(y, hcount, presets_snap_visible_rows(), presets_snap_list_y());
                 SetCapture(hwnd);
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
             }
-            int slot = preset_slot_at(x, y, kPresetInlineHistoryX, kPresetInlineHistoryW);
+            int slot = preset_slot_at(x, y, presets_hist_list_x(), presets_hist_w(), presets_snap_visible_rows(), presets_snap_list_y());
             if (slot >= 0) {
                 int idx = g_presets.history_scroll + slot;
                 if (idx < hcount && !g_presets.history_rows[(size_t)idx].header) {
@@ -858,25 +1048,48 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         int ucount = (int)g_presets.user_rows.size();
         int dcount = (int)g_presets.default_rows.size();
-        if (preset_scrollbar_hit(x, y, ucount, kPresetScrollX)) {
+        if (preset_scrollbar_hit(x, y, ucount, presets_scroll_x(0), presets_visible_rows())) {
             g_presets.user_scroll_dragging = true;
-            g_presets.user_scroll = preset_scroll_from_y(y, ucount);
+            g_presets.user_scroll = preset_scroll_from_y(y, ucount, presets_visible_rows());
             SetCapture(hwnd);
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
-        if (preset_scrollbar_hit(x, y, dcount, kPresetRightScrollX)) {
+        if (preset_scrollbar_hit(x, y, dcount, presets_scroll_x(1), presets_visible_rows())) {
             g_presets.default_scroll_dragging = true;
-            g_presets.default_scroll = preset_scroll_from_y(y, dcount);
+            g_presets.default_scroll = preset_scroll_from_y(y, dcount, presets_visible_rows());
             SetCapture(hwnd);
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
-        int uslot = preset_slot_at(x, y, kPresetLeftX, kPresetLeftW);
+        if (g_presets.embedded) {
+            int hcount2 = (int)g_presets.history_rows.size();
+            if (preset_scrollbar_hit(x, y, hcount2, presets_hist_scroll_x(),
+                                     presets_snap_visible_rows(), presets_snap_list_y())) {
+                g_presets.history_scroll_dragging = true;
+                g_presets.history_scroll =
+                    preset_scroll_from_y(y, hcount2, presets_snap_visible_rows(), presets_snap_list_y());
+                SetCapture(hwnd);
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            int sslot = preset_slot_at(x, y, presets_hist_list_x(), presets_hist_w(),
+                                       presets_snap_visible_rows(), presets_snap_list_y());
+            if (sslot >= 0) {
+                int idx = g_presets.history_scroll + sslot;
+                if (idx < hcount2 && !g_presets.history_rows[(size_t)idx].header) {
+                    g_presets.pressed_history = idx;
+                    SetCapture(hwnd);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
+            }
+        }
+        int uslot = preset_slot_at(x, y, kPresetLeftX, presets_list_w(), presets_visible_rows());
         if (uslot >= 0 && g_presets.user_scroll + uslot < (int)g_presets.user_rows.size()) {
             int idx = g_presets.user_scroll + uslot;
             int row_y = kPresetListY + uslot * kPresetRowPitch;
-            int a = preset_row_action_at(x, y, row_y, kPresetLeftX, kPresetLeftW);
+            int a = preset_row_action_at(x, y, row_y, kPresetLeftX, presets_list_w());
             if (a != 0) {
                 if (preset_row_action_disabled(g_presets.user_rows[(size_t)idx].label, a))
                     return 0;
@@ -892,11 +1105,11 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
-        int dslot = preset_slot_at(x, y, kPresetRightX, kPresetRightW);
+        int dslot = preset_slot_at(x, y, presets_right_list_x(), presets_list_w(), presets_visible_rows());
         if (dslot >= 0 && g_presets.default_scroll + dslot < (int)g_presets.default_rows.size()) {
             int idx = g_presets.default_scroll + dslot;
             int row_y = kPresetListY + dslot * kPresetRowPitch;
-            int a = preset_row_action_at(x, y, row_y, kPresetRightX, kPresetRightW);
+            int a = preset_row_action_at(x, y, row_y, presets_right_list_x(), presets_list_w());
             if (a != 0) {
                 if (preset_row_action_disabled(g_presets.default_rows[(size_t)idx].label, a))
                     return 0;
@@ -914,18 +1127,18 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_LBUTTONUP: {
-        int x = g_host->logical_x((short)LOWORD(lp));
-        int y = g_host->logical_x((short)HIWORD(lp));
+        int x = presets_logical_x((short)LOWORD(lp));
+        int y = presets_logical_y((short)HIWORD(lp));
         if (g_presets.user_scroll_dragging || g_presets.default_scroll_dragging ||
             g_presets.history_scroll_dragging) {
             if (g_presets.user_scroll_dragging)
-                g_presets.user_scroll = preset_scroll_from_y(y, (int)g_presets.user_rows.size());
+                g_presets.user_scroll = preset_scroll_from_y(y, (int)g_presets.user_rows.size(), presets_visible_rows());
             if (g_presets.default_scroll_dragging)
                 g_presets.default_scroll =
-                    preset_scroll_from_y(y, (int)g_presets.default_rows.size());
+                    preset_scroll_from_y(y, (int)g_presets.default_rows.size(), presets_visible_rows());
             if (g_presets.history_scroll_dragging)
                 g_presets.history_scroll =
-                    preset_scroll_from_y(y, (int)g_presets.history_rows.size());
+                    preset_scroll_from_y(y, (int)g_presets.history_rows.size(), presets_snap_visible_rows(), presets_snap_list_y());
             g_presets.user_scroll_dragging = false;
             g_presets.default_scroll_dragging = false;
             g_presets.history_scroll_dragging = false;
@@ -938,19 +1151,20 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         int btn = g_presets.pressed_btn;
         bool btn_click = btn != 0 && preset_header_action_hit(x, y) &&
                          btn == (g_presets.show_history ? kPresetBackBtn : PA_HISTORY);
+        bool close_click = btn == kPresetCloseBtn && preset_header_close_hit(x, y);
         int hist = g_presets.pressed_history;
-        int hslot = preset_slot_at(x, y, kPresetInlineHistoryX, kPresetInlineHistoryW);
-        bool hist_click = g_presets.show_history && hist >= 0 && hslot >= 0 &&
+        int hslot = preset_slot_at(x, y, presets_hist_list_x(), presets_hist_w(), presets_snap_visible_rows(), presets_snap_list_y());
+        bool hist_click = (g_presets.show_history || g_presets.embedded) && hist >= 0 && hslot >= 0 &&
                           g_presets.history_scroll + hslot == hist &&
                           hist < (int)g_presets.history_rows.size() &&
                           !g_presets.history_rows[(size_t)hist].header;
         int user = g_presets.pressed_user;
-        int uslot = preset_slot_at(x, y, kPresetLeftX, kPresetLeftW);
+        int uslot = preset_slot_at(x, y, kPresetLeftX, presets_list_w(), presets_visible_rows());
         bool user_click = !g_presets.show_history && user >= 0 && uslot >= 0 &&
                           g_presets.user_scroll + uslot == user &&
                           user < (int)g_presets.user_rows.size();
         int def = g_presets.pressed_default;
-        int dslot = preset_slot_at(x, y, kPresetRightX, kPresetRightW);
+        int dslot = preset_slot_at(x, y, presets_right_list_x(), presets_list_w(), presets_visible_rows());
         bool def_click = !g_presets.show_history && def >= 0 && dslot >= 0 &&
                          g_presets.default_scroll + dslot == def &&
                          def < (int)g_presets.default_rows.size();
@@ -962,9 +1176,9 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             const std::vector<PresetListRow>& rows =
                 acol == 0 ? g_presets.user_rows : g_presets.default_rows;
             int scroll = acol == 0 ? g_presets.user_scroll : g_presets.default_scroll;
-            int list_x = acol == 0 ? kPresetLeftX : kPresetRightX;
-            int list_w = acol == 0 ? kPresetLeftW : kPresetRightW;
-            int slot = preset_slot_at(x, y, list_x, list_w);
+            int list_x = acol == 0 ? kPresetLeftX : presets_right_list_x();
+            int list_w = presets_list_w();
+            int slot = preset_slot_at(x, y, list_x, list_w, presets_visible_rows());
             int row_y = slot >= 0 ? kPresetListY + slot * kPresetRowPitch : -1;
             action_click = arow < (int)rows.size() && slot >= 0 &&
                            scroll + slot == arow &&
@@ -980,6 +1194,10 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_presets.pressed_action_btn = 0;
         if (GetCapture() == hwnd)
             ReleaseCapture();
+        if (close_click) {
+            DestroyWindow(hwnd);
+            return 0;
+        }
         if (g_presets.show_history) {
             if (btn_click && btn == kPresetBackBtn) {
                 g_presets.show_history = false;
@@ -1013,6 +1231,11 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             presetwin_reload();
             if (*g_host->main_hwnd)
                 InvalidateRect(*g_host->main_hwnd, nullptr, FALSE);
+        } else if (hist_click) {
+            const HistoryRow& row = g_presets.history_rows[(size_t)hist];
+            apply_history_file(*g_host->main_hwnd, row.path);
+            DestroyWindow(hwnd);
+            return 0;
         } else if (user_click || def_click) {
             const PresetListRow& row = user_click ? g_presets.user_rows[(size_t)user]
                                                   : g_presets.default_rows[(size_t)def];
@@ -1043,12 +1266,13 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_MOUSEWHEEL: {
         POINT pt = { (short)LOWORD(lp), (short)HIWORD(lp) };
         ScreenToClient(hwnd, &pt);
-        int x = g_host->logical_x(pt.x);
+        int x = presets_logical_x(pt.x);
         int delta = GET_WHEEL_DELTA_WPARAM(wp);
-        if (g_presets.show_history) {
+        if (g_presets.show_history ||
+            (g_presets.embedded && presets_logical_y(pt.y) >= 518)) {
             if (delta > 0) g_presets.history_scroll--;
             else if (delta < 0) g_presets.history_scroll++;
-        } else if (x < (kPresetLeftX + kPresetLeftW + kPresetRightX) / 2) {
+        } else if (x < (kPresetLeftX + presets_list_w() + presets_right_list_x()) / 2) {
             if (delta > 0) g_presets.user_scroll--; else if (delta < 0) g_presets.user_scroll++;
         } else {
             if (delta > 0) g_presets.default_scroll--; else if (delta < 0) g_presets.default_scroll++;
@@ -1073,7 +1297,12 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
+        if (g_preset_stock_icon) {
+            DestroyIcon(g_preset_stock_icon);
+            g_preset_stock_icon = nullptr;
+        }
         g_presets.hwnd = nullptr;
+        g_presets.embedded = false;
         g_presets.show_history = false;
         return 0;
     }
@@ -1085,8 +1314,16 @@ void open_presets_window(HWND owner)
     if (g_presets.hwnd && IsWindow(g_presets.hwnd)) {
         scan_profile_dir();
         presetwin_reload();
-        ShowWindow(g_presets.hwnd, SW_SHOW);
-        SetForegroundWindow(g_presets.hwnd);
+        if (g_presets.embedded)
+            presetwin_reload_history();
+        if (g_presets.embedded) {
+            SetWindowPos(g_presets.hwnd, HWND_TOP, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            SetFocus(g_presets.hwnd);
+        } else {
+            ShowWindow(g_presets.hwnd, SW_SHOW);
+            SetForegroundWindow(g_presets.hwnd);
+        }
         InvalidateRect(g_presets.hwnd, nullptr, FALSE);
         return;
     }
@@ -1111,7 +1348,8 @@ void open_presets_window(HWND owner)
             return;
         registered = true;
     }
-    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    const bool embedded = presets_embedded_mode() && owner && IsWindowVisible(owner);
+    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
     RECT rc = { 0, 0, g_host->px((float)kPresetWinW), g_host->px((float)kPresetWinH) };
     AdjustWindowRect(&rc, style, FALSE);
     int w = rc.right - rc.left;
@@ -1127,18 +1365,50 @@ void open_presets_window(HWND owner)
         x = work.left + (work.right - work.left - w) / 2;
         y = work.top + (work.bottom - work.top - h) / 2;
     }
-    HWND dlg = CreateWindowExA(WS_EX_DLGMODALFRAME, "LightAPOPresets", "LightAPO - Presets",
-                               style, x, y, w, h, owner, nullptr, inst, nullptr);
+    HWND dlg = nullptr;
+    if (embedded) {
+        // Parent to the top-level main window even when opened from the
+        // embedded Mixer: sibling children avoid the Mixer's 33 ms repaints
+        // stomping on this window's pixels (visible flicker).
+        HWND embed_parent = owner;
+        if (GetWindowLongPtrA(owner, GWL_STYLE) & WS_CHILD) {
+            if (HWND p = GetParent(owner))
+                embed_parent = p;
+        }
+        RECT client;
+        GetClientRect(embed_parent, &client);
+        dlg = CreateWindowExA(0, "LightAPOPresets", "LightAPO - Presets",
+                              WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, client.right,
+                              client.bottom, embed_parent, nullptr, inst, nullptr);
+    } else {
+        dlg = CreateWindowExA(WS_EX_DLGMODALFRAME, "LightAPOPresets", "LightAPO - Presets",
+                              style, x, y, w, h, owner, nullptr, inst, nullptr);
+    }
     if (!dlg)
         return;
     g_presets.hwnd = dlg;
     g_presets.owner = owner;
-    if (*g_host->icon_big)
-        SendMessageA(dlg, WM_SETICON, ICON_BIG, (LPARAM)*g_host->icon_big);
-    if (*g_host->icon_small)
-        SendMessageA(dlg, WM_SETICON, ICON_SMALL, (LPARAM)*g_host->icon_small);
-    g_host->title_bar(dlg);
+    g_presets.embedded = embedded;
+    if (embedded)
+        presetwin_reload_history();
+    if (!embedded) {
+        if (*g_host->icon_big)
+            SendMessageA(dlg, WM_SETICON, ICON_BIG, (LPARAM)*g_host->icon_big);
+        if (*g_host->icon_small)
+            SendMessageA(dlg, WM_SETICON, ICON_SMALL, (LPARAM)*g_host->icon_small);
+        g_host->title_bar(dlg);
+    }
+    if (embedded)
+        SetWindowPos(dlg, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     ShowWindow(dlg, SW_SHOW);
-    SetForegroundWindow(dlg);
+    if (embedded)
+        SetFocus(dlg);
+    else
+        SetForegroundWindow(dlg);
     UpdateWindow(dlg);
+}
+
+HWND presets_window_hwnd()
+{
+    return g_presets.embedded ? g_presets.hwnd : nullptr;
 }

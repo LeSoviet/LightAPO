@@ -29,6 +29,7 @@ struct PresetsHost {
     bool* save_pending = nullptr;
     std::vector<std::string>* history_files = nullptr;
     HWND* main_hwnd = nullptr;
+    const bool* embedded_windows = nullptr;
     UINT_PTR save_timer = 0;
 
     int (*px)(float) = nullptr;
@@ -67,3 +68,5 @@ bool apply_history_file(HWND hwnd, const std::string& path);
 
 // Presets window.
 void open_presets_window(HWND owner);
+// Non-null only while Presets runs as an embedded child of the main window.
+HWND presets_window_hwnd();

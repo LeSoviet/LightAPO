@@ -49,12 +49,17 @@ int preset_btn_at(int x, int y);
 bool preset_btn_disabled(const std::string& profile, int btn);
 // Feedback for the presets window; error is shown only when the action failed.
 std::string preset_action_status(int btn, PresetActionResult result, const std::string& error);
-int preset_slot_at(int x, int y, int list_x, int list_w);
-int preset_clamp_scroll(int count, int scroll);
-bool preset_scrollbar_hit(int x, int y, int count, int scroll_x);
-int preset_scroll_thumb_h(int count);
-int preset_scroll_thumb_y(int count, int scroll);
-int preset_scroll_from_y(int y, int count);
+int preset_slot_at(int x, int y, int list_x, int list_w,
+                   int visible_rows = kPresetVisibleRows, int list_y = kPresetListY);
+int preset_clamp_scroll(int count, int scroll, int visible_rows = kPresetVisibleRows);
+bool preset_scrollbar_hit(int x, int y, int count, int scroll_x,
+                          int visible_rows = kPresetVisibleRows,
+                          int scroll_top = kPresetScrollTop);
+int preset_scroll_thumb_h(int count, int visible_rows = kPresetVisibleRows);
+int preset_scroll_thumb_y(int count, int scroll, int visible_rows = kPresetVisibleRows,
+                          int scroll_top = kPresetScrollTop);
+int preset_scroll_from_y(int y, int count, int visible_rows = kPresetVisibleRows,
+                         int scroll_top = kPresetScrollTop);
 std::vector<PresetHistoryEntry> build_preset_history(const std::string& profile,
                                                      const std::vector<std::string>& paths,
                                                      int max_entries = 20);

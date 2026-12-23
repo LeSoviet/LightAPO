@@ -29,6 +29,7 @@ struct MixerHost {
     void (*save_prompt)(HWND owner) = nullptr;
     void (*reload_profile)(HWND owner) = nullptr;
     void (*style_title_bar)(HWND) = nullptr;
+    bool embedded_windows = false;
 };
 
 // Call once at startup: unmutes apps left silent by a solo that was active when LightAPO closed unexpectedly.
@@ -36,6 +37,8 @@ void mixer_init();
 // Call every couple of seconds from the main window.
 void mixer_service();
 void mixer_open(const MixerHost& host, const Theme& theme);
+// Non-null only while the Mixer runs as an embedded child of the main window.
+HWND mixer_window_hwnd();
 void mixer_set_theme(const Theme& theme);
 // Ends any solo and closes the window.
 void mixer_shutdown();

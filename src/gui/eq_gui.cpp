@@ -69,6 +69,7 @@ enum {
     SETTINGS_ID_REALTEK_POPUP = 6006,
     SETTINGS_ID_MPO = 6007,
     SETTINGS_ID_UPDATE_AUTO = 6008,
+    SETTINGS_ID_EMBEDDED_WINDOWS = 6009,
     FORMAT_ID_BASE = 8000,
     JACK_ROLE_ID_BASE = 8100,
     REC_SOURCE_ID_BASE = 8200,
@@ -151,8 +152,8 @@ static const int kSetCardH = 454;
 static const int kSetRowX = 28;
 static const int kSetRowY = 166;
 static const int kSetRowW = 904;
-static const int kSetRowH = 56;
-static const int kSetRowCount = 8;
+static const int kSetRowH = 50;
+static const int kSetRowCount = 9;
 static const int kUpdateCardY = 628;
 static const int kUpdateCardH = 88;
 static const int kUpdateBtnL = 760;
@@ -414,6 +415,7 @@ static bool g_mic_dragging_volume = false;
 static int g_hover_setting = -1;
 static int g_pressed_setting = -1;
 static bool g_unsaved = false;
+static bool g_embedded_windows = false;
 static int g_hover_kind = DRAG_NONE;
 static int g_hover_band = -1;
 static int g_wheel_accum = 0;
@@ -1634,6 +1636,7 @@ static void load_settings()
     g_rec_mic_db = (float)mic_tenths / 10.0f;
     g_rec_stereo_db = (float)stereo_tenths / 10.0f;
     g_update_auto = reg_get_dword(L"UpdateCheckEnabled", 1) != 0;
+    g_embedded_windows = reg_get_dword(L"EmbeddedWindows", 0) != 0;
     g_update_latest = wide_to_utf8(reg_get_string(L"UpdateLatestVersion"));
     g_update_url = wide_to_utf8(reg_get_string(L"UpdateLatestUrl"));
     g_update_checked = reg_get_dword(L"UpdateLastCheck", 0) != 0;
@@ -1646,6 +1649,7 @@ static void refresh_settings_cache()
     g_start_minimized = reg_get_dword(L"StartMinimized", 0) != 0;
     g_remember_pos = reg_get_dword(L"RememberWindowPosition", 0) != 0;
     g_update_auto = reg_get_dword(L"UpdateCheckEnabled", 1) != 0;
+    g_embedded_windows = reg_get_dword(L"EmbeddedWindows", 0) != 0;
     g_realtek_popup_disabled = g_realtek_detected && rtk_popup_disabled();
 }
 
@@ -1774,6 +1778,7 @@ static bool setting_is_on(int id)
     case SETTINGS_ID_START_MIN: return reg_get_dword(L"StartMinimized", 0) != 0;
     case SETTINGS_ID_REMEMBER_POS: return reg_get_dword(L"RememberWindowPosition", 0) != 0;
     case SETTINGS_ID_UPDATE_AUTO: return g_update_auto;
+    case SETTINGS_ID_EMBEDDED_WINDOWS: return g_embedded_windows;
     }
     return false;
 }
@@ -1830,6 +1835,11 @@ static void toggle_setting(HWND hwnd, int id)
                                  : "Automatic update check disabled");
         if (g_update_auto)
             maybe_auto_update_check(hwnd);
+    } else if (id == SETTINGS_ID_EMBEDDED_WINDOWS) {
+        g_embedded_windows = !g_embedded_windows;
+        reg_set_dword(L"EmbeddedWindows", g_embedded_windows ? 1 : 0);
+        set_status(g_embedded_windows ? "Windows open inside the main window"
+                                      : "Windows open in separate windows");
     }
     InvalidateRect(hwnd, nullptr, FALSE);
 }
@@ -2658,6 +2668,7 @@ static RecordingsHost recordings_host()
     host.draw_action_button = draw_action_button;
     host.style_title_bar = apply_title_bar;
     host.wide_to_utf8 = wide_to_utf8;
+    host.embedded_windows = g_embedded_windows;
     return host;
 }
 
@@ -3037,6 +3048,7 @@ static void open_mixer(HWND hwnd)
     host.save_prompt = [](HWND owner) { action_save_prompt(owner); };
     host.reload_profile = [](HWND owner) { select_profile(owner, g_profile); };
     host.style_title_bar = apply_title_bar;
+    host.embedded_windows = g_embedded_windows;
     mixer_open(host, g_theme);
 }
 
@@ -3405,7 +3417,8 @@ static const int kSettingIds[kSetRowCount] = {
     SETTINGS_ID_TOPMOST,
     SETTINGS_ID_START_MIN,
     SETTINGS_ID_REMEMBER_POS,
-    SETTINGS_ID_UPDATE_AUTO
+    SETTINGS_ID_UPDATE_AUTO,
+    SETTINGS_ID_EMBEDDED_WINDOWS
 };
 
 static const char* kSettingLabels[kSetRowCount] = {
@@ -3416,7 +3429,8 @@ static const char* kSettingLabels[kSetRowCount] = {
     "Always on top",
     "Start minimized to tray",
     "Remember window position",
-    "Check for updates automatically"
+    "Check for updates automatically",
+    "Open windows inside the main window"
 };
 
 static const char* kSettingDescs[kSetRowCount] = {
@@ -3427,7 +3441,8 @@ static const char* kSettingDescs[kSetRowCount] = {
     "Keep the LightAPO window above other windows.",
     "Open LightAPO hidden in the tray on every launch.",
     "Restore the last window position when LightAPO opens.",
-    "Check GitHub Releases once a day and notify when a newer version is available."
+    "Check GitHub Releases once a day and notify when a newer version is available.",
+    "Show Presets, Mixer and Recordings in the main window instead of separate windows."
 };
 
 static void draw_switch(HDC dc, int x, int y, bool on, bool disabled)
@@ -4017,12 +4032,30 @@ static void paint_recorder_module(HDC dc)
     }
 }
 
+// Embedded mode: Presets/Recordings/Mixer run as child windows inside the
+// main window; while one is open the main page paints only its background.
+static HWND embedded_child_hwnd()
+{
+    HWND h = presets_window_hwnd();
+    if (h && IsWindow(h))
+        return h;
+    h = recordings_window_hwnd();
+    if (h && IsWindow(h))
+        return h;
+    h = mixer_window_hwnd();
+    if (h && IsWindow(h))
+        return h;
+    return nullptr;
+}
+
 static void paint_all(HDC dc)
 {
     RECT all = { 0, 0, px((float)kClientW), px((float)kClientH) };
     HBRUSH bg = CreateSolidBrush(g_theme.bg);
     FillRect(dc, &all, bg);
     DeleteObject(bg);
+    if (embedded_child_hwnd())
+        return;
 
     if (g_view == 1) {
         paint_settings(dc);
@@ -4500,6 +4533,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     case WM_LBUTTONDOWN: {
+        if (embedded_child_hwnd())
+            return 0;
         int x = logical_x((short)LOWORD(lp));
         int y = logical_x((short)HIWORD(lp));
         if (g_view != 0) {
@@ -4568,6 +4603,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     case WM_MOUSEMOVE: {
+        if (embedded_child_hwnd())
+            return 0;
         int x = logical_x((short)LOWORD(lp));
         int y = logical_x((short)HIWORD(lp));
         TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
@@ -4746,6 +4783,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_LBUTTONUP: {
+        if (embedded_child_hwnd())
+            return 0;
         int x = logical_x((short)LOWORD(lp));
         int y = logical_x((short)HIWORD(lp));
         if (g_view != 0) {
@@ -5120,7 +5159,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_MOUSEWHEEL: {
-        if (g_view != 0)
+        if (g_view != 0 || embedded_child_hwnd())
             return 0;
         POINT pt;
         pt.x = (short)LOWORD(lp);
@@ -5238,7 +5277,19 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_status[0] = '\0';
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
-            invalidate_meter(hwnd);
+            {
+                // Repaint only when an embedded window appears/disappears
+                // entirely; swaps between embedded windows (Mixer<->Presets)
+                // must not flash the main background.
+                static bool was_embedded = false;
+                bool now_embedded = embedded_child_hwnd() != nullptr;
+                if (now_embedded != was_embedded) {
+                    was_embedded = now_embedded;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+            }
+            if (!embedded_child_hwnd())
+                invalidate_meter(hwnd);
             return 0;
         }
         if (wp == TIMER_UPDATE_START || wp == TIMER_UPDATE_POLL) {
@@ -5289,7 +5340,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_rec_num_l = g_rec_meter_l;
                 g_rec_num_r = g_rec_meter_r;
             }
-            if (g_view == 0 && (recording || g_rec_meter_l > 0.0f || g_rec_meter_r > 0.0f))
+            if (g_view == 0 && !embedded_child_hwnd() &&
+                (recording || g_rec_meter_l > 0.0f || g_rec_meter_r > 0.0f))
                 invalidate_logical(hwnd, kCardX, kRecCardY, kCardX + kCardW,
                                    kRecCardY + kRecCardH + 2);
             return 0;
@@ -5381,6 +5433,7 @@ static void bind_presets_host()
     host.save_pending = &g_save_pending;
     host.history_files = &g_history_files;
     host.main_hwnd = &g_main_hwnd;
+    host.embedded_windows = &g_embedded_windows;
     host.save_timer = TIMER_SAVE;
     host.px = px;
     host.logical_x = logical_x;
@@ -5466,7 +5519,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     if (!RegisterClassA(&wc))
         return 1;
 
-    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 
     RECT work;
     if (!SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0)) {

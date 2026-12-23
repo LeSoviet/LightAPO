@@ -22,9 +22,12 @@ struct RecordingsHost {
     void (*draw_plain_button)(HDC, int, int, int, int, const char*, bool, bool, bool) = nullptr;
     void (*draw_action_button)(HDC, int, int, int, int, const char*, COLORREF, bool, bool) = nullptr;
     void (*style_title_bar)(HWND) = nullptr;
+    bool embedded_windows = false;
     std::string (*wide_to_utf8)(const std::wstring&) = nullptr;
 };
 
 // Copies one file to the clipboard as CF_HDROP with the copy drop effect.
 bool copy_file_to_clipboard(HWND owner, const std::wstring& path);
 void open_recordings_window(HWND owner, const RecordingsHost& host);
+// Non-null only while Recent recordings runs as an embedded child of the main window.
+HWND recordings_window_hwnd();

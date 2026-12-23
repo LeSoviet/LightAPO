@@ -42,71 +42,75 @@ std::string preset_action_status(int btn, PresetActionResult result, const std::
     return std::string();
 }
 
-int preset_slot_at(int x, int y, int list_x, int list_w)
+int preset_slot_at(int x, int y, int list_x, int list_w, int visible_rows, int list_y)
 {
     if (x < list_x || x > list_x + list_w)
         return -1;
-    if (y < kPresetListY)
+    if (y < list_y)
         return -1;
-    int rel = y - kPresetListY;
+    int rel = y - list_y;
     int slot = rel / kPresetRowPitch;
     int off = rel % kPresetRowPitch;
-    if (slot < 0 || slot >= kPresetVisibleRows || off > kPresetRowH)
+    if (slot < 0 || slot >= visible_rows || off > kPresetRowH)
         return -1;
     return slot;
 }
 
-int preset_clamp_scroll(int count, int scroll)
+int preset_clamp_scroll(int count, int scroll, int visible_rows)
 {
-    int max_scroll = count - kPresetVisibleRows;
+    int max_scroll = count - visible_rows;
     if (max_scroll < 0) max_scroll = 0;
     if (scroll > max_scroll) scroll = max_scroll;
     if (scroll < 0) scroll = 0;
     return scroll;
 }
 
-bool preset_scrollbar_hit(int x, int y, int count, int scroll_x)
+bool preset_scrollbar_hit(int x, int y, int count, int scroll_x, int visible_rows,
+                          int scroll_top)
 {
-    return count > kPresetVisibleRows &&
-           preset_point_in(x, y, scroll_x - 4, kPresetScrollTop,
-                           scroll_x + kPresetScrollW + 4, kPresetScrollTop + kPresetScrollH);
+    return count > visible_rows &&
+           preset_point_in(x, y, scroll_x - 4, scroll_top,
+                           scroll_x + kPresetScrollW + 4,
+                           scroll_top + visible_rows * kPresetRowPitch);
 }
 
-int preset_scroll_thumb_h(int count)
+int preset_scroll_thumb_h(int count, int visible_rows)
 {
-    if (count <= kPresetVisibleRows)
-        return kPresetScrollH;
-    int h = kPresetScrollH * kPresetVisibleRows / count;
+    const int scroll_h = visible_rows * kPresetRowPitch;
+    if (count <= visible_rows)
+        return scroll_h;
+    int h = scroll_h * visible_rows / count;
     if (h < 28)
         h = 28;
-    if (h > kPresetScrollH)
-        h = kPresetScrollH;
+    if (h > scroll_h)
+        h = scroll_h;
     return h;
 }
 
-int preset_scroll_thumb_y(int count, int scroll)
+int preset_scroll_thumb_y(int count, int scroll, int visible_rows, int scroll_top)
 {
-    int range = count - kPresetVisibleRows;
+    int range = count - visible_rows;
     if (range <= 0)
-        return kPresetScrollTop;
-    int travel = kPresetScrollH - preset_scroll_thumb_h(count);
-    return kPresetScrollTop + (travel * scroll + range / 2) / range;
+        return scroll_top;
+    int travel = visible_rows * kPresetRowPitch - preset_scroll_thumb_h(count, visible_rows);
+    return scroll_top + (travel * scroll + range / 2) / range;
 }
 
-int preset_scroll_from_y(int y, int count)
+int preset_scroll_from_y(int y, int count, int visible_rows, int scroll_top)
 {
-    int range = count - kPresetVisibleRows;
+    int range = count - visible_rows;
     if (range <= 0)
         return 0;
-    int thumb_h = preset_scroll_thumb_h(count);
-    int travel = kPresetScrollH - thumb_h;
+    const int scroll_h = visible_rows * kPresetRowPitch;
+    int thumb_h = preset_scroll_thumb_h(count, visible_rows);
+    int travel = scroll_h - thumb_h;
     if (travel <= 0)
         return 0;
-    int pos = y - kPresetScrollTop - thumb_h / 2;
+    int pos = y - scroll_top - thumb_h / 2;
     if (pos < 0) pos = 0;
     if (pos > travel) pos = travel;
     int scroll = (pos * range + travel / 2) / travel;
-    return preset_clamp_scroll(count, scroll);
+    return preset_clamp_scroll(count, scroll, visible_rows);
 }
 
 std::vector<PresetHistoryEntry> build_preset_history(const std::string& profile,

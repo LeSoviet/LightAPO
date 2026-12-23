@@ -104,6 +104,7 @@ struct Hit {
 
 struct MixerWindow {
     HWND hwnd = nullptr;
+    bool embedded = false;
     MixerHost host;
     Theme theme;
     float scale = 1.0f;
@@ -209,9 +210,25 @@ static void set_ceiling(double db)
 static int client_px(float v) { return (int)std::lround(v * g_win.scale); }
 // The authored canvas is scaled down uniformly, so center it in the client
 // instead of anchoring it top-left (which left a wide empty strip at right).
-static float layout_scale() { return g_win.scale * kLayoutScale; }
-static float layout_off_x() { return (kWinW - kCanvasW * kLayoutScale) * 0.5f * g_win.scale; }
-static float layout_off_y() { return (kWinH - kCanvasH * kLayoutScale) * 0.5f * g_win.scale; }
+// Embedded in the main window the canvas matches its 960x824 client at 1:1.
+static float layout_scale()
+{
+    return g_win.scale * (g_win.embedded ? 1.0f : kLayoutScale);
+}
+// Embedded children fill the 960x824 main client, so center against that
+// size instead of the standalone 880x756 client.
+static float layout_off_x()
+{
+    const float client_w = g_win.embedded ? 960.0f : (float)kWinW;
+    const float ls = g_win.embedded ? 1.0f : kLayoutScale;
+    return (client_w - kCanvasW * ls) * 0.5f * g_win.scale;
+}
+static float layout_off_y()
+{
+    const float client_h = g_win.embedded ? 824.0f : (float)kWinH;
+    const float ls = g_win.embedded ? 1.0f : kLayoutScale;
+    return (client_h - kCanvasH * ls) * 0.5f * g_win.scale;
+}
 static int px(float v) { return (int)std::lround(v * layout_scale() + layout_off_x()); }
 static int py(float v) { return (int)std::lround(v * layout_scale() + layout_off_y()); }
 static int spx(float v) { return (int)std::lround(v * layout_scale()); }
@@ -1004,7 +1021,8 @@ static void press(int x, int y, bool ctrl)
     case kProfile:
         if (g_win.host.open_presets)
             g_win.host.open_presets(g_win.hwnd);
-        redraw();
+        if (!g_win.embedded)
+            redraw(); // Embedded: Presets covers us; repainting underneath only flashes.
         return;
     case kSave:
         if (g_win.host.save_prompt)
@@ -1262,6 +1280,7 @@ static LRESULT CALLBACK mixer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         delete_background();
         g_win.shown.clear();
         g_win.hwnd = nullptr;
+        g_win.embedded = false;
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -1300,8 +1319,14 @@ void mixer_open(const MixerHost& host, const Theme& theme)
 {
     g_win.theme = theme;
     if (g_win.hwnd) {
-        ShowWindow(g_win.hwnd, IsIconic(g_win.hwnd) ? SW_RESTORE : SW_SHOW);
-        SetForegroundWindow(g_win.hwnd);
+        if (g_win.embedded) {
+            SetWindowPos(g_win.hwnd, HWND_TOP, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            SetFocus(g_win.hwnd);
+        } else {
+            ShowWindow(g_win.hwnd, IsIconic(g_win.hwnd) ? SW_RESTORE : SW_SHOW);
+            SetForegroundWindow(g_win.hwnd);
+        }
         return;
     }
     g_win.host = host;
@@ -1325,7 +1350,7 @@ void mixer_open(const MixerHost& host, const Theme& theme)
     GetMonitorInfoW(MonitorFromWindow(host.owner, MONITOR_DEFAULTTOPRIMARY), &mi);
     const UINT dpi = GetDpiForWindow(host.owner);
     set_scale(dpi, mi.rcWork);
-    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     RECT frame = { 0, 0, client_px((float)kWinW), client_px((float)kWinH) };
     AdjustWindowRectExForDpi(&frame, style, FALSE, 0, dpi);
     const int w = frame.right - frame.left, h = frame.bottom - frame.top;
@@ -1340,18 +1365,40 @@ void mixer_open(const MixerHost& host, const Theme& theme)
     }
     x = std::max((int)mi.rcWork.left, std::min(x, (int)mi.rcWork.right - w));
     y = std::max((int)mi.rcWork.top, std::min(y, (int)mi.rcWork.bottom - h));
-    // Not owned by the main window, so it stays available when that one is in the tray.
-    g_win.hwnd = CreateWindowExW(0, L"LightAPOMixer", L"LightAPO - Mixer", style,
-                                 x, y, w, h, nullptr, nullptr, inst, nullptr);
+    const bool embedded = host.embedded_windows && host.owner && IsWindowVisible(host.owner);
+    if (embedded) {
+        RECT client;
+        GetClientRect(host.owner, &client);
+        g_win.hwnd = CreateWindowExW(0, L"LightAPOMixer", L"LightAPO - Mixer",
+                                     WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, client.right,
+                                     client.bottom, host.owner, nullptr, inst, nullptr);
+    } else {
+        // Not owned by the main window, so it stays available when that one is in the tray.
+        g_win.hwnd = CreateWindowExW(0, L"LightAPOMixer", L"LightAPO - Mixer", style,
+                                     x, y, w, h, nullptr, nullptr, inst, nullptr);
+    }
     if (!g_win.hwnd)
         return;
-    SendMessageW(g_win.hwnd, WM_SETICON, ICON_BIG, (LPARAM)host.icon_big);
-    SendMessageW(g_win.hwnd, WM_SETICON, ICON_SMALL, (LPARAM)host.icon_small);
-    if (host.style_title_bar)
-        host.style_title_bar(g_win.hwnd);
+    g_win.embedded = embedded;
+    if (!embedded) {
+        SendMessageW(g_win.hwnd, WM_SETICON, ICON_BIG, (LPARAM)host.icon_big);
+        SendMessageW(g_win.hwnd, WM_SETICON, ICON_SMALL, (LPARAM)host.icon_small);
+        if (host.style_title_bar)
+            host.style_title_bar(g_win.hwnd);
+    }
     sessions().refresh();
     SetTimer(g_win.hwnd, kTimerLevels, 33, nullptr);
     SetTimer(g_win.hwnd, kTimerRefresh, 1000, nullptr);
+    if (embedded)
+        SetWindowPos(g_win.hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     ShowWindow(g_win.hwnd, SW_SHOW);
-    SetForegroundWindow(g_win.hwnd);
+    if (embedded)
+        SetFocus(g_win.hwnd);
+    else
+        SetForegroundWindow(g_win.hwnd);
+}
+
+HWND mixer_window_hwnd()
+{
+    return g_win.embedded ? g_win.hwnd : nullptr;
 }
