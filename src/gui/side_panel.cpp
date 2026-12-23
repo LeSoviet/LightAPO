@@ -148,6 +148,11 @@ struct SidePanelWindow {
     int shown_gain = INT_MIN;
     int refresh_ticks = 0;
     int shown_levels[3] = { INT_MIN, INT_MIN, INT_MIN };
+    // Numeric dB copies, refreshed every 4th tick like the main window meter text.
+    float num_l = 0.0f;
+    float num_r = 0.0f;
+    float num_red = 0.0f;
+    int text_div = 0;
     std::map<std::wstring, HICON> icons;
     std::map<std::wstring, int> colors;
 };
@@ -600,10 +605,17 @@ static void read_output_levels()
         l = leqm_bits_to_float(m->peak_l_bits);
         r = leqm_bits_to_float(m->peak_r_bits);
         reduction = -leqm_bits_to_float(m->limiter_gr_bits);
+        // Same smoothing as the main window peak meter so both match.
+        g_win.out_l += (l - g_win.out_l) * 0.5f;
+        g_win.out_r += (r - g_win.out_r) * 0.5f;
+    } else {
+        g_win.out_l *= 0.965f;
+        g_win.out_r *= 0.965f;
     }
-    g_win.out_l = std::max(l, g_win.out_l * 0.86f);
-    g_win.out_r = std::max(r, g_win.out_r * 0.86f);
-    g_win.reduction = std::max(reduction, g_win.reduction * 0.86f);
+    if (g_win.out_l < 0.0005f) g_win.out_l = 0.0f;
+    if (g_win.out_r < 0.0005f) g_win.out_r = 0.0f;
+    g_win.reduction = std::max(reduction, g_win.reduction * 0.965f);
+    if (g_win.reduction < 0.0005f) g_win.reduction = 0.0f;
 }
 
 // ---- DSP state --------------------------------------------------------------
@@ -922,7 +934,7 @@ static void paint_mixer_live(HDC dc)
 {
     const Theme& t = g_win.theme;
     fill(dc, 252.0f, (float)(kOutputY + 4), 416.0f, (float)(kOutputY + 32), t.card);
-    text(dc, db_text(std::max(g_win.out_l, g_win.out_r)) + L" dB", kCardX + 240,
+    text(dc, db_text(std::max(g_win.num_l, g_win.num_r)) + L" dB", kCardX + 240,
          kOutputY + 6, kCardW - 256, 24, DT_RIGHT, g_win.section_font, t.text);
     fill(dc, 332.0f, (float)(kOutputY + 32), 416.0f, (float)(kOutputY + 54), t.card);
     float volume = 0.0f;
@@ -950,7 +962,7 @@ static void paint_mixer_live(HDC dc)
              (float)(kLimiterY + 152), t.yellow);
     }
     fill(dc, 332.0f, (float)(kLimiterY + 134), 416.0f, (float)(kLimiterY + 158), t.card);
-    text(dc, reduction < 0.05f ? L"0.0 dB" : fmt(L"-%.1f dB", reduction),
+    text(dc, g_win.num_red < 0.05f ? L"0.0 dB" : fmt(L"-%.1f dB", g_win.num_red),
          kCardR - 88, kLimiterY + 136, 72, 20, DT_RIGHT, g_win.small_font,
          g_win.limiter.enabled ? t.text : t.text2);
 }
@@ -1368,6 +1380,12 @@ static LRESULT CALLBACK side_panel_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                     g_win.drag.control != kRelease)
                     save_limiter();
                 load_limiter();
+                if (++g_win.text_div >= 4) {
+                    g_win.text_div = 0;
+                    g_win.num_l = g_win.out_l;
+                    g_win.num_r = g_win.out_r;
+                    g_win.num_red = g_win.limiter.enabled ? g_win.reduction : 0.0f;
+                }
                 if (++g_win.refresh_ticks >= 30) {
                     g_win.refresh_ticks = 0;
                     sessions().refresh();
@@ -1514,6 +1532,8 @@ void side_panel_toggle(HWND owner, SidePanelKind kind, const SidePanelHost& host
     g_win.hover = Hit();
     g_win.drag = Hit();
     g_win.out_l = g_win.out_r = g_win.reduction = 0.0f;
+    g_win.num_l = g_win.num_r = g_win.num_red = 0.0f;
+    g_win.text_div = 0;
     g_win.gain_db = 0.0;
     g_win.shown_gain = INT_MIN;
     g_win.shown_levels[0] = g_win.shown_levels[1] = g_win.shown_levels[2] = INT_MIN;
