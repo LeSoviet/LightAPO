@@ -2,6 +2,19 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-23 - v1.2.29 release
+
+- Release `v1.2.29` from `main`: recorder with per-application capture (WASAPI process loopback, `Stereo mix` / `Microphone` / `Stereo mix + Microphone` base plus optional `Application audio` selector; app replaces stereo mix, combined with a microphone source gives app + mic), global `Ctrl+Alt+R` start/stop hotkey, and automatic clipboard copy + Windows notification when a recording stops (GUI, tray or hotkey). Details in the entry below.
+- Verified locally: `release-local.ps1` build + `test_engine` exit 0, `test_com` exit 0; installed hash matches build; app v1.2.29 left open. Release assets built by the Release workflow on tag push.
+
+## 2026-12-23 - per-app recording, global recording hotkey, auto copy on stop (local build)
+
+- Recorder model: base sources `Stereo mix` / `Microphone` / `Stereo mix + Microphone` plus an independent optional **Application audio** selector (`Recorder > Source` submenu with `None` + apps from the audio sessions on the default output). A selected application replaces the stereo mix: with base Stereo mix it captures the app alone; with a microphone source it captures app + microphone. Target is stored as executable path (registry `RecorderAppExe`/`RecorderAppName`) and resolved to a live PID at start (`recorder_list_apps()`, `recorder_set_app_target()`, `recorder_app_exe/name()` in `src/gui/audio_recorder.*`).
+- Per-app capture uses WASAPI process loopback (`ActivateAudioInterfaceAsync`, `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`, include process tree; Windows 11 / build 20348+; links `mmdevapi.lib` in `scripts\build.bat`). The completion handler must answer `IAgileObject` or activation fails with `E_ILLEGAL_METHOD_CALL (0x8000000E)`; the operation object must stay alive until the callback. Format is hardcoded to `WAVEFORMATEXTENSIBLE` 48 kHz 32-bit float stereo (`KSDATAFORMAT_SUBTYPE_IEEE_FLOAT`, `KSAUDIO_SPEAKER_STEREO`) with `AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK` because `GetMixFormat` returns `E_NOTIMPL` on the virtual device (OBS-tested path).
+- Global hotkey `Ctrl+Alt+R` (`RegisterHotKey` in `WM_CREATE`, `WM_HOTKEY` toggles recording like the tray command, `UnregisterHotKey` on destroy; logs if the combo is taken). Source menu shows the hotkey hint; start from hotkey shows a tray notification.
+- Every user stop (GUI Stop button, tray, hotkey) calls `finish_recording_ui(hwnd, true, true)`: copies the MP3 to the clipboard (paste with Ctrl+V) and shows the Windows tray notification.
+- Verified: BUILD_OK, `test_engine` and `test_com` exit 0 (labels updated: `Stereo mix`, `Stereo mix + Microphone`, `Auto-level mic + stereo mix`); `release-local.ps1` installed locally (hash matches, v1.2.28). End-to-end smoke: a looping `SoundPlayer` in a PowerShell process was captured by process loopback (49 KB MP3 for 3 s), file appeared in the clipboard; global path (stereo mix) captured 33 KB; both recorded from hotkey toggle. Test files removed and registry left on `Stereo mix` with no app target. Not committed, not released.
+
 ## 2026-12-22 - v1.2.28 release
 
 - Release `v1.2.28` from `main`: merges PRs #52 (clean uninstall/restore audio without backup, ordered app exit, quiet uninstall), #53 (settings list hover above area), #54 (minimize to taskbar, slow timers while hidden), #55 (finish recordings/save on shutdown, config save retry, 256 KB config cap), #56 (connector use via HD Audio default device), #57 (linear-in-block full-scale guard, pending engine waits during crossfade).
