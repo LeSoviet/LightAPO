@@ -45,9 +45,10 @@ Native Windows audio toolkit for sound control: 31-band graphic EQ, presets, per
 - Master soft limiter (off by default): ceiling, 1.5/3/6 ms lookahead and automatic or manual release.
 
 ### Recorder
-- Sources: microphone, stereo mix or both.
+- Sources: stereo mix, microphone, stereo mix + microphone, plus an optional Application audio selector: the chosen application replaces the stereo mix (app alone, or app + microphone when a microphone source is active). Needs Windows 11 / build 20348+.
 - Flat stereo capture taken before the EQ, with pause/resume and MP3 output to `Music\LightAPO Recordings`.
 - Auto-level or manual microphone/stereo levels, L/R meter and a recent recordings window with play/stop and copy to clipboard.
+- Global hotkey `Ctrl+Alt+R` starts and stops recording; each finished recording is saved, copied to the clipboard (paste with `Ctrl+V`) and announced with a Windows notification.
 
 ### Realtek
 - Microphone volume, mute, boost, noise suppression, echo cancellation and format.

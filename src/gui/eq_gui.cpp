@@ -72,8 +72,15 @@ enum {
     FORMAT_ID_BASE = 8000,
     JACK_ROLE_ID_BASE = 8100,
     REC_SOURCE_ID_BASE = 8200,
-    REC_AUTO_ID = 8300
+    REC_AUTO_ID = 8300,
+    REC_APP_ID_BASE = 8400,
+    REC_APP_NONE = 8399
 };
+
+// Global hotkey: Ctrl+Alt+R toggles recording from any application.
+static const int kRecHotkeyId = 1;
+static const UINT kRecHotkeyMods = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
+static const UINT kRecHotkeyVk = 'R';
 
 // Layout in logical pixels (96 DPI). Everything is scaled by g_scale when drawn.
 static const int kClientW = 960;
@@ -1516,6 +1523,8 @@ static void load_settings()
     if (rec_src > RECORDER_SOURCE_BOTH)
         rec_src = RECORDER_SOURCE_STEREO;
     g_rec_source = (int)rec_src;
+    recorder_set_app_target(wide_to_utf8(reg_get_string(L"RecorderAppExe")),
+                            wide_to_utf8(reg_get_string(L"RecorderAppName")));
     g_rec_auto_level = reg_get_dword(L"RecorderAutoLevel", 1) != 0;
     g_clip_guard = reg_get_dword(L"AutoClip", 0) != 0;
     int mic_tenths = (int)reg_get_dword(L"RecorderMicDb", 0);
@@ -1855,13 +1864,43 @@ static void show_mic_format_menu(HWND hwnd)
         set_mic_format_by_index(hwnd, cmd - FORMAT_ID_BASE);
 }
 
-static const char* recorder_source_name(int src)
+static std::string recorder_source_name(int src)
 {
+    const std::string app = recorder_app_name();
+    if (!app.empty()) {
+        if (src == RECORDER_SOURCE_MIC || src == RECORDER_SOURCE_BOTH)
+            return "Application: " + app + " + Microphone";
+        return "Application: " + app;
+    }
     switch (src) {
     case RECORDER_SOURCE_MIC: return "Microphone";
-    case RECORDER_SOURCE_BOTH: return "Microphone + Stereo mix";
-    default: return "Stereo mix (system audio)";
+    case RECORDER_SOURCE_BOTH: return "Stereo mix + Microphone";
+    default: return "Stereo mix";
     }
+}
+
+static void select_recorder_source(HWND hwnd, int source)
+{
+    g_rec_source = source;
+    reg_set_dword(L"RecorderSource", (DWORD)g_rec_source);
+    std::string msg = std::string("Recording source: ") + recorder_source_name(g_rec_source);
+    set_status(msg.c_str());
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void select_recorder_app(HWND hwnd, const std::string& exe, const std::string& name)
+{
+    recorder_set_app_target(exe, name);
+    if (exe.empty()) {
+        reg_set_string(L"RecorderAppExe", L"");
+        reg_set_string(L"RecorderAppName", L"");
+    } else {
+        reg_set_string(L"RecorderAppExe", utf8_to_wide(exe));
+        reg_set_string(L"RecorderAppName", utf8_to_wide(name));
+    }
+    std::string msg = std::string("Recording source: ") + recorder_source_name(g_rec_source);
+    set_status(msg.c_str());
+    InvalidateRect(hwnd, nullptr, FALSE);
 }
 
 static void show_recorder_source_menu(HWND hwnd)
@@ -1872,17 +1911,43 @@ static void show_recorder_source_menu(HWND hwnd)
     if (!menu)
         return;
     const struct { int source; const char* label; } items[] = {
+        { RECORDER_SOURCE_STEREO, "Stereo mix" },
         { RECORDER_SOURCE_MIC, "Microphone" },
-        { RECORDER_SOURCE_STEREO, "Stereo mix (system audio)" },
-        { RECORDER_SOURCE_BOTH, "Microphone + Stereo mix" }
+        { RECORDER_SOURCE_BOTH, "Stereo mix + Microphone" }
     };
     for (int i = 0; i < 3; i++) {
         UINT flags = MF_STRING | (g_rec_source == items[i].source ? MF_CHECKED : 0);
         AppendMenuA(menu, flags, REC_SOURCE_ID_BASE + items[i].source, items[i].label);
     }
+    std::vector<RecorderAppInfo> apps;
+    recorder_list_apps(&apps);
+    const std::string current_exe = recorder_app_exe();
+    HMENU app_menu = CreatePopupMenu();
+    if (app_menu) {
+        AppendMenuA(app_menu, MF_STRING | (current_exe.empty() ? MF_CHECKED : 0), REC_APP_NONE,
+                    "None (use the source above)");
+        if (!apps.empty())
+            AppendMenuA(app_menu, MF_SEPARATOR, 0, nullptr);
+        for (size_t i = 0; i < apps.size(); i++) {
+            UINT flags = MF_STRING;
+            if (!current_exe.empty() && apps[i].exe == current_exe)
+                flags |= MF_CHECKED;
+            AppendMenuA(app_menu, flags, REC_APP_ID_BASE + (int)i, apps[i].name.c_str());
+        }
+        if (apps.empty())
+            AppendMenuA(app_menu, MF_STRING | MF_GRAYED, 0, "No applications playing audio");
+        std::string app_label = "Application audio";
+        if (!current_exe.empty()) {
+            const std::string app = recorder_app_name();
+            app_label = "Application audio: " + (app.empty() ? std::string("selected") : app);
+        }
+        AppendMenuA(menu, MF_POPUP, (UINT_PTR)app_menu, app_label.c_str());
+    }
     AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuA(menu, MF_STRING | (g_rec_auto_level ? MF_CHECKED : 0), REC_AUTO_ID,
                 "Auto-level mic + stereo mix");
+    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuA(menu, MF_STRING | MF_GRAYED, 0, "Hotkey: Ctrl+Alt+R to start or stop recording");
     POINT pt;
     pt.x = px((float)(kRecSettingsR - 160));
     pt.y = px((float)(kRecSettingsB + 4));
@@ -1893,11 +1958,12 @@ static void show_recorder_source_menu(HWND hwnd)
     DestroyMenu(menu);
     PostMessageA(hwnd, WM_NULL, 0, 0);
     if (cmd >= REC_SOURCE_ID_BASE && cmd <= REC_SOURCE_ID_BASE + RECORDER_SOURCE_BOTH) {
-        g_rec_source = cmd - REC_SOURCE_ID_BASE;
-        reg_set_dword(L"RecorderSource", (DWORD)g_rec_source);
-        std::string msg = std::string("Recording source: ") + recorder_source_name(g_rec_source);
-        set_status(msg.c_str());
-        InvalidateRect(hwnd, nullptr, FALSE);
+        select_recorder_source(hwnd, cmd - REC_SOURCE_ID_BASE);
+    } else if (cmd == REC_APP_NONE) {
+        select_recorder_app(hwnd, std::string(), std::string());
+    } else if (cmd >= REC_APP_ID_BASE && cmd < REC_APP_ID_BASE + (int)apps.size()) {
+        const RecorderAppInfo& app = apps[(size_t)(cmd - REC_APP_ID_BASE)];
+        select_recorder_app(hwnd, app.exe, app.name);
     } else if (cmd == REC_AUTO_ID) {
         g_rec_auto_level = !g_rec_auto_level;
         reg_set_dword(L"RecorderAutoLevel", g_rec_auto_level ? 1 : 0);
@@ -2200,7 +2266,7 @@ static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify)
 static void toggle_recording(HWND hwnd)
 {
     if (recorder_is_recording()) {
-        finish_recording_ui(hwnd, false, false);
+        finish_recording_ui(hwnd, true, true);
     } else {
         g_rec_meter_l = 0.0f;
         g_rec_meter_r = 0.0f;
@@ -3781,7 +3847,7 @@ static void paint_recorder_module(HDC dc)
                   paused ? g_theme.yellow : g_theme.red);
     }
     std::string src_label = recorder_source_name(g_rec_source);
-    if (g_rec_source == RECORDER_SOURCE_BOTH)
+    if (g_rec_source == RECORDER_SOURCE_BOTH && recorder_app_exe().empty())
         src_label += g_rec_auto_level ? " (auto-level)" : " (manual)";
     draw_text(dc, src_label, 44, kRecCardY + 38, 240, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font, g_theme.text2);
@@ -4244,6 +4310,18 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetTimer(hwnd, TIMER_UPDATE_START, 4500, nullptr);
         SetTimer(hwnd, TIMER_UPDATE_POLL, 1800000, nullptr);
         SetTimer(hwnd, TIMER_CONFIG_WATCH, 500, nullptr);
+        if (!RegisterHotKey(hwnd, kRecHotkeyId, kRecHotkeyMods, kRecHotkeyVk))
+            log_line("recorder hotkey Ctrl+Alt+R is already in use");
+        return 0;
+
+    case WM_HOTKEY:
+        if (wp == kRecHotkeyId) {
+            tray_toggle_record(hwnd);
+            if (recorder_is_recording())
+                show_native_notification(hwnd, "Recording started",
+                                         std::string(recorder_source_name(g_rec_source) +
+                                                     "\nCtrl+Alt+R stops and copies the MP3.").c_str());
+        }
         return 0;
 
     case WM_UPDATE_RESULT: {
@@ -5137,6 +5215,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_DESTROY:
+        UnregisterHotKey(hwnd, kRecHotkeyId);
         if (g_remember_pos)
             save_window_position(hwnd);
         remove_tray_icon();

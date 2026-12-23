@@ -1,20 +1,29 @@
 #pragma once
-
 #include <string>
-
+#include <vector>
 enum RecorderSource {
     RECORDER_SOURCE_MIC = 0,
     RECORDER_SOURCE_STEREO = 1,
     RECORDER_SOURCE_BOTH = 2
 };
-
 struct RecorderVisualizer {
     float peak_l;
     float peak_r;
     float bars[64];
     int bar_count;
 };
-
+struct RecorderAppInfo {
+    std::string exe;  // full executable path (UTF-8)
+    std::string name; // display name
+};
+// Applications with an audio session on the default output (for the source menu).
+bool recorder_list_apps(std::vector<RecorderAppInfo>* out);
+// Optional application target (process loopback). When set it replaces the
+// stereo mix; if the base source includes the microphone, the result is app + mic.
+// Pass empty strings to clear the target.
+void recorder_set_app_target(const std::string& exe, const std::string& name);
+std::string recorder_app_exe();
+std::string recorder_app_name();
 bool recorder_start(int source, bool auto_level);
 void recorder_stop();
 void recorder_set_auto_level(bool enabled);

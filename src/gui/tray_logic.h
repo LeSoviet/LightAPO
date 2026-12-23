@@ -76,8 +76,8 @@ inline const char* tray_source_label(int source)
 {
     switch (source) {
     case 0: return "Microphone";
-    case 1: return "Stereo mix (system audio)";
-    case 2: return "Microphone + Stereo mix";
+    case 1: return "Stereo mix";
+    case 2: return "Stereo mix + Microphone";
     default: return "";
     }
 }

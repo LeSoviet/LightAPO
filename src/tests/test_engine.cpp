@@ -657,7 +657,7 @@ static void run_diagnostics_checks()
     s.mic_bits = 24;
     s.mic_channels = 2;
     s.mic_boost_db = 10.0;
-    s.recorder_source = "Stereo mix (system audio)";
+    s.recorder_source = "Stereo mix";
     s.rec_auto_level = true;
     s.rec_mic_db = 0.0;
     s.rec_stereo_db = -1.5;
@@ -717,7 +717,7 @@ static void run_diagnostics_checks()
               report.find("PinConfigOverrideVerbs key: present\n") != std::string::npos &&
               report.find("Mic format: 48000 Hz 24-bit 2 ch | mic boost: 10.0 dB\n") !=
                   std::string::npos &&
-              report.find("Recorder: source=Stereo mix (system audio) | auto-level=on | "
+              report.find("Recorder: source=Stereo mix | auto-level=on | "
                           "mic=0.0 dB | stereo=-1.5 dB\n") != std::string::npos,
           "diagnostics report renders Realtek and recorder state", 0.0);
     check(report.find("CLSID DLL: C:\\Program Files\\LightAPO\\LightAPO.dll | exists: yes\n") !=
@@ -804,7 +804,7 @@ static void run_tray_checks()
     check(strcmp(item.label, "Pause") == 0 && !item.enabled,
           "tray menu pause disabled while idle", 0.0);
     item = tray_menu_item_state(TRAY_CMD_SOURCE, flags, 1);
-    check(strcmp(item.label, "Stereo mix (system audio)") == 0 && item.checked && item.enabled,
+    check(strcmp(item.label, "Stereo mix") == 0 && item.checked && item.enabled,
           "tray menu source item enabled when idle", 0.0);
 
     flags.recording = true;
