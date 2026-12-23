@@ -1,4 +1,4 @@
-#define _WIN32_WINNT 0x0601
+#define _WIN32_WINNT 0x0A00
 #include <windows.h>
 #include <shellapi.h>
 #include <objbase.h>
@@ -172,7 +172,13 @@ static void remove_tree(const std::wstring& dir)
         do {
             if (wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L"..")) {
                 std::wstring path = dir + L"\\" + fd.cFileName;
-                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+                    // Remove the link itself, never what it points to.
+                    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                        RemoveDirectoryW(path.c_str());
+                    else
+                        DeleteFileW(path.c_str());
+                } else if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
                     remove_tree(path);
                 } else {
                     SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
@@ -564,6 +570,9 @@ static int do_uninstall(HINSTANCE inst, bool remove_data)
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
 {
+    // Setup usually runs from Downloads: load DLLs only from System32, not from that folder.
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool uninstall = false;

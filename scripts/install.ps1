@@ -51,6 +51,21 @@ function Assert-AdminOwnedDirectory([string]$path, [string]$label) {
     }
 }
 
+# The legacy folder is writable by standard users and this script runs as administrator:
+# copy only the text files LightAPO uses and never follow a junction or symbolic link.
+function Copy-LegacyItem($item, [string]$destination) {
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        Write-Output "Skipped link in legacy data: $($item.FullName)"
+    } elseif ($item.PSIsContainer) {
+        New-Item -ItemType Directory -Force -Path $destination | Out-Null
+        foreach ($child in @(Get-ChildItem -LiteralPath $item.FullName -Force)) {
+            Copy-LegacyItem $child (Join-Path $destination $child.Name)
+        }
+    } elseif (@(".txt", ".json") -contains $item.Extension) {
+        Copy-Item -LiteralPath $item.FullName -Destination $destination -Force
+    }
+}
+
 # Keep the transcript in an administrator-only Windows directory.
 $LogDir = Join-Path $env:SystemRoot "Logs"
 $logPath = Join-Path $LogDir "LightAPO-install.log"
@@ -84,10 +99,17 @@ $running | Stop-Process -Force
 $running | ForEach-Object { [void]$_.WaitForExit(10000) }
 
 if ((Test-Path -LiteralPath $LegacyDataDir) -and ($LegacyDataDir -ne $DataDir)) {
-    Get-ChildItem -LiteralPath $LegacyDataDir -Force | ForEach-Object {
-        $dst = Join-Path $DataDir $_.Name
-        if (-not (Test-Path -LiteralPath $dst)) {
-            Copy-Item -LiteralPath $_.FullName -Destination $dst -Recurse -Force
+    $legacyTrusted = $true
+    try {
+        Assert-AdminOwnedDirectory $LegacyDataDir "LightEQ data directory"
+    } catch {
+        $legacyTrusted = $false
+        Write-Output "Legacy data not migrated: $($_.Exception.Message)"
+    }
+    if ($legacyTrusted) {
+        foreach ($item in @(Get-ChildItem -LiteralPath $LegacyDataDir -Force)) {
+            $dst = Join-Path $DataDir $item.Name
+            if (-not (Test-Path -LiteralPath $dst)) { Copy-LegacyItem $item $dst }
         }
     }
 }
