@@ -2,6 +2,10 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-23 - idempotent release workflow
+
+- `.github/workflows/release.yml`: publish step now checks `gh release list`; if the tag release already exists it runs `gh release upload ... --clobber`, otherwise `gh release create ... --title ... --generate-notes`. Fixes workflow failure when a release was created locally before the tag-triggered workflow ran (v1.2.30/v1.2.31). Release skill updated: tag push triggers the workflow; workflow assets replace local ones idempotently.
+
 ## 2026-12-23 - v1.2.31 release
 
 - Released `v1.2.31` from `main`: preset scope switch (`EQ | EQ + Mixer | EQ + Mixer + Limiter`) with auto clip in every preset, full-file loading, mixer section with pending apps; global dirty tracking vs saved preset baseline (reverting a control clears Save/Ignore) and separate manual preamp vs auto-clip attenuation; mixer Output dBFS matches main cadence/smoothing; recorder `Apply EQ` loopback recording with event-driven 50 ms capture buffer (crackle fix), auto-level default off; Settings Updates & diagnostics merged card; setup success popup only on first install and Start menu shortcut; bundled default profiles clip on / limiter off.

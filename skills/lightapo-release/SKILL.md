@@ -31,11 +31,9 @@ description: 'Prepare and publish a LightAPO release - bump version, build, test
    git tag v<version>
    git push origin main
    git push origin v<version>
-   gh release create v<version> "<backup>\LightAPO-Setup.exe" "<backup>\LightAPO-Setup.exe.sha256" ^
-       "<backup>\LightAPO-v<version>-win64.zip" "<backup>\LightAPO-v<version>-win64.zip.sha256" ^
-       --title "LightAPO v<version>" --notes "<release notes>"
    ```
-5. Confirm `git status` is clean and release assets exist.
+   Pushing the tag triggers `.github/workflows/release.yml`, which builds, tests, signs (when secrets exist), attests and publishes the release assets. It is idempotent: if the release already exists (for example a local upload), it uploads the workflow-built assets with `--clobber` instead of failing. Prefer letting the workflow publish; if publishing locally before the workflow runs, use the same asset names so the workflow can replace them.
+5. Confirm `git status` is clean, the Release workflow run for the tag succeeds and release assets exist (`gh release view v<version>`).
 
 ## Pitfalls
 

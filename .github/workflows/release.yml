@@ -113,14 +113,22 @@ jobs:
             LightAPO-Setup.exe
             LightAPO-v*-win64.zip
 
-      - name: Create GitHub release
+      - name: Publish GitHub release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $repo = "${{ github.repository }}"
           $tag = "${{ github.ref_name }}"
           $zip = Get-ChildItem 'LightAPO-v*-win64.zip' | Select-Object -First 1 -ExpandProperty Name
-          gh release create $tag LightAPO-Setup.exe LightAPO-Setup.exe.sha256 $zip "$zip.sha256" `
-              --repo "${{ github.repository }}" --title "LightAPO $tag" --generate-notes
-          if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+          $assets = @('LightAPO-Setup.exe', 'LightAPO-Setup.exe.sha256', $zip, "$zip.sha256")
+          $existing = @(gh release list --repo $repo --limit 200 --json tagName --jq '.[].tagName')
+          if ($LASTEXITCODE -ne 0) { throw "gh release list failed" }
+          if ($existing -contains $tag) {
+              gh release upload $tag @assets --repo $repo --clobber
+              if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
+          } else {
+              gh release create $tag @assets --repo $repo --title "LightAPO $tag" --generate-notes
+              if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+          }
