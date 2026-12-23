@@ -15,7 +15,7 @@ static const int kBass = -1;     // the Bass point is not in the list of bands
 static const EqShape kShapes[] = { EqShape::Bell, EqShape::LowShelf, EqShape::HighShelf, EqShape::LowCut, EqShape::HighCut, EqShape::Notch };
 
 static int g_selected[3] = { kBass, kBass, kBass }; // one for each mode
-static int g_range = 15;                            // chosen in Advanced: 6, 15 or 30 dB
+static int g_range = 0;                             // chosen in Advanced: 6, 15 or 30 dB; 0: not read yet
 
 std::string signed_db(double db, int decimals)
 {
@@ -249,13 +249,31 @@ static void narrow(int index, int steps)
 
 // ---- Curve ----
 
+static int chosen_range()
+{
+    if (!g_range) {
+        DWORD db = 15, size = sizeof(db);
+        RegGetValueW(HKEY_CURRENT_USER, LIGHTAPO_REG_KEY, L"AdvancedRange", RRF_RT_REG_DWORD, nullptr, &db, &size);
+        g_range = db == 6 || db == 30 ? (int)db : 15;
+    }
+    return g_range;
+}
+
+static void choose_range(int db)
+{
+    g_range = db;
+    const DWORD value = (DWORD)db;
+    RegSetKeyValueW(HKEY_CURRENT_USER, LIGHTAPO_REG_KEY, L"AdvancedRange", REG_DWORD, &value, sizeof(value));
+    repaint();
+}
+
 // Decibels at the top edge. Grows when a band does not fit.
 static int shown_range()
 {
     double most = std::fabs(g_cfg.lowshelf_gain_db);
     for (const EqPoint& p : eq_points(g_cfg))
         most = std::max(most, std::fabs(p.gain));
-    const int wanted = g_cfg.mode == EQ_ADVANCED ? g_range : 15;
+    const int wanted = g_cfg.mode == EQ_ADVANCED ? chosen_range() : 15;
     return most > 15.0 ? 30 : most > 6.0 ? std::max(15, wanted) : wanted;
 }
 
@@ -500,7 +518,7 @@ static void advanced_strip(Ui& ui, int l, int y, int w, int chosen)
     remove.tip = "Delete this band";
     ui.put(remove);
     const int range = shown_range();
-    Control scale = make_button("range", format_text("Range %d dB", range), l + 704, y + 17, 72, 40, [range] { g_range = range == 6 ? 15 : range == 15 ? 30 : 6; repaint(); });
+    Control scale = make_button("range", format_text("Range %d dB", range), l + 704, y + 17, 72, 40, [range] { choose_range(range == 6 ? 15 : range == 15 ? 30 : 6); });
     scale.label = format_text("\xC2\xB1%d dB", range);
     scale.tip = "Height of the curve";
     ui.put(scale);

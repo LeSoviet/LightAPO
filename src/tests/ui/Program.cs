@@ -254,6 +254,14 @@ static class Program
             Check(Until(() => State("mode-original") == ToggleState.On) && Value("preamp") == 0 && !Unsaved(), "Revert goes back to the preset");
             Again();
             Check(State("mode-original") == ToggleState.On && Value("preamp") == 0 && !Unsaved(), "and the next time it opens with the preset");
+            Click("mode-advanced");
+            Until(() => window.FindFirstChild("range") != null);
+            Click("range");
+            Until(() => Find("range").Name == "Range 30 dB");
+            Again();
+            Check(State("mode-advanced") == ToggleState.On && Find("range").Name == "Range 30 dB", "Advanced opens with the last range");
+            Click("revert");
+            Until(() => State("mode-original") == ToggleState.On);
             Again(() =>
             {
                 File.WriteAllText(Path.Combine(Path.GetDirectoryName(config)!, "active_profile.txt"), "Rock");
