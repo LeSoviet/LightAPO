@@ -90,6 +90,7 @@ private:
     EqEngine* build_engine_from_file();
     void drain_engines();
     void retire_engine(EqEngine* eng);
+    void keep_within_full_scale(float* out, UINT32 frames, UINT32 ch);
     void drain_retired();
     void open_meter();
     void close_meter();
@@ -117,6 +118,9 @@ private:
     std::vector<float> tmp_in_;
     std::vector<float> tmp_old_;
     std::vector<float> tmp_new_;
+    float safety_gain_ = 1.0f;
+    std::vector<float> allowed_; // work space of keep_within_full_scale()
+    std::vector<UINT32> corners_;
 
     HANDLE meter_file_;
     HANDLE meter_map_;
@@ -715,6 +719,9 @@ HRESULT LightEqAPO::LockForProcess(UINT32 u32NumInputConnections,
     tmp_in_.assign(scratch, 0.0f);
     tmp_old_.assign(scratch, 0.0f);
     tmp_new_.assign(scratch, 0.0f);
+    allowed_.assign((size_t)max_frames + 1, 1.0f);
+    corners_.assign((size_t)max_frames + 1, 0);
+    safety_gain_ = 1.0f;
 
     warmup_left_ = 0;
     fade_pos_ = 0;
@@ -744,6 +751,55 @@ HRESULT LightEqAPO::Reset()
     return CBaseAudioProcessingObject::Reset();
 }
 
+// The whole block is known, so the volume goes down in a straight line that ends at the peak
+// and comes back slowly. One volume for each block would jump between blocks, and that crackles.
+void LightEqAPO::keep_within_full_scale(float* out, UINT32 frames, UINT32 ch)
+{
+    float peak = 0.0f;
+    for (size_t i = 0; i < (size_t)frames * ch; i++) {
+        if (!std::isfinite(out[i]))
+            out[i] = 0.0f;
+        peak = (std::max)(peak, std::fabs(out[i]));
+    }
+    if (peak <= 1.0f && safety_gain_ > 0.9999f) {
+        safety_gain_ = 1.0f;
+        return;
+    }
+
+    // allowed_[0] is the volume of the last frame, allowed_[i + 1] the most that frame i can have.
+    allowed_[0] = safety_gain_;
+    for (UINT32 i = 0; i < frames; i++) {
+        float top = 1.0f;
+        for (UINT32 c = 0; c < ch; c++)
+            top = (std::max)(top, std::fabs(out[(size_t)i * ch + c]));
+        allowed_[i + 1] = 1.0f / top;
+    }
+    // Corners of the line that stays under all of them (lower convex hull).
+    UINT32 count = 0;
+    for (UINT32 i = 0; i <= frames; i++) {
+        while (count >= 2) {
+            const UINT32 a = corners_[count - 2], b = corners_[count - 1];
+            if ((allowed_[b] - allowed_[a]) * (float)(i - a) < (allowed_[i] - allowed_[a]) * (float)(b - a))
+                break;
+            count--;
+        }
+        corners_[count++] = i;
+    }
+    const float release = 1.0f / (0.1f * (float)sample_rate_);
+    float gain = safety_gain_;
+    for (UINT32 k = 1; k < count; k++) {
+        const UINT32 a = corners_[k - 1], b = corners_[k];
+        const float slope = (allowed_[b] - allowed_[a]) / (float)(b - a);
+        for (UINT32 i = a + 1; i <= b; i++) {
+            gain = (std::min)(gain + (1.0f - gain) * release, allowed_[a] + slope * (float)(i - a));
+            float* f = out + (size_t)(i - 1) * ch;
+            for (UINT32 c = 0; c < ch; c++)
+                f[c] = (std::max)(-1.0f, (std::min)(1.0f, f[c] * gain));
+        }
+    }
+    safety_gain_ = gain;
+}
+
 void LightEqAPO::APOProcess(UINT32 u32NumInputConnections,
                             APO_CONNECTION_PROPERTY** ppInputConnections,
                             UINT32 u32NumOutputConnections,
@@ -765,20 +821,15 @@ void LightEqAPO::APOProcess(UINT32 u32NumInputConnections,
         return;
     }
 
-    EqEngine* pending = pending_.exchange(nullptr, std::memory_order_acq_rel);
+    // During a crossfade the next engine waits in pending_, where the watcher can still replace it.
+    EqEngine* pending = old_engine_ ? nullptr : pending_.exchange(nullptr, std::memory_order_acq_rel);
     if (pending) {
-        if (!active_) {
-            active_ = pending;
-        } else if (!old_engine_) {
+        if (active_) {
             old_engine_ = active_;
-            active_ = pending;
-            warmup_left_ = active_->latency_samples();
+            warmup_left_ = pending->latency_samples();
             fade_pos_ = 0;
-        } else {
-            EqEngine* prev = pending_.exchange(pending, std::memory_order_acq_rel);
-            if (prev)
-                retire_engine(prev);
         }
+        active_ = pending;
     }
 
     const bool silent = (inProp->u32BufferFlags == BUFFER_SILENT);
@@ -859,25 +910,10 @@ void LightEqAPO::APOProcess(UINT32 u32NumInputConnections,
     // Meter and clip detection see the raw engine output (so Auto clip still reacts),
     // then a final safety limiter keeps the emitted audio within full scale.
     publish_meter(outFrames, frames, ch, silent);
-    if (!silent) {
-        const size_t total = (size_t)frames * ch;
-        float peak = 0.0f;
-        for (size_t i = 0; i < total; i++) {
-            float v = outFrames[i];
-            if (!std::isfinite(v)) {
-                outFrames[i] = 0.0f;
-                continue;
-            }
-            float a = v < 0.0f ? -v : v;
-            if (a > peak)
-                peak = a;
-        }
-        if (peak > 1.0f) {
-            const float gain = 1.0f / peak;
-            for (size_t i = 0; i < total; i++)
-                outFrames[i] *= gain;
-        }
-    }
+    if (silent)
+        safety_gain_ = 1.0f;
+    else
+        keep_within_full_scale(outFrames, frames, ch);
     outProp->u32ValidFrameCount = frames;
 }
 

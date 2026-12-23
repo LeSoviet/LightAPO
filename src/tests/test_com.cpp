@@ -86,6 +86,95 @@ static bool test_flat_capture(IAudioProcessingObjectRT* rt, const std::wstring& 
     return ok;
 }
 
+static void write_config(const std::wstring& path, double preamp, double bass, double band_60)
+{
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"wb") != 0 || !f)
+        return;
+    fprintf(f, "enabled=1\npreamp_db=%g\nlowshelf_fc=70\nlowshelf_gain_db=%g\ngraphic_eq=20:0,40:0,63:%g,100:0,1000:0,20000:0\n",
+            preamp, bass, band_60);
+    fclose(f);
+}
+
+// Plays a pure tone and returns the largest thing in the output that is not that tone:
+// a click shows up here, a smooth change of volume does not.
+struct TonePlayer {
+    IAudioProcessingObjectRT* rt;
+    double freq, amp;
+    long long pos = 0;
+    double y1 = 0.0, y2 = 0.0;
+    double click = 0.0, peak = 0.0;
+
+    void play(int blocks)
+    {
+        const double w = 2.0 * 3.14159265358979323846 * freq / 48000.0;
+        std::vector<float> data(480 * 2);
+        click = peak = 0.0;
+        for (int b = 0; b < blocks; b++) {
+            for (int i = 0; i < 480; i++)
+                data[i * 2] = data[i * 2 + 1] = (float)(amp * std::sin(w * (double)(pos + i)));
+            APO_CONNECTION_PROPERTY prop = {};
+            prop.pBuffer = (UINT_PTR)data.data();
+            prop.u32ValidFrameCount = 480;
+            prop.u32BufferFlags = BUFFER_VALID;
+            prop.u32Signature = APO_CONNECTION_PROPERTY_SIGNATURE;
+            APO_CONNECTION_PROPERTY out = prop;
+            APO_CONNECTION_PROPERTY* in_list[1] = { &prop };
+            APO_CONNECTION_PROPERTY* out_list[1] = { &out };
+            rt->APOProcess(1, in_list, 1, out_list);
+            for (int i = 0; i < 480; i++, pos++) {
+                const double y = data[i * 2];
+                click = (std::max)(click, std::fabs(y - 2.0 * std::cos(w) * y1 + y2));
+                peak = (std::max)(peak, std::fabs(y));
+                y2 = y1;
+                y1 = y;
+            }
+        }
+    }
+};
+
+static bool test_no_clicks(IAudioProcessingObjectRT* rt, const std::wstring& config)
+{
+    TonePlayer tone = { rt, 40.0, 0.2 };
+    auto change = [&](const char* what, double preamp, double bass, double band) {
+        write_config(config, preamp, bass, band);
+        Sleep(600); // the watcher looks at the file every 250 ms
+        tone.play(100);
+        printf("     %s: click %.6f, peak %.3f\n", what, tone.click, tone.peak);
+        return tone.click;
+    };
+    change("start", -6, 0, 0);
+    const double preamp = change("preamp from -6 to 0 dB", 0, 0, 0);
+    double eq = change("bass and a band up", 0, 6, 6);
+    eq = (std::max)(eq, change("bass and a band down", -6, 0, -12));
+
+    // The preamp knob moves without stopping, with audio at its real speed.
+    change("quiet again", -20, 0, 0);
+    double drag = 0.0;
+    for (int i = 0; i < 16; i++) {
+        write_config(config, -20.0 + i, 0, 0);
+        for (int b = 0; b < 10; b++) {
+            Sleep(10);
+            tone.play(1);
+            drag = (std::max)(drag, tone.click);
+        }
+    }
+    printf("     knob moving: click %.6f\n", drag);
+
+    const double over = change("from quiet to over the maximum", 16, 0, 6);
+    double top = tone.peak;
+    tone.play(300);
+    printf("     over the maximum: click %.6f, peak %.3f\n", tone.click, tone.peak);
+    top = (std::max)(top, tone.peak);
+
+    // One volume for each block gave 0.14 and 0.003 here.
+    bool ok = check_flat(preamp < 0.002 && drag < 0.002, "no click when the preamp moves");
+    ok &= check_flat(eq < 0.002, "no click when the equalizer changes");
+    ok &= check_flat(over < 0.01 && tone.click < 0.002, "no clicks when the sound goes over the maximum");
+    ok &= check_flat(top <= 1.0, "the output never goes over the maximum");
+    return ok;
+}
+
 static bool test_init_sizes(IClassFactory* factory, const CLSID& clsid)
 {
     bool ok = true;
@@ -224,6 +313,8 @@ int main(int argc, char** argv)
 
     const bool flat_ok = test_flat_capture(rt, data + L"\\flat.bin");
 
+    const bool clicks_ok = test_no_clicks(rt, data + L"\\config.txt");
+
     hr = cfg->UnlockForProcess();
     printf("UnlockForProcess: 0x%08lX\n", hr);
     if (FAILED(hr)) return 1;
@@ -246,7 +337,8 @@ int main(int argc, char** argv)
     FreeLibrary(dll);
     DeleteFileW((data + L"\\flat.bin").c_str());
     DeleteFileW((data + L"\\meter.bin").c_str());
+    DeleteFileW((data + L"\\config.txt").c_str());
     RemoveDirectoryW(data.c_str());
     RemoveDirectoryW(base.c_str());
-    return (flat_ok && init_sizes_ok) ? 0 : 1;
+    return (flat_ok && clicks_ok && init_sizes_ok) ? 0 : 1;
 }
