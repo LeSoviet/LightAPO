@@ -2,6 +2,13 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - v1.2.27, safer setup
+
+- `src/setup/setup.cpp` and `scripts/build.bat`: setup loads DLLs only from System32, never from the folder it runs in (usually Downloads). It removes links without following them.
+- `scripts/install.ps1`: the legacy `%ProgramData%\LightEQ` folder is migrated only when Administrators or SYSTEM own it; links are skipped and only `.txt` and `.json` files are copied.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine` 205 PASS, `test_com` 7 PASS and the new `src/tests/test_installer.ps1` 6 PASS (it also runs in CI). With test DLLs next to it, the code of the 1.2.26 setup loads one of them and this one loads none; the same with administrator rights in an update on a real PC, with a local build that has these setup changes.
+- Not verified yet: uninstall and a clean PC.
+
 ## 2026-12-22 - LightSuite organization migration
 
 - Repository moved from `LeSoviet/LightAPO` to `LightSuite/LightAPO`; local origin updated.
