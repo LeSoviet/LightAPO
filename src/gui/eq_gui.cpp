@@ -301,6 +301,8 @@ static int g_drag_kind = DRAG_NONE;
 static int g_drag_band = -1;
 static bool g_profile_hover = false;
 static bool g_profile_pressed = false;
+// Physical origin of the main content block inside the client area (panels + centering).
+static POINT g_content_origin = { 0, 0 };
 static bool g_mixer_hover = false;
 static bool g_mixer_pressed = false;
 static bool g_normalizer_hover = false;
@@ -1339,8 +1341,8 @@ static void show_profile_menu(HWND hwnd)
     AppendMenuA(menu, MF_STRING | ro, PROFILE_ID_DELETE, "Delete preset");
 
     POINT pt;
-    pt.x = px((float)kProfileL);
-    pt.y = px((float)(kProfileB + 2));
+    pt.x = px((float)kProfileL) + g_content_origin.x;
+    pt.y = px((float)(kProfileB + 2)) + g_content_origin.y;
     ClientToScreen(hwnd, &pt);
     SetForegroundWindow(hwnd);
     int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -1858,8 +1860,8 @@ static void show_mic_format_menu(HWND hwnd)
         AppendMenuA(menu, flags, FORMAT_ID_BASE + (int)i, label.c_str());
     }
     POINT pt;
-    pt.x = px((float)kMicFmtFieldL);
-    pt.y = px((float)(kMicFmtFieldB + 2));
+    pt.x = px((float)kMicFmtFieldL) + g_content_origin.x;
+    pt.y = px((float)(kMicFmtFieldB + 2)) + g_content_origin.y;
     ClientToScreen(hwnd, &pt);
     SetForegroundWindow(hwnd);
     int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -1899,8 +1901,8 @@ static void show_recorder_source_menu(HWND hwnd)
     AppendMenuA(menu, MF_STRING | (g_rec_auto_level ? MF_CHECKED : 0), REC_AUTO_ID,
                 "Auto-level mic + stereo mix");
     POINT pt;
-    pt.x = px((float)(kRecSettingsR - 160));
-    pt.y = px((float)(kRecSettingsB + 4));
+    pt.x = px((float)(kRecSettingsR - 160)) + g_content_origin.x;
+    pt.y = px((float)(kRecSettingsB + 4)) + g_content_origin.y;
     ClientToScreen(hwnd, &pt);
     SetForegroundWindow(hwnd);
     int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -2403,8 +2405,8 @@ static void show_jack_role_menu(HWND hwnd, int pin_index)
     int l = 0, t = 0, r = 0, b = 0;
     connector_jack_rect(pin_index, &l, &t, &r, &b);
     POINT pt;
-    pt.x = px((float)l);
-    pt.y = px((float)(b + 2));
+    pt.x = px((float)l) + g_content_origin.x;
+    pt.y = px((float)(b + 2)) + g_content_origin.y;
     ClientToScreen(hwnd, &pt);
     SetForegroundWindow(hwnd);
     int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -4173,10 +4175,6 @@ static SIZE window_size_for_client(DWORD style, UINT dpi, int client_w, int clie
     SIZE s = { rc.right - rc.left, rc.bottom - rc.top };
     return s;
 }
-
-// Physical origin of the main content block inside the client area. The content
-// stays centered on the monitor, so left/right panels get the remaining space.
-static POINT g_content_origin = { 0, 0 };
 
 // Position the left/right panels at the client edges and center the content block.
 static void layout_panels(HWND hwnd)
