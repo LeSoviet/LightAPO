@@ -1569,7 +1569,7 @@ void side_panel_toggle(HWND owner, SidePanelKind kind, const SidePanelHost& host
         registered = true;
     }
     create_fonts();
-    g_win.hwnd = CreateWindowExW(0, L"LightAPOSidePanel", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+    g_win.hwnd = CreateWindowExW(0, L"LightAPOSidePanel", L"", WS_CHILD | WS_CLIPSIBLINGS,
                                  0, 0, px((float)kSideW), px((float)kSideH), owner, nullptr,
                                  inst, nullptr);
     if (!g_win.hwnd)
@@ -1587,6 +1587,12 @@ void side_panel_close()
 {
     if (g_win.hwnd)
         DestroyWindow(g_win.hwnd);
+}
+
+void side_panel_show()
+{
+    if (g_win.hwnd && !IsWindowVisible(g_win.hwnd))
+        ShowWindow(g_win.hwnd, SW_SHOWNA);
 }
 
 void side_panel_set_theme(const Theme& theme)

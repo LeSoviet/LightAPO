@@ -26,6 +26,8 @@ static const UINT WM_SIDE_PANEL_CHANGED = WM_APP + 21;
 int side_panel_width();
 SidePanelKind side_panel_kind();
 bool side_panel_is_open();
+// Shows the panel window after it was positioned (created hidden to avoid a blink).
+void side_panel_show();
 
 // Opens the requested panel, switches to it, or closes it when the same kind is active.
 void side_panel_toggle(HWND owner, SidePanelKind kind, const SidePanelHost& host,

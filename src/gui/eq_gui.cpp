@@ -2991,6 +2991,7 @@ static void toggle_side_panel(HWND hwnd, SidePanelKind kind)
         ShowWindow(hwnd, SW_SHOW);
     side_panel_toggle(hwnd, kind, host, g_theme, g_scale);
     relayout_side_panel(hwnd);
+    side_panel_show();
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
