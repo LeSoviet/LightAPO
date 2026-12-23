@@ -9,7 +9,7 @@
 
 // The equalizer card: the 31 faders of Original, or the curve of Simple and Advanced.
 
-static const int kLeft = 12, kLeftW = 912;
+static const int kLeft = 12;
 static const int kStripH = 74;   // controls under the curve
 static const int kBass = -1;     // the Bass point is not in the list of bands
 static const EqShape kShapes[] = { EqShape::Bell, EqShape::LowShelf, EqShape::HighShelf, EqShape::LowCut, EqShape::HighCut, EqShape::Notch };
@@ -105,7 +105,7 @@ static void original_page(Ui& ui, int l, int t, int w, int h)
             fill_round(ui.dc, l + 42.0f, (float)y, l + w - 4.0f, y + 1.0f, 0, db ? g_theme.grid : g_theme.disp_text2);
         }
     }
-    const double column = count ? 868.0 / count : 0.0;
+    const double column = count ? (w - 42.0) / count : 0.0;
     for (int i = 0; i < count; i++) {
         const EqBand& band = g_cfg.bands[i];
         const int x0 = l + 42 + (int)std::lround(i * column), x1 = l + 42 + (int)std::lround((i + 1) * column);
@@ -292,7 +292,7 @@ struct CurveArea {
 static const std::vector<double>& response(const CurveArea& a)
 {
     static std::vector<double> kept, key;
-    std::vector<double> now = { g_cfg.lowshelf_fc, g_cfg.lowshelf_gain_db };
+    std::vector<double> now = { (double)a.w, g_cfg.lowshelf_fc, g_cfg.lowshelf_gain_db };
     for (const EqPoint& p : eq_points(g_cfg))
         for (double v : { (double)p.shape, p.freq, p.gain, p.q, p.on ? 1.0 : 0.0 })
             now.push_back(v);
@@ -553,19 +553,19 @@ static void curve_page(Ui& ui, int l, int t, int w, int h)
 
 void equalizer(Ui& ui, int y, int height)
 {
-    const int curve_h = height - kStripH;
-    ui.card(kLeft, y, kLeftW, height);
-    if (ui.shows(kLeft, y, kLeft + kLeftW, y + curve_h)) {
+    const int curve_h = height - kStripH, width = main_column_w();
+    ui.card(kLeft, y, width, height);
+    if (ui.shows(kLeft, y, kLeft + width, y + curve_h)) {
         // The display follows the round corners of the card at the top only.
         const int saved = SaveDC(ui.dc);
-        IntersectClipRect(ui.dc, 0, 0, px((float)kClientW), px((float)(y + 1 + curve_h)));
-        fill_panel(ui.dc, kLeft + 1.0f, y + 1.0f, kLeft + kLeftW - 1.0f, y + curve_h + 12.0f,
+        IntersectClipRect(ui.dc, 0, 0, px((float)g_client_w), px((float)(y + 1 + curve_h)));
+        fill_panel(ui.dc, kLeft + 1.0f, y + 1.0f, kLeft + width - 1.0f, y + curve_h + 12.0f,
                    std::max(0.0f, g_theme.radius - 1.0f), g_theme.disp, g_theme.disp2, nullptr, Relief::None);
         RestoreDC(ui.dc, saved);
     }
-    ui.separator(kLeft + 1, y + 1 + curve_h, kLeftW - 2);
+    ui.separator(kLeft + 1, y + 1 + curve_h, width - 2);
     if (g_cfg.mode == EQ_ORIGINAL)
-        original_page(ui, kLeft + 1, y + 1, kLeftW - 2, curve_h);
+        original_page(ui, kLeft + 1, y + 1, width - 2, curve_h);
     else
-        curve_page(ui, kLeft + 1, y + 1, kLeftW - 2, curve_h);
+        curve_page(ui, kLeft + 1, y + 1, width - 2, curve_h);
 }

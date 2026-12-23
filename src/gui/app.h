@@ -10,11 +10,12 @@
 #include "diagnostics_logic.h"
 #include "microphone.h"
 #include "ui_kit.h"
+#include "window_fit.h"
 
 // State and actions of the main window, shared by its pages. They live in eq_gui.cpp.
 
-static const int kClientW = 1120; // logical pixels
-static const int kClientH = 728;
+extern int g_client_w, g_client_h; // size of the page in logical pixels, never under kBaseW and kBaseH
+inline int main_column_w() { return g_client_w - 208; } // the cards at the left of the master
 
 enum Page {
     PAGE_MAIN,

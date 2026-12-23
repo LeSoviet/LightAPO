@@ -23,6 +23,8 @@ Use Hyper-V or VMware with snapshots; repeat for Windows 10 and the latest Windo
 2. **Non-admin user**
    - App runs without elevation.
    - Changing EQ, presets and tray toggles works.
+   - Dragging the borders, maximizing and going back keeps everything in its place. The app opens again with the same size.
+   - With two screens of different scale, moving the window from one to the other keeps the texts sharp.
    - With loud music, turning Preamp up and down until CLIP lights up does not crackle.
    - Close and open the app with changes without Save: they are still there, marked with `*`, and Revert removes them.
    - Settings, Help: Copy copies exactly the text on screen, without the name of the user.

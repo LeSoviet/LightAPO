@@ -1,6 +1,6 @@
 # LightAPO redesign: summary for Daniel
 
-**We would like your opinion.** It is built and it works, in the branches `redesign/01-themes` to `redesign/14-fixes` of a fork, but every part is open to change and nothing has been merged.
+**We would like your opinion.** It is built and it works, in the branches `redesign/01-themes` to `redesign/15-resize` of a fork, but every part is open to change and nothing has been merged.
 
 ## The idea
 

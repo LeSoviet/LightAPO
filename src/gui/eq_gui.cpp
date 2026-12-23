@@ -121,6 +121,10 @@ static bool g_close_to_tray = true;
 static bool g_always_on_top = false;
 static bool g_start_minimized = false;
 static bool g_remember_pos = false;
+static SIZE g_normal_size = {};          // of the page when the window is not maximized, for a screen at 100 %
+static bool g_open_maximized = false;    // the next time it is shown
+static float g_dpi_scale = 1.0f;         // of the screen; g_scale is smaller in a small window
+int g_client_w = kBaseW, g_client_h = kBaseH;
 static std::string g_driver_name;
 static std::string g_driver_version;
 static bool g_save_pending = false;
@@ -852,11 +856,26 @@ static void set_startup_enabled(HWND hwnd, bool enable)
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
-static void save_window_position(HWND hwnd)
+static void save_window_place(HWND hwnd)
 {
-    RECT rc;
-    if (!GetWindowRect(hwnd, &rc))
+    if (g_normal_size.cx > 0) {
+        reg_set_dword(L"WindowW", (DWORD)g_normal_size.cx);
+        reg_set_dword(L"WindowH", (DWORD)g_normal_size.cy);
+    }
+    WINDOWPLACEMENT place = { sizeof(place) };
+    GetWindowPlacement(hwnd, &place);
+    const bool large = g_open_maximized || IsZoomed(hwnd) || (IsIconic(hwnd) && (place.flags & WPF_RESTORETOMAXIMIZED));
+    reg_set_dword(L"WindowMaximized", large ? 1 : 0);
+    if (!g_remember_pos)
         return;
+    RECT rc = place.rcNormalPosition; // measured from the taskbar when it is at the left or at the top
+    if (IsZoomed(hwnd) || IsIconic(hwnd)) {
+        MONITORINFO mi = { sizeof(mi) };
+        GetMonitorInfoA(MonitorFromRect(&rc, MONITOR_DEFAULTTONEAREST), &mi);
+        OffsetRect(&rc, mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top);
+    } else {
+        GetWindowRect(hwnd, &rc);
+    }
     reg_set_dword(L"WindowX", (DWORD)(LONG)rc.left);
     reg_set_dword(L"WindowY", (DWORD)(LONG)rc.top);
 }
@@ -1003,7 +1022,7 @@ void toggle_setting(int setting)
         break;
     case SETTING_REMEMBER_POSITION:
         if (flip(&g_remember_pos, L"RememberWindowPosition"))
-            save_window_position(hwnd);
+            save_window_place(hwnd);
         break;
     case SETTING_UPDATES:
         if (flip(&g_update_auto, L"UpdateCheckEnabled"))
@@ -1652,7 +1671,8 @@ void toggle_mixer()
 
 static void show_window(HWND hwnd)
 {
-    ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+    ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : g_open_maximized ? SW_SHOWMAXIMIZED : SW_SHOW);
+    g_open_maximized = false;
     SetForegroundWindow(hwnd);
 }
 
@@ -1907,28 +1927,89 @@ static UINT window_dpi(HWND hwnd)
     return dpi;
 }
 
-static SIZE window_size(DWORD style, UINT dpi)
+// Size of the window for a page of that size, in real pixels.
+static SIZE window_size(HWND hwnd, int client_w, int client_h)
 {
-    RECT rc = { 0, 0, px((float)kClientW), px((float)kClientH) };
+    const DWORD style = (DWORD)GetWindowLongA(hwnd, GWL_STYLE);
+    RECT rc = { 0, 0, client_w, client_h };
     typedef BOOL (WINAPI *Fn)(LPRECT, DWORD, BOOL, DWORD, UINT);
     Fn fn = reinterpret_cast<Fn>(user32_proc("AdjustWindowRectExForDpi"));
     if (fn)
-        fn(&rc, style, FALSE, 0, dpi);
+        fn(&rc, style, FALSE, 0, window_dpi(hwnd));
     else
         AdjustWindowRect(&rc, style, FALSE);
     return { rc.right - rc.left, rc.bottom - rc.top };
 }
 
-// Use the monitor's DPI, but never make the window larger than the work area.
-static float fit_scale(UINT dpi, const RECT& work)
+static int test_scale() // the tests look at every scale on any screen
 {
-#ifdef LIGHTAPO_TEST_INSTANCE // the tests look at every scale on any screen
-    if (const DWORD percent = reg_get_dword(L"TestScale", 0))
-        return percent / 100.0f;
+#ifdef LIGHTAPO_TEST_INSTANCE
+    return (int)reg_get_dword(L"TestScale", 0);
+#else
+    return 0;
 #endif
-    const float max_w = (float)(work.right - work.left) / (float)(kClientW + 16);
-    const float max_h = (float)(work.bottom - work.top) / (float)(kClientH + 40);
-    return std::min(dpi / 96.0f, std::min(max_w, max_h));
+}
+
+static RECT work_area(HWND hwnd)
+{
+    MONITORINFO mi = { sizeof(mi) };
+    GetMonitorInfoA(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+    return test_scale() ? RECT{ 0, 0, 10000, 10000 } : mi.rcWork;
+}
+
+static void read_dpi(HWND hwnd)
+{
+    g_dpi_scale = test_scale() ? test_scale() / 100.0f : window_dpi(hwnd) / 96.0f;
+}
+
+// "size" is the one of the page for a screen at 100 %. The window is never larger than the screen.
+static SIZE window_for(HWND hwnd, SIZE size)
+{
+    const RECT work = work_area(hwnd);
+    const SIZE s = window_size(hwnd, (int)std::lround(size.cx * g_dpi_scale), (int)std::lround(size.cy * g_dpi_scale));
+    return { std::min(s.cx, work.right - work.left), std::min(s.cy, work.bottom - work.top) };
+}
+
+// After any change of the size of the window or of the scale of the screen.
+static void fit_page(HWND hwnd)
+{
+    RECT rc;
+    if (IsIconic(hwnd) || !GetClientRect(hwnd, &rc) || rc.right <= 0 || rc.bottom <= 0)
+        return;
+    const PageFit fit = fit_page_to(rc.right, rc.bottom, g_dpi_scale);
+    g_client_w = fit.w;
+    g_client_h = fit.h;
+    if (!IsZoomed(hwnd))
+        g_normal_size = { std::lround(rc.right / g_dpi_scale), std::lround(rc.bottom / g_dpi_scale) };
+    if (fit.scale != g_scale) {
+        g_scale = fit.scale;
+        load_fonts();
+    }
+    help_boxes(hwnd);
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+// Opens as large as it was and, when the user wants, in the same place.
+static void place_window(HWND hwnd)
+{
+    const DWORD none = 0xFFFFFFFF, saved_x = reg_get_dword(L"WindowX", none), saved_y = reg_get_dword(L"WindowY", none);
+    const int x = (int)saved_x, y = (int)saved_y;
+    const RECT corner = { x, y, x + 200, y + 40 };
+    const bool same_place = g_remember_pos && saved_x != none && saved_y != none && MonitorFromRect(&corner, MONITOR_DEFAULTTONULL);
+    if (same_place) // first the place, because each screen can have its own scale
+        SetWindowPos(hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    read_dpi(hwnd);
+    const auto saved = [](const wchar_t* name, int base) {
+        const int v = (int)reg_get_dword(name, (DWORD)base);
+        return std::max((int)(base * kSmallest), std::min(v, 10000));
+    };
+    const SIZE size = window_for(hwnd, { saved(L"WindowW", kBaseW), saved(L"WindowH", kBaseH) });
+    MONITORINFO mi = { sizeof(mi) };
+    GetMonitorInfoA(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+    const int l = same_place ? x : mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - size.cx) / 2;
+    const int t = same_place ? y : mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - size.cy) / 2;
+    SetWindowPos(hwnd, nullptr, l, t, size.cx, size.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+    g_open_maximized = reg_get_dword(L"WindowMaximized", 0) != 0;
 }
 
 // ---- The page on screen ----
@@ -1961,7 +2042,7 @@ static std::vector<AccControl> page_list(bool boxes)
         if (!c.hidden && (c.look != Look::Node || c.on) && (c.look != Look::Window || boxes)) // the keyboard moves only the chosen point
             out.push_back(c);
     if (g_status[0]) {
-        const int l = kClientW / 2 - 150, t = kClientH - 50;
+        const int l = g_client_w / 2 - 150, t = g_client_h - 50;
         out.push_back(make_control(Look::Text, "status", g_status, l, t, 300, 32));
     }
     return out;
@@ -1991,9 +2072,9 @@ static void paint_page(HDC dc)
         draw_focus(dc, *focused);
     const Control* tip = g_tip_id && !g_down ? find_control(ui.controls, g_tip_id) : nullptr;
     if (tip && !tip->tip.empty())
-        draw_tip(dc, tip->tip, *tip, kClientW, kClientH);
+        draw_tip(dc, tip->tip, *tip, g_client_w, g_client_h);
     if (g_status[0]) {
-        const int w = text_width(g_status, ui_font(13, true)) + 40, l = (kClientW - w) / 2, t = kClientH - 50;
+        const int w = text_width(g_status, ui_font(13, true)) + 40, l = (g_client_w - w) / 2, t = g_client_h - 50;
         fill_round(dc, (float)l, (float)t, (float)(l + w), t + 32.0f, g_theme.radius ? 16.0f : 0.0f, g_theme.text);
         draw_text(dc, g_status, l, t, w, 32, DT_CENTER | DT_VCENTER | DT_SINGLELINE, ui_font(13, true), g_theme.bg);
     }
@@ -2415,7 +2496,7 @@ static void update_meters(HWND hwnd)
     if (g_page != PAGE_MAIN)
         return;
     if (changed || volume_moved)
-        invalidate_logical(hwnd, 932, 92, kClientW, 566);
+        invalidate_logical(hwnd, g_client_w - 188, 92, g_client_w, g_client_h - 162);
 }
 
 // The audio engine shares the sound only while the spectrum is on screen.
@@ -2424,7 +2505,7 @@ static void update_spectrum(HWND hwnd)
     if (!g_spectrum || g_cfg.mode != EQ_ADVANCED || g_page != PAGE_MAIN || !IsWindowVisible(hwnd) || IsIconic(hwnd))
         spectrum_stop();
     else if (spectrum_update())
-        invalidate_logical(hwnd, 13, 61, 923, recorder_top() - 8 - 75);
+        invalidate_logical(hwnd, 13, 61, 11 + main_column_w(), recorder_top() - 8 - 75);
 }
 
 static void update_recorder(HWND hwnd)
@@ -2452,7 +2533,7 @@ static void update_recorder(HWND hwnd)
         moving = moving || *shown[i] > 0.0f;
     }
     if (g_page == PAGE_MAIN && moving)
-        invalidate_logical(hwnd, 12, recorder_top(), 924, recorder_top() + kRecorderH);
+        invalidate_logical(hwnd, 12, recorder_top(), 12 + main_column_w(), recorder_top() + kRecorderH);
 }
 
 // Hidden or minimized, nothing is drawn: Auto clip and the tray icon only need a slow check.
@@ -2644,6 +2725,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         break;
 
     case WM_SIZE:
+        fit_page(hwnd);
         set_ui_timers(hwnd, wp != SIZE_MINIMIZED && IsWindowVisible(hwnd));
         break;
 
@@ -2737,24 +2819,28 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_DPICHANGED: {
-        const RECT* suggested = reinterpret_cast<const RECT*>(lp);
-        MONITORINFO mi = { sizeof(mi) };
-        GetMonitorInfoA(MonitorFromRect(suggested, MONITOR_DEFAULTTONEAREST), &mi);
-        const UINT dpi = HIWORD(wp);
-        g_scale = fit_scale(dpi, mi.rcWork);
-        load_fonts();
-        help_boxes(hwnd);
-        const SIZE s = window_size((DWORD)GetWindowLongA(hwnd, GWL_STYLE), dpi);
-        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, s.cx, s.cy, SWP_NOZORDER | SWP_NOACTIVATE);
-        InvalidateRect(hwnd, nullptr, FALSE);
+        const RECT& to = *reinterpret_cast<const RECT*>(lp);
+        const SIZE page = g_normal_size;
+        read_dpi(hwnd);
+        SetWindowPos(hwnd, nullptr, to.left, to.top, to.right - to.left, to.bottom - to.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        if (!IsZoomed(hwnd) && page.cx > 0) { // the same page: the size that Windows gives is rounded
+            const SIZE s = window_for(hwnd, page);
+            SetWindowPos(hwnd, nullptr, 0, 0, s.cx, s.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        fit_page(hwnd);
         return 0;
     }
 
-#ifdef LIGHTAPO_TEST_INSTANCE
-    case WM_GETMINMAXINFO: // Windows does not let a window be larger than the screens
-        reinterpret_cast<MINMAXINFO*>(lp)->ptMaxTrackSize = { 10000, 10000 };
-        return 0;
+    case WM_GETMINMAXINFO: {
+        MINMAXINFO& limits = *reinterpret_cast<MINMAXINFO*>(lp);
+        const RECT work = work_area(hwnd);
+        const SIZE least = window_size(hwnd, (int)std::lround(kBaseW * kSmallest * g_dpi_scale), (int)std::lround(kBaseH * kSmallest * g_dpi_scale));
+        limits.ptMinTrackSize = { std::min(least.cx, work.right - work.left), std::min(least.cy, work.bottom - work.top) };
+#ifdef LIGHTAPO_TEST_INSTANCE // Windows does not let a window be larger than the screens
+        limits.ptMaxTrackSize = { 10000, 10000 };
 #endif
+        return 0;
+    }
 
     case WM_KEYDOWN:
         if (wp == VK_ESCAPE && g_page != PAGE_MAIN) {
@@ -2771,6 +2857,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_ENDSESSION:
         // Windows ends the process after this message, without WM_DESTROY.
         if (wp) {
+            save_window_place(hwnd);
             save_pending_change(hwnd);
             recorder_stop();
             mixer_end_solo();
@@ -2780,8 +2867,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_DESTROY:
         acc_shutdown();
-        if (g_remember_pos)
-            save_window_position(hwnd);
+        save_window_place(hwnd);
         remove_tray_icon();
         save_pending_change(hwnd);
         recorder_stop();
@@ -2873,7 +2959,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     if (!RegisterClassA(&wc))
         return 1;
 
-    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME | WS_CLIPCHILDREN;
 
     RECT work;
     if (!SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0)) {
@@ -2892,28 +2978,21 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     if (g_icon_small)
         SendMessageA(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)g_icon_small);
 
-    UINT dpi = window_dpi(hwnd);
-    g_scale = fit_scale(dpi, work);
     load_fonts();
-    SIZE size = window_size(style, dpi);
-    int x = work.left + (work.right - work.left - size.cx) / 2;
-    int y = work.top + (work.bottom - work.top - size.cy) / 2;
-    SetWindowPos(hwnd, nullptr, x, y, size.cx, size.cy, SWP_NOZORDER | SWP_NOACTIVATE);
-    if (g_remember_pos) {
-        DWORD wx = reg_get_dword(L"WindowX", 0xFFFFFFFF);
-        DWORD wy = reg_get_dword(L"WindowY", 0xFFFFFFFF);
-        if (wx != 0xFFFFFFFF && wy != 0xFFFFFFFF)
-            SetWindowPos(hwnd, nullptr, (int)(LONG)wx, (int)(LONG)wy, 0, 0,
-                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    }
+    place_window(hwnd);
+    fit_page(hwnd);
     if (g_always_on_top)
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     apply_title_bar(hwnd);
 
-    ShowWindow(hwnd, start_hidden ? SW_HIDE : show);
-    if (!start_hidden)
+    if (start_hidden) {
+        ShowWindow(hwnd, SW_HIDE);
+    } else {
+        ShowWindow(hwnd, g_open_maximized ? SW_SHOWMAXIMIZED : show);
+        g_open_maximized = false;
         UpdateWindow(hwnd);
+    }
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) { // W, or the text boxes lose letters of other languages

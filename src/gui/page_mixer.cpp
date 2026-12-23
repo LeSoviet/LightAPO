@@ -13,8 +13,7 @@
 
 // The folding mixer under the recorder: one strip for each app and the limiter.
 
-static const int kX = 12, kW = 912;
-static const int kStripW = 124, kStripH = 212, kStrips = 5;
+static const int kX = 12, kStripW = 124, kStripH = 212, kLimiterW = 228;
 static const int kFaderTop = 36, kFaderH = 164; // inside a strip
 static const double kReleaseMin = 10.0;
 
@@ -227,9 +226,19 @@ static void limiter(Ui& ui, int x, int y, int w)
 
 // ---- Panel ----
 
+static int limiter_x()
+{
+    return main_column_w() - kLimiterW;
+}
+
+static int strips_that_fit()
+{
+    return (limiter_x() - 24) / (kStripW + 8);
+}
+
 static int last_first()
 {
-    return std::max(0, (int)sessions().tracks().size() - kStrips);
+    return std::max(0, (int)sessions().tracks().size() - strips_that_fit());
 }
 
 static void scroll(int by)
@@ -240,10 +249,10 @@ static void scroll(int by)
 
 void mixer_panel(Ui& ui, int y, bool open)
 {
-    ui.card(kX, y, kW, open ? kMixerOpenH : kMixerClosedH);
+    ui.card(kX, y, main_column_w(), open ? kMixerOpenH : kMixerClosedH);
     const std::vector<MixerTrack>& tracks = sessions().tracks();
     const int count = (int)tracks.size();
-    Control header = make_button("mixer", "Mixer", kX + 1, y + 1, kW - 2, 34, toggle_mixer, Look::Header);
+    Control header = make_button("mixer", "Mixer", kX + 1, y + 1, main_column_w() - 2, 34, toggle_mixer, Look::Header);
     if (!open)
         header.label2 = format_text(count == 1 ? "%d app" : "%d apps", count) + (g_cfg.limiter_enabled ? ", limiter on" : "");
     header.on = open;
@@ -253,47 +262,49 @@ void mixer_panel(Ui& ui, int y, bool open)
         return;
 
     g_first = std::max(0, std::min(last_first(), g_first));
-    if (count > kStrips) {
-        ui.text(format_text("%d to %d of %d", g_first + 1, g_first + kStrips, count), 520, y + 4, 84, 28, 12, false, g_theme.text2, DT_RIGHT);
-        Control back = make_button("mixer-back", "Previous app", 612, y + 4, 28, 28, [] { scroll(-1); });
+    const int strips = strips_that_fit(), end = limiter_x() - 8;
+    if (count > strips) {
+        ui.text(format_text("%d to %d of %d", g_first + 1, g_first + strips, count), end - 156, y + 4, 84, 28, 12, false, g_theme.text2, DT_RIGHT);
+        Control back = make_button("mixer-back", "Previous app", end - 64, y + 4, 28, 28, [] { scroll(-1); });
         back.label.clear();
         back.icon = Icon::Left;
         back.enabled = g_first > 0;
         ui.put(back);
-        Control next = make_button("mixer-next", "Next app", 648, y + 4, 28, 28, [] { scroll(1); });
+        Control next = make_button("mixer-next", "Next app", end - 28, y + 4, 28, 28, [] { scroll(1); });
         next.label.clear();
         next.icon = Icon::Right;
         next.enabled = g_first < last_first();
         ui.put(next);
     }
     if (!count)
-        ui.text("Apps that play sound appear here", 24, y + 36, 652, kStripH, 13, false, g_theme.text2, DT_CENTER);
-    for (int i = 0; i < kStrips && g_first + i < count; i++)
+        ui.text("Apps that play sound appear here", 24, y + 36, end - 24, kStripH, 13, false, g_theme.text2, DT_CENTER);
+    for (int i = 0; i < strips && g_first + i < count; i++)
         strip(ui, tracks[g_first + i], 24 + i * (kStripW + 8), y + 36);
-    limiter(ui, 684, y + 36, 228);
+    limiter(ui, limiter_x(), y + 36, kLimiterW);
 }
 
 void mixer_update_levels(HWND hwnd, int y)
 {
     sessions().update_levels();
     const std::vector<MixerTrack>& tracks = sessions().tracks();
+    const int strips = strips_that_fit();
     std::vector<int> now;
     const auto redraw = [&](int l, int t, int w, int h) {
         const RECT rc = { px((float)l), px((float)t), px((float)(l + w)), px((float)(t + h)) };
         InvalidateRect(hwnd, &rc, FALSE);
     };
-    for (int i = 0; i < kStrips; i++) {
+    for (int i = 0; i < strips; i++) {
         const bool used = g_first + i < (int)tracks.size();
         now.push_back(used ? level_height(tracks[g_first + i].level_l) : 0);
         now.push_back(used ? level_height(tracks[g_first + i].level_r) : 0);
     }
     now.push_back((int)std::lround(shown_reduction() * 10.0f));
     g_drawn.resize(now.size(), -1);
-    for (int i = 0; i < kStrips; i++)
+    for (int i = 0; i < strips; i++)
         if (now[i * 2] != g_drawn[i * 2] || now[i * 2 + 1] != g_drawn[i * 2 + 1])
             redraw(24 + i * (kStripW + 8) + 36, y + 36 + kFaderTop, 18, kFaderH);
     if (now.back() != g_drawn.back())
-        redraw(684 + 88, y + 36 + 172, 130, 28);
+        redraw(limiter_x() + 88, y + 36 + 172, 130, 28);
     g_drawn = now;
 }
 

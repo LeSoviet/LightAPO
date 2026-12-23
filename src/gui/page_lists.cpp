@@ -14,7 +14,12 @@ static std::vector<PresetHistoryEntry> g_earlier;   // versions of the preset in
 static std::vector<RecordingEntry> g_recordings;
 static ListView g_preset_list, g_earlier_list, g_recording_list;
 
-static const int kTop = 60, kCardH = 656, kPad = 12;
+static const int kTop = 60, kPad = 12;
+
+static int card_h()
+{
+    return g_client_h - kTop - 12;
+}
 
 void refresh_lists()
 {
@@ -86,23 +91,23 @@ void presets_page(Ui& ui)
 {
     page_top(ui, "Presets");
     const bool fixed = g_profile == "Default";
-    Control save = make_button("save", "Save preset", 796, 12, 62, 36, save_preset);
+    Control save = make_button("save", "Save preset", g_client_w - 324, 12, 62, 36, save_preset);
     save.label = "Save";
     save.enabled = g_unsaved;
     save.tip = "Save the changes to this preset";
     ui.put(save);
-    ui.put(make_button("save-as", "Save as", 866, 12, 78, 36, save_preset_as));
-    Control rename = make_button("rename", "Rename", 952, 12, 76, 36, rename_preset);
-    Control remove = make_button("delete", "Delete", 1036, 12, 72, 36, delete_preset);
+    ui.put(make_button("save-as", "Save as", g_client_w - 254, 12, 78, 36, save_preset_as));
+    Control rename = make_button("rename", "Rename", g_client_w - 168, 12, 76, 36, rename_preset);
+    Control remove = make_button("delete", "Delete", g_client_w - 84, 12, 72, 36, delete_preset);
     rename.enabled = remove.enabled = !fixed;
     rename.tip = fixed ? "Default keeps its name" : "Change the name of " + g_profile;
     remove.tip = fixed ? "Default stays" : "Delete " + g_profile;
     ui.put(rename);
     ui.put(remove);
 
-    const int w = 544, pitch = 42;
-    ui.card(12, kTop, w, kCardH);
-    place_list(ui, "preset", &g_preset_list, (int)g_rows.size(), 15, 12, kTop, w, kCardH);
+    const int w = (g_client_w - 32) / 2, h = card_h(), pitch = 42;
+    ui.card(12, kTop, w, h);
+    place_list(ui, "preset", &g_preset_list, (int)g_rows.size(), (h - 26) / pitch, 12, kTop, w, h);
     for (int i = g_preset_list.first; i < std::min(g_preset_list.count, g_preset_list.first + g_preset_list.visible); i++) {
         const PresetListRow& row = g_rows[i];
         const int y = kTop + 13 + (i - g_preset_list.first) * pitch;
@@ -124,10 +129,10 @@ void presets_page(Ui& ui)
         ui.put(c);
     }
 
-    const int x = 564, list_t = kTop + 48;
-    ui.card(x, kTop, w, kCardH);
+    const int x = 20 + w, list_t = kTop + 48;
+    ui.card(x, kTop, w, h);
     ui.text("Earlier versions of " + g_profile, x + 16, kTop + 15, w - 32, 20, 14, true, g_theme.text);
-    place_list(ui, "earlier", &g_earlier_list, (int)g_earlier.size(), 14, x, list_t - 12, w, kCardH - 36);
+    place_list(ui, "earlier", &g_earlier_list, (int)g_earlier.size(), (h - 68) / pitch, x, list_t - 12, w, h - 36);
     if (g_earlier.empty())
         ui.text("None yet. Every time you save changes, the version before them stays here.", x + 16, list_t, w - 32, 20, 13, false, g_theme.text2);
     for (int i = g_earlier_list.first; i < std::min(g_earlier_list.count, g_earlier_list.first + g_earlier_list.visible); i++) {
@@ -177,13 +182,14 @@ static void play_or_stop(const std::wstring& path)
 void recordings_page(Ui& ui)
 {
     page_top(ui, "Recordings");
-    ui.put(make_button("open-folder", "Open folder", 996, 12, 112, 36, open_recordings_folder));
-    ui.card(12, kTop, 1096, kCardH);
+    ui.put(make_button("open-folder", "Open folder", g_client_w - 124, 12, 112, 36, open_recordings_folder));
+    const int w = g_client_w - 24, h = card_h();
+    ui.card(12, kTop, w, h);
     const int pitch = 56, count = (int)g_recordings.size();
-    place_list(ui, "recording", &g_recording_list, count, 11, 12, kTop, 1096, kCardH);
+    place_list(ui, "recording", &g_recording_list, count, (h - 40) / pitch, 12, kTop, w, h);
     if (!count) {
-        ui.text("No recordings yet", 12, kTop + 300, 1096, 20, 14, true, g_theme.text, DT_CENTER);
-        ui.text("What you record on the main page is saved here.", 12, kTop + 324, 1096, 20, 13, false, g_theme.text2, DT_CENTER);
+        ui.text("No recordings yet", 12, kTop + h / 2 - 28, w, 20, 14, true, g_theme.text, DT_CENTER);
+        ui.text("What you record on the main page is saved here.", 12, kTop + h / 2 - 4, w, 20, 13, false, g_theme.text2, DT_CENTER);
         return;
     }
     const std::wstring playing = playing_recording();
@@ -193,11 +199,11 @@ void recordings_page(Ui& ui)
         const RecordingEntry& e = g_recordings[i];
         const int y = kTop + 20 + (i - first) * pitch;
         if (i > first)
-            ui.separator(28, y, 1048);
-        ui.text(e.name, 28, y + 9, 820, 20, 14, false, g_theme.text);
-        ui.text(e.meta, 28, y + 30, 820, 16, 11, false, g_theme.text2);
+            ui.separator(28, y, w - 48);
+        ui.text(e.name, 28, y + 9, w - 276, 20, 14, false, g_theme.text);
+        ui.text(e.meta, 28, y + 30, w - 276, 16, 11, false, g_theme.text2);
         const std::wstring path = e.path;
-        Control copy = make_button("copy-" + std::to_string(i), "Copy " + e.name, 900, y + 10, 80, 36, [path] {
+        Control copy = make_button("copy-" + std::to_string(i), "Copy " + e.name, w - 196, y + 10, 80, 36, [path] {
             set_status(copy_file_to_clipboard(g_main_hwnd, path) ? "Copied. Paste it with Ctrl+V" : "Could not copy the recording");
         });
         copy.label = "Copy";
@@ -208,7 +214,7 @@ void recordings_page(Ui& ui)
     for (int i = first; i < end; i++) { // after all the Copy buttons, so each column is one Tab stop
         const std::wstring path = g_recordings[i].path;
         const bool on = path == playing;
-        Control play = make_button("play-" + std::to_string(i), (on ? "Stop " : "Play ") + g_recordings[i].name, 988, kTop + 30 + (i - first) * pitch, 88, 36,
+        Control play = make_button("play-" + std::to_string(i), (on ? "Stop " : "Play ") + g_recordings[i].name, w - 108, kTop + 30 + (i - first) * pitch, 88, 36,
                                    [path] { play_or_stop(path); }, on ? Look::Main : Look::Button);
         play.label = on ? "Stop" : "Play";
         in_list(&play, "play", &g_recording_list, i, all);

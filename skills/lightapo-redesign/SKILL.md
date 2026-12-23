@@ -9,7 +9,7 @@ Read `AGENTS.md` and `skills\lightapo-engineering\SKILL.md` first. This guide on
 
 ## Before You Start
 
-- The redesign is programmed in the branches `redesign/01-themes` to `redesign/14-fixes`. Each one is on top of the one before it: review and merge them in that order. A fix goes in the branch where the problem started, and then up through the others.
+- The redesign is programmed in the branches `redesign/01-themes` to `redesign/15-resize`. Each one is on top of the one before it: review and merge them in that order. A fix goes in the branch where the problem started, and then up through the others.
 - The app stays an equalizer. No tracks, timeline or projects.
 
 ## Layout

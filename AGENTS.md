@@ -70,7 +70,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 
 ## UI Rules
 
-- All layout is logical at 96 DPI and scaled by `g_scale`; use the helpers and controls of `ui_kit.h`.
+- All layout is logical at 96 DPI and scaled by `g_scale`; use the helpers and controls of `ui_kit.h`. The window changes its size: place things from `g_client_w` and `g_client_h`, never from fixed numbers, and run the UI tests with `--sizes`.
 - Preserve theme colors, hover/pressed states and live-state reads (never cache toggle state without reading system state).
 - Top bar order: preset, Save, Revert, mode selector, Settings, On. On is green when the processing is on and neutral when it is off. Red is only for clipping and recording.
 - Tray icon states: green = EQ on, grayscale = EQ off, red dot overlay = recording (combined states supported).

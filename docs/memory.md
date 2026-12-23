@@ -2,6 +2,13 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - the window changes its size
+
+- Branch `redesign/15-resize`. `src/gui/window_fit.h` decides: with more room the page has more logical pixels (`g_client_w`, `g_client_h`); with less than 1120 x 728 everything gets smaller, down to 80 %. The curve, the meter, the 31 bands, the lists and the report grow, and the mixer shows more apps. Settings keeps its width.
+- The size and the maximized state are always remembered (`WindowW`, `WindowH`, `WindowMaximized`, for a screen at 100 %); the position only with its setting. A position outside of all the screens is ignored.
+- UI tests: `--sizes` runs only the part of the sizes (every page in five sizes, maximize and open again). Dragging the border costs about 8 ms for each step.
+- Not verified: moving the window between two real screens with different scales.
+
 ## 2026-12-22 - no crackle over full scale
 
 - Branch `fix/audio-crackle`, from `main` and also merged into `redesign/14-fixes`. The last volume guard of `LightAPO.cpp` used one gain for each block, so the volume jumped every 10 ms when the sound went over the maximum. Now it goes down in a straight line that ends at the peak and comes back in about 100 ms, without delay. Own code: nothing was taken from pull request 50 of LightSuite, which changes the same lines.

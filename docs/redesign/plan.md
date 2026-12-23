@@ -98,6 +98,7 @@ Algunas etapas se juntaron porque tocaban lo mismo. Cada rama va sobre la anteri
 | `redesign/12-settings` | Orden de Settings y página Appearance, tras la primera prueba |
 | `redesign/13-remember` | La app se abre con lo último usado, guardado o no |
 | `redesign/14-fixes` | Sin chasquidos al pasar del máximo (`fix/audio-crackle`) y el rango de Advanced se recuerda |
+| `redesign/15-resize` | La ventana cambia de tamaño, se maximiza y recuerda cómo quedó |
 
 ## Estimación
 

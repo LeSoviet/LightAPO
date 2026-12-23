@@ -19,7 +19,12 @@
 static const char* const kReportEmail = ""; // without an address there is no Send report button
 
 static const int kX = 224, kW = 884, kL = kX + 16, kR = kX + kW - 16;
-static const RECT kWhat = { kL, 225, kR, 261 }, kPreview = { kL, 336, kR, 652 };
+static const RECT kWhat = { kL, 225, kR, 261 };
+
+static RECT preview_area()
+{
+    return { kL, 336, kR, g_client_h - 76 };
+}
 
 static HWND g_what = nullptr, g_preview = nullptr;
 static HBRUSH g_back = nullptr;
@@ -120,7 +125,7 @@ void help_boxes(HWND hwnd)
         show_report();
     }
     place(g_what, kWhat, ui_font(13), 8);
-    place(g_preview, kPreview, ui_mono_font(12), 8);
+    place(g_preview, preview_area(), ui_mono_font(12), 8);
 }
 
 void help_command(HWND box, int code)
@@ -175,7 +180,7 @@ void help_page(Ui& ui)
     check.enabled = !update_checking();
     ui.put(check);
 
-    ui.card(kX, 164, kW, 552);
+    ui.card(kX, 164, kW, g_client_h - 176);
     ui.text("Report a problem", kL, 179, 300, 20, 14, true, g_theme.text);
     ui.text("What happened", kL, 204, 300, 18, 13, false, g_theme.text);
     text_box(ui, "report-what", "What happened", kWhat, g_what);
@@ -187,13 +192,13 @@ void help_page(Ui& ui)
     log.on = g_with_log;
     ui.put(log);
     ui.text("This is all that is copied. Your user folder is hidden.", kL, 313, 600, 16, 11, false, g_theme.text2);
-    text_box(ui, "report-preview", "Report preview", kPreview, g_preview);
+    text_box(ui, "report-preview", "Report preview", preview_area(), g_preview);
     const bool mail = *kReportEmail != 0;
-    Control copy = make_button("copy-report", "Copy", mail ? kR - 212 : kR - 80, 664, 80, 36, copy_report, mail ? Look::Button : Look::Main);
+    Control copy = make_button("copy-report", "Copy", mail ? kR - 212 : kR - 80, g_client_h - 64, 80, 36, copy_report, mail ? Look::Button : Look::Main);
     copy.tip = "Ready to paste in a GitHub issue";
     ui.put(copy);
     if (mail) {
-        Control send = make_button("send-report", "Send report", kR - 124, 664, 124, 36, send_report, Look::Main);
+        Control send = make_button("send-report", "Send report", kR - 124, g_client_h - 64, 124, 36, send_report, Look::Main);
         send.tip = "Opens your mail app with this text";
         ui.put(send);
     }

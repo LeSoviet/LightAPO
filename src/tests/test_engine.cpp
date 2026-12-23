@@ -26,6 +26,7 @@
 #include "app_version.h"
 #include "ui_theme.h"
 #include "list_logic.h"
+#include "window_fit.h"
 #include "recordings_logic.h"
 
 static const double kTwoPi = 6.28318530717958647692;
@@ -713,6 +714,18 @@ static void run_tray_checks()
           "tray status summary falls back to Default preset", 0.0);
 }
 
+static void run_window_fit_checks()
+{
+    for (float dpi : { 1.0f, 1.25f, 1.5f, 1.75f, 2.0f }) {
+        const int w = (int)std::lround(kBaseW * dpi), h = (int)std::lround(kBaseH * dpi);
+        const PageFit normal = fit_page_to(w, h, dpi), wide = fit_page_to(w * 2, h, dpi), narrow = fit_page_to((int)(w * 0.8f), h, dpi);
+        check(normal.scale == dpi && normal.w == kBaseW && normal.h == kBaseH, "the normal size is the one of the design", dpi);
+        check(wide.scale == dpi && std::abs(wide.w - kBaseW * 2) <= 1 && wide.h == kBaseH, "a wider window has more room", wide.w);
+        check(narrow.scale < dpi * 0.801f && narrow.w == kBaseW && std::lround(narrow.w * narrow.scale) <= w, "a narrow window makes all smaller", narrow.scale);
+        check(narrow.h > kBaseH && std::lround(narrow.h * narrow.scale) <= h, "and uses the height that is left", narrow.h);
+    }
+}
+
 static void run_list_checks()
 {
     ListView v;
@@ -1197,6 +1210,7 @@ int main(int argc, char** argv)
     run_presets_checks();
     run_diagnostics_checks();
     run_tray_checks();
+    run_window_fit_checks();
     run_list_checks();
     run_flat_fallback_checks();
     run_row_hit_checks();

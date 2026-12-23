@@ -2,7 +2,7 @@
 
 LightAPO sigue siendo un ecualizador, con el aspecto y la forma de uso de un programa de producción musical.
 
-**Estado (2026-12-22):** programado en las ramas `redesign/01-themes` a `redesign/14-fixes`. Se está probando instalado y falta que Daniel lo revise.
+**Estado (2026-12-22):** programado en las ramas `redesign/01-themes` a `redesign/15-resize`. Se está probando instalado y falta que Daniel lo revise.
 
 | Documento | Contenido |
 |---|---|

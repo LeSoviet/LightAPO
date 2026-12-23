@@ -28,6 +28,7 @@ static class Program
     static IntPtr hwnd;
     static AutomationElement window = null!;
     static Rectangle area; // of the page, on the screen
+    static string configOpen = ""; // config.txt of the copy that is open
 
     static void Check(bool ok, string name)
     {
@@ -202,16 +203,23 @@ static class Program
             string self = $"\"{Environment.ProcessPath}\" ";
             if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet")
                 self += $"\"{typeof(Program).Assembly.Location}\" ";
-            return Native.RunOnHiddenDesktop(self + $"\"{root}\" --visible" + (args.Contains("--tour") ? " --tour" : "") + (args.Contains("--readme") ? " --readme" : ""));
+            return Native.RunOnHiddenDesktop(self + $"\"{root}\" --visible" + (args.Contains("--tour") ? " --tour" : "") + (args.Contains("--readme") ? " --readme" : "") + (args.Contains("--sizes") ? " --sizes" : ""));
         }
         if (args.Contains("--readme"))
         {
             Session(root, 0, 100, (_, config, _) => Pictures(config, Path.Combine(root, "docs", "screenshots")));
             return failures;
         }
+        if (args.Contains("--sizes"))
+        {
+            Session(root, 1, 100, (app, _, automation) => Sizes(root, app, automation));
+            Console.WriteLine(failures == 0 ? "UI_TESTS_OK" : $"{failures} UI test(s) failed");
+            return failures;
+        }
         bool tour = args.Contains("--tour");
         Session(root, 0, 100, (app, config, automation) => Run(app, config, automation, tour));
         Session(root, 0, 100, (app, config, automation) => Reopen(root, app, config, automation));
+        Session(root, 1, 100, (app, _, automation) => Sizes(root, app, automation));
         Session(root, 1, 125, (_, _, _) => Look("125", 1));
         Session(root, 2, 150, (_, _, _) => Look("150", 2));
         Session(root, 3, 200, (_, _, _) => Look("200", 3));
@@ -271,6 +279,107 @@ static class Program
             });
             Check(State("eq") == ToggleState.Off && Find("preset").Name == "Preset: Rock" && Value("band-20") == 3 && !Unsaved(),
                   "a flat file left by an older version while it was off does not replace the preset");
+        }
+        finally
+        {
+            if (!app.HasExited)
+                app.Kill();
+            app.WaitForExit();
+        }
+    }
+
+    // Every page has to fit in every size of the window.
+    static void Sizes(string root, Process first, UIA3Automation automation)
+    {
+        int Height(string id) => Find(id).BoundingRectangle.Height;
+        int Apps() => Controls().Count(c => c.AutomationId.EndsWith("-volume") && c.AutomationId.StartsWith("app-"));
+        void Mode(string mode)
+        {
+            Find("mode-" + mode).Patterns.Toggle.Pattern.Toggle();
+            Until(() => State("mode-" + mode) == ToggleState.On);
+        }
+        Check(area.Width == 1120 && area.Height == 728, $"it opens at the normal size {area.Width}x{area.Height}");
+        Mode("advanced");
+        int curve = Height("curve"), meter = Height("meter");
+        Process app = first;
+        foreach (var (w, h) in new[] { (1700, 1000), (1300, 728), (1120, 1100), (1000, 900), (500, 300) })
+        {
+            Resize(w, h);
+            string size = $"{area.Width}x{area.Height}", problems = "";
+            Check(w > 500 ? size == $"{w}x{h}" : size == "896x582", $"the window takes the size {size}");
+            void Add(string page)
+            {
+                string found = Problems();
+                if (found != "")
+                    problems += $" {page}: {found}";
+                Shot(Path.Combine(shots, $"size{w}-{page}.png")).Dispose();
+            }
+            foreach (string mode in new[] { "original", "simple", "advanced" })
+            {
+                Mode(mode);
+                Add(mode);
+            }
+            if (h == 1000)
+                Check(Height("curve") == curve + 272 && Height("meter") == meter + 272, "the curve and the meter use the extra height");
+            string hover = w is 1700 or 500 ? WrongHover() : "";
+            Find("mixer").Patterns.Toggle.Pattern.Toggle();
+            Until(() => window.FindFirstChild("limiter") != null);
+            Add("mixer");
+            int apps = Apps(), fit = Math.Min(7, (Math.Max(1120, w) - 460) / 132);
+            Check(apps == fit && window.FindFirstChild("mixer-next") != null == fit < 7, $"the mixer shows {apps} apps in {size}");
+            Find("mixer").Patterns.Toggle.Pattern.Toggle();
+            Until(() => window.FindFirstChild("limiter") == null);
+            Find("recordings").Patterns.Invoke.Pattern.Invoke();
+            OnPage("Recordings");
+            Add("recordings");
+            Find("back").Patterns.Invoke.Pattern.Invoke();
+            Until(() => window.FindFirstChild("settings") != null);
+            foreach (string page in Pages)
+            {
+                OpenPage(page);
+                Add(page);
+            }
+            Find("back").Patterns.Invoke.Pattern.Invoke();
+            Until(() => window.FindFirstChild("settings") != null);
+            Check(problems == "", $"every page fits in {size}{problems}");
+            if (w is 1700 or 500)
+                Check(hover == "", $"the mouse lights up only the control under it in {size} {hover}");
+        }
+
+        void Again()
+        {
+            Native.PostMessage(hwnd, 0x111, 2002, 0);
+            app.WaitForExit(5000);
+            app = Native.Start(Path.Combine(root, "build", "LightAPOTest.exe"), Path.GetDirectoryName(Path.GetDirectoryName(configOpen))!);
+            hwnd = IntPtr.Zero;
+            Until(() => (hwnd = Native.FindWindow("LightAPOTestWindow", null)) != IntPtr.Zero);
+            window = automation.FromHandle(hwnd);
+            Until(() => window.FindFirstChild("preamp") != null);
+            Measure();
+        }
+        foreach (var (from, to) in new[] { (1150, 1750), (1100, 900) }) // more room, and everything smaller
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i <= 50; i++)
+            {
+                Resize(from + (to - from) * i / 50, 800);
+                Native.UpdateWindow(hwnd);
+            }
+            Console.WriteLine($"     dragging the border from {from} to {to}: {clock.ElapsedMilliseconds / 51.0:F1} ms for each step");
+        }
+        try
+        {
+            Resize(1333, 877);
+            Again();
+            Check(area.Width == 1333 && area.Height == 877, $"it opens with the last size {area.Width}x{area.Height}");
+            Native.SendMessage(hwnd, 0x112, 0xF030, 0);
+            Measure();
+            Check(Native.IsZoomed(hwnd) && Problems() == "", $"it can be maximized {area.Width}x{area.Height}");
+            Again();
+            Check(Until(() => Native.IsZoomed(hwnd)), "it opens maximized if it was");
+            Native.SendMessage(hwnd, 0x112, 0xF120, 0);
+            Measure();
+            Check(!Native.IsZoomed(hwnd) && area.Width == 1333 && area.Height == 877, $"and goes back to its size {area.Width}x{area.Height}");
         }
         finally
         {
@@ -355,12 +464,29 @@ static class Program
         });
     }
 
+    static void Measure()
+    {
+        Native.GetClientRect(hwnd, out var client);
+        Native.Point corner = default;
+        Native.ClientToScreen(hwnd, ref corner);
+        area = new Rectangle(corner.X, corner.Y, client.Right, client.Bottom);
+    }
+
+    // Asks for a page of that size, as a drag of the corner does.
+    static void Resize(int w, int h)
+    {
+        Native.GetWindowRect(hwnd, out var outer);
+        Native.SetWindowPos(hwnd, 0, 0, 0, outer.Right - outer.Left - area.Width + w, outer.Bottom - outer.Top - area.Height + h, 0x16);
+        Measure();
+    }
+
     static void Open(string root, int card, int scale, Action<Process, string> run)
     {
         string data = Path.Combine(Path.GetTempPath(), "LightAPOTest-" + Guid.NewGuid().ToString("N"));
         string config = Path.Combine(data, "LightAPO", "config.txt");
         string profiles = Path.Combine(data, "LightAPO", "profiles");
         Directory.CreateDirectory(profiles);
+        configOpen = config;
         File.Copy(Path.Combine(root, "resources", "default_config.txt"), config);
         foreach (string file in Directory.GetFiles(Path.Combine(root, "resources", "profiles"), "*.txt"))
             File.Copy(file, Path.Combine(profiles, Path.GetFileName(file)));
@@ -378,10 +504,7 @@ static class Program
             hwnd = IntPtr.Zero;
             Until(() => (hwnd = Native.FindWindow("LightAPOTestWindow", null)) != IntPtr.Zero);
             Check(hwnd != IntPtr.Zero, $"the app opens at {scale}%");
-            Native.GetClientRect(hwnd, out var client);
-            Native.Point corner = default;
-            Native.ClientToScreen(hwnd, ref corner);
-            area = new Rectangle(corner.X, corner.Y, client.Right, client.Bottom);
+            Measure();
             run(app, config);
         }
         catch (Exception e)
@@ -513,6 +636,8 @@ static class Program
                 Mouse(0x202, 150 + i * 130, 200 + i % 2 * 80);
             }
             Measure("Advanced, spectrum");
+            Resize(1900, 1000);
+            Measure("the same in 1900x1000");
         }
         Native.SendMessage(hwnd, 0x10, 0, 0);
         Measure("in the tray");
@@ -1126,6 +1251,8 @@ static class Native
     public static bool OnScreen(Rectangle r) => new Rectangle(0, 0, GetSystemMetrics(0), GetSystemMetrics(1)).Contains(r);
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     public static nint Pack(int x, int y) => (y << 16) | (x & 0xFFFF);
 
