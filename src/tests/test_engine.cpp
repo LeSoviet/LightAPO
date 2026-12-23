@@ -946,7 +946,7 @@ static void run_diagnostics_checks()
     check(report.find("EQ: enabled | preamp=-2.50 dB | low shelf=3.00 dB @ 80 Hz | bands=31\n") !=
                   std::string::npos &&
               report.find("Limiter: on | ceiling=-1 dB | release=auto\n") != std::string::npos &&
-              report.find("Normalizer: on | target=-3.0 dB | boost=+8.0 dB | "
+              report.find("DSP: on | target=-3.0 dB | boost=+8.0 dB | "
                           "cut=-18.0 dB | response=1000 ms\n") != std::string::npos &&
               report.find("Profile: Default | profiles available: 3\n") != std::string::npos,
           "diagnostics report renders EQ, limiter, normalizer and profile settings", 0.0);
@@ -1109,7 +1109,7 @@ static void run_tray_checks()
     check(cmd.action == TRAY_CMD_NONE, "tray command rejects unknown id", 0.0);
     check(strcmp(tray_menu_item_state(TRAY_CMD_SHOW, flags, 0).label, "Open LightAPO") == 0 &&
           strcmp(tray_menu_item_state(TRAY_CMD_MIXER, flags, 0).label, "Mixer...") == 0 &&
-          strcmp(tray_menu_item_state(TRAY_CMD_NORMALIZER, flags, 0).label, "Normalizer...") == 0 &&
+          strcmp(tray_menu_item_state(TRAY_CMD_NORMALIZER, flags, 0).label, "DSP...") == 0 &&
           strcmp(tray_menu_item_state(TRAY_CMD_SETTINGS, flags, 0).label, "More...") == 0 &&
           strcmp(tray_menu_item_state(TRAY_CMD_QUIT, flags, 0).label, "Quit") == 0,
           "tray menu static labels", 0.0);

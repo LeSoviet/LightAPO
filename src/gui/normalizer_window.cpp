@@ -402,7 +402,7 @@ static void paint_background(HDC dc, const RECT& client)
     // Header card, same pattern as the main window.
     box(dc, (float)kHeaderX, (float)kHeaderY, (float)(kHeaderX + kHeaderW),
         (float)(kHeaderY + kHeaderH), 8, t.card, &t.card_border);
-    text(dc, L"Normalizer", kHeaderX + 16, kHeaderY, 130, kHeaderH, DT_LEFT,
+    text(dc, L"DSP", kHeaderX + 16, kHeaderY, 130, kHeaderH, DT_LEFT,
          g_win.title_font, t.text);
     text(dc, L"Keeps output loudness steady.", kHeaderX + 148, kHeaderY,
          kProfileL - (kHeaderX + 148) - 12, kHeaderH, DT_RIGHT, g_win.small_font, t.text2);
@@ -418,7 +418,7 @@ static void paint_background(HDC dc, const RECT& client)
     const bool on = g_settings.enabled;
     box(dc, (float)(kCardX + 12), (float)(kCardY + 14), (float)(kCardX + 16),
         (float)(kCardY + 28), 2, on ? t.green : t.track);
-    text(dc, L"Normalizer", kCardX + 24, kCardY + 8, 200, 24, DT_LEFT, g_win.section_font,
+    text(dc, L"DSP", kCardX + 24, kCardY + 8, 200, 24, DT_LEFT, g_win.section_font,
          t.text);
     text(dc, L"Loudness leveling; 0 dB = -18 LUFS (ReplayGain).",
          kCardX + 24, kCardY + 34, 700, 18, DT_LEFT, g_win.small_font, t.text2);
@@ -994,7 +994,7 @@ void normalizer_open(const NormalizerHost& host, const Theme& theme)
     AdjustWindowRectExForDpi(&frame, style, FALSE, 0, dpi);
     const int w = frame.right - frame.left, h = frame.bottom - frame.top;
     // Not owned by the main window, so it stays available when that one is in the tray.
-    g_win.hwnd = CreateWindowExW(0, L"LightAPONormalizer", L"LightAPO - Normalizer", style,
+    g_win.hwnd = CreateWindowExW(0, L"LightAPONormalizer", L"LightAPO - DSP", style,
                                  mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - w) / 2,
                                  mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - h) / 2,
                                  w, h, nullptr, nullptr, inst, nullptr);

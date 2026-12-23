@@ -49,6 +49,8 @@ struct PresetsHost {
 };
 
 void presets_set_host(const PresetsHost& host);
+const PresetsHost& presets_host();
+const std::vector<char>& presets_user_flags();
 
 // Profile and history helpers.
 bool profile_path_for(const std::string& name, wchar_t* out);

@@ -22,6 +22,16 @@ void presets_set_host(const PresetsHost& host)
     g_host = &stored;
 }
 
+const PresetsHost& presets_host()
+{
+    return *g_host;
+}
+
+const std::vector<char>& presets_user_flags()
+{
+    return g_profile_user_flags;
+}
+
 bool profile_path_for(const std::string& name, wchar_t* out)
 {
     std::wstring wname = g_host->utf8_to_wide(name);

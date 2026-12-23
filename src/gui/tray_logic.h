@@ -223,7 +223,7 @@ inline TrayMenuItemState tray_menu_item_state(TrayCommandAction action, const Tr
         item.label = "Mixer...";
         break;
     case TRAY_CMD_NORMALIZER:
-        item.label = "Normalizer...";
+        item.label = "DSP...";
         break;
     case TRAY_CMD_SETTINGS:
         item.label = "More...";

@@ -135,7 +135,7 @@ std::string build_diagnostics_report_text(const DiagnosticsSnapshot& s)
         snprintf(rel_buf, sizeof(rel_buf), "%.0f ms", s.limiter_release_ms);
     append_line(out, "Limiter: %s | ceiling=%.0f dB | release=%s",
                 s.limiter_enabled ? "on" : "off", s.limiter_ceiling_db, rel_buf);
-    append_line(out, "Normalizer: %s | target=%.1f dB | boost=+%.1f dB | cut=-%.1f dB | response=%.0f ms",
+    append_line(out, "DSP: %s | target=%.1f dB | boost=+%.1f dB | cut=-%.1f dB | response=%.0f ms",
                 s.normalizer_enabled ? "on" : "off", s.normalizer_target_db,
                 s.normalizer_max_boost_db, s.normalizer_max_cut_db,
                 s.normalizer_response_ms);

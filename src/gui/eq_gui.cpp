@@ -28,6 +28,9 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "audio_recorder.h"
 #include "mixer_window.h"
 #include "normalizer_window.h"
+#include "side_panel.h"
+#include "right_panel.h"
+#include "ui_debug.h"
 #include "app_version.h"
 #include "preset_utils.h"
 #include "presets_logic.h"
@@ -707,6 +710,9 @@ static void reset_page_interaction()
 
 static int px(float v);
 static int logical_x(int physical);
+static void create_gdi_objects();
+static void destroy_gdi_objects();
+static void relayout_side_panel(HWND hwnd);
 static void fill_round(HDC dc, float l, float t, float r, float b, float radius, COLORREF fill,
                        const COLORREF* border);
 static void draw_text(HDC dc, const std::string& text, int x, int y, int w, int h, UINT flags,
@@ -720,6 +726,8 @@ static COLORREF shade_color(COLORREF c, float f);
 static bool write_engine_config();
 static void open_mixer(HWND hwnd);
 static void open_normalizer(HWND hwnd);
+static void open_presets_side(HWND hwnd);
+static void open_recordings_side(HWND hwnd);
 static RecordingsHost recordings_host();
 static void maybe_auto_update_check(HWND hwnd);
 static void log_line(const char* fmt, ...);
@@ -2529,7 +2537,7 @@ static RecordingsHost recordings_host()
 
 static void tray_open_recordings(HWND hwnd)
 {
-    open_recordings_window(hwnd, recordings_host());
+    open_recordings_side(hwnd);
 }
 
 static void tray_open_settings(HWND hwnd)
@@ -2603,7 +2611,7 @@ static void present_tray_menu(HWND hwnd)
     host.set_limiter_enabled = tray_set_limiter_enabled;
     host.set_limiter_ceiling = tray_set_limiter_ceiling;
     host.set_limiter_release = tray_set_limiter_release;
-    host.open_presets = open_presets_window;
+    host.open_presets = open_presets_side;
     host.open_mixer = open_mixer;
     host.open_normalizer = open_normalizer;
     host.open_settings = tray_open_settings;
@@ -2708,13 +2716,15 @@ static int px(float v)
 
 static void invalidate_logical(HWND hwnd, int l, int t, int r, int b)
 {
-    RECT rc = { px((float)l), px((float)t), px((float)r), px((float)b) };
+    const int ox = px((float)side_panel_width());
+    RECT rc = { ox + px((float)l), px((float)t), ox + px((float)r), px((float)b) };
     InvalidateRect(hwnd, &rc, FALSE);
 }
 
 static void invalidate_meter(HWND hwnd)
 {
-    RECT r = { 0, px((float)kMeterCardY - 4), px((float)kClientW),
+    const int ox = px((float)side_panel_width());
+    RECT r = { ox, px((float)kMeterCardY - 4), ox + px((float)kClientW),
                px((float)(kMeterCardY + kMeterCardH + 4)) };
     InvalidateRect(hwnd, &r, FALSE);
 }
@@ -2865,12 +2875,16 @@ static void draw_settings_button(HDC dc)
 
 static void draw_mixer_button(HDC dc)
 {
-    COLORREF fill = g_mixer_pressed && g_mixer_hover ? g_theme.control_pressed
+    const bool active = side_panel_kind() == SIDE_PANEL_MIXER;
+    COLORREF fill = active ? g_theme.accent
+                    : g_mixer_pressed && g_mixer_hover ? g_theme.control_pressed
                     : g_mixer_hover ? g_theme.control_hover : g_theme.control;
+    COLORREF border = active ? shade_color(g_theme.accent, 0.78f) : g_theme.control_border;
     fill_round(dc, (float)kMixerL, (float)kMixerT, (float)kMixerR, (float)kMixerB, 4,
-               fill, &g_theme.control_border);
+               fill, &border);
     draw_text(dc, "Mixer", kMixerL, kMixerT, kMixerR - kMixerL, kMixerB - kMixerT,
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_font,
+              active ? g_theme.on_accent : g_theme.text);
 }
 
 static const LightEqMeterShared* mixer_meter()
@@ -2899,39 +2913,18 @@ static bool mixer_set_limiter(const MixerLimiter& l)
     return write_engine_config();
 }
 
-static void open_mixer(HWND hwnd)
-{
-    MixerHost host;
-    host.owner = hwnd;
-    host.icon_big = g_icon_big;
-    host.icon_small = g_icon_small;
-    host.meter = mixer_meter;
-    host.get_limiter = mixer_get_limiter;
-    host.set_limiter = mixer_set_limiter;
-    host.get_log_volume = []() -> bool { return g_log_volume; };
-    host.set_log_volume = [](bool enabled) -> bool {
-        g_log_volume = enabled;
-        reg_set_dword(L"LogarithmicVolume", enabled ? 1 : 0);
-        return true;
-    };
-    host.profile = []() -> const std::string* { return &g_profile; };
-    host.unsaved = []() -> bool { return g_unsaved; };
-    host.open_presets = open_presets_window;
-    host.save_prompt = [](HWND owner) { action_save_prompt(owner); };
-    host.reload_profile = [](HWND owner) { select_profile(owner, g_profile); };
-    host.style_title_bar = apply_title_bar;
-    mixer_open(host, g_theme);
-}
-
 static void draw_normalizer_button(HDC dc)
 {
-    COLORREF fill = g_normalizer_pressed && g_normalizer_hover ? g_theme.control_pressed
+    const bool active = side_panel_kind() == SIDE_PANEL_DSP;
+    COLORREF fill = active ? g_theme.accent
+                    : g_normalizer_pressed && g_normalizer_hover ? g_theme.control_pressed
                     : g_normalizer_hover ? g_theme.control_hover : g_theme.control;
+    COLORREF border = active ? shade_color(g_theme.accent, 0.78f) : g_theme.control_border;
     fill_round(dc, (float)kNormalizerL, (float)kNormalizerT, (float)kNormalizerR,
-               (float)kNormalizerB, 4, fill, &g_theme.control_border);
-    draw_text(dc, "Normalizer", kNormalizerL, kNormalizerT, kNormalizerR - kNormalizerL,
+               (float)kNormalizerB, 4, fill, &border);
+    draw_text(dc, "DSP", kNormalizerL, kNormalizerT, kNormalizerR - kNormalizerL,
               kNormalizerB - kNormalizerT, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-              g_font, g_theme.text);
+              g_font, active ? g_theme.on_accent : g_theme.text);
 }
 
 static NormalizerSettings normalizer_get_settings()
@@ -2957,22 +2950,78 @@ static bool normalizer_set_settings(const NormalizerSettings& s)
     return write_engine_config();
 }
 
+static void toggle_side_panel(HWND hwnd, SidePanelKind kind)
+{
+    SidePanelHost host;
+    host.mixer.owner = hwnd;
+    host.mixer.icon_big = g_icon_big;
+    host.mixer.icon_small = g_icon_small;
+    host.mixer.meter = mixer_meter;
+    host.mixer.get_limiter = mixer_get_limiter;
+    host.mixer.set_limiter = mixer_set_limiter;
+    host.mixer.get_log_volume = []() -> bool { return g_log_volume; };
+    host.mixer.set_log_volume = [](bool enabled) -> bool {
+        g_log_volume = enabled;
+        reg_set_dword(L"LogarithmicVolume", enabled ? 1 : 0);
+        return true;
+    };
+    host.mixer.profile = []() -> const std::string* { return &g_profile; };
+    host.mixer.unsaved = []() -> bool { return g_unsaved; };
+    host.mixer.open_presets = open_presets_side;
+    host.mixer.save_prompt = [](HWND owner) { action_save_prompt(owner); };
+    host.mixer.reload_profile = [](HWND owner) { select_profile(owner, g_profile); };
+    host.mixer.style_title_bar = apply_title_bar;
+
+    host.dsp.owner = hwnd;
+    host.dsp.icon_big = g_icon_big;
+    host.dsp.icon_small = g_icon_small;
+    host.dsp.meter = mixer_meter;
+    host.dsp.get_settings = normalizer_get_settings;
+    host.dsp.set_settings = normalizer_set_settings;
+    host.dsp.profile = []() -> const std::string* { return &g_profile; };
+    host.dsp.unsaved = []() -> bool { return g_unsaved; };
+    host.dsp.open_presets = open_presets_side;
+    host.dsp.save_prompt = [](HWND owner) { action_save_prompt(owner); };
+    host.dsp.reload_profile = [](HWND owner) { select_profile(owner, g_profile); };
+    host.dsp.style_title_bar = apply_title_bar;
+
+    if (!IsWindowVisible(hwnd))
+        ShowWindow(hwnd, SW_SHOW);
+    side_panel_toggle(hwnd, kind, host, g_theme, g_scale);
+    relayout_side_panel(hwnd);
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void open_mixer(HWND hwnd)
+{
+    toggle_side_panel(hwnd, SIDE_PANEL_MIXER);
+}
+
 static void open_normalizer(HWND hwnd)
 {
-    NormalizerHost host;
-    host.owner = hwnd;
-    host.icon_big = g_icon_big;
-    host.icon_small = g_icon_small;
-    host.meter = mixer_meter;
-    host.get_settings = normalizer_get_settings;
-    host.set_settings = normalizer_set_settings;
-    host.profile = []() -> const std::string* { return &g_profile; };
-    host.unsaved = []() -> bool { return g_unsaved; };
-    host.open_presets = open_presets_window;
-    host.save_prompt = [](HWND owner) { action_save_prompt(owner); };
-    host.reload_profile = [](HWND owner) { select_profile(owner, g_profile); };
-    host.style_title_bar = apply_title_bar;
-    normalizer_open(host, g_theme);
+    toggle_side_panel(hwnd, SIDE_PANEL_DSP);
+}
+
+static void toggle_right_panel(HWND hwnd, RightPanelKind kind)
+{
+    RightPanelHost host;
+    host.presets = presets_host();
+    host.recordings = recordings_host();
+    if (!IsWindowVisible(hwnd))
+        ShowWindow(hwnd, SW_SHOW);
+    right_panel_toggle(hwnd, kind, host, g_theme, g_scale);
+    relayout_side_panel(hwnd);
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void open_presets_side(HWND hwnd)
+{
+    toggle_right_panel(hwnd, RIGHT_PANEL_PRESETS);
+}
+
+static void open_recordings_side(HWND hwnd)
+{
+    toggle_right_panel(hwnd, RIGHT_PANEL_RECORDINGS);
 }
 
 static void draw_bypass_button(HDC dc)
@@ -3008,20 +3057,35 @@ static void draw_bypass_button(HDC dc)
     g.DrawLine(&pen, cx, cy - r - 1.5f, cx, cy - 0.5f);
 }
 
+static void draw_side_toggle_button(HDC dc, int l, int t, int r, int b, const char* label,
+                                    bool active, bool hover, bool pressed)
+{
+    COLORREF fill = active ? g_theme.accent
+                    : pressed && hover ? g_theme.control_pressed
+                    : hover ? g_theme.control_hover : g_theme.control;
+    COLORREF border = active ? shade_color(g_theme.accent, 0.78f) : g_theme.control_border;
+    fill_round(dc, (float)l, (float)t, (float)r, (float)b, 4, fill, &border);
+    draw_text(dc, label, l, t, r - l, b - t, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+              g_font, active ? g_theme.on_accent : g_theme.text);
+}
+
 static void draw_profile_button(HDC dc)
 {
-    COLORREF fill = g_profile_pressed && g_profile_hover ? g_theme.control_pressed
+    const bool active = right_panel_kind() == RIGHT_PANEL_PRESETS;
+    COLORREF fill = active ? g_theme.accent
+                    : g_profile_pressed && g_profile_hover ? g_theme.control_pressed
                     : g_profile_hover ? g_theme.control_hover : g_theme.control;
+    COLORREF border = active ? shade_color(g_theme.accent, 0.78f) : g_theme.control_border;
     fill_round(dc, (float)kProfileL, (float)kProfileT, (float)kProfileR, (float)kProfileB, 4,
-               fill, &g_theme.control_border);
+               fill, &border);
     std::string label = g_profile + (g_unsaved ? " *" : "");
     draw_text(dc, label, kProfileL + 10, kProfileT, kProfileR - kProfileL - 34,
               kProfileB - kProfileT, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-              g_font, g_theme.text);
+              g_font, active ? g_theme.on_accent : g_theme.text);
 
     int cx = px((float)(kProfileR - 16));
     int cy = px((float)((kProfileT + kProfileB) / 2));
-    HPEN pen = CreatePen(PS_SOLID, 1, g_theme.text2);
+    HPEN pen = CreatePen(PS_SOLID, 1, active ? g_theme.on_accent : g_theme.text2);
     HPEN old = (HPEN)SelectObject(dc, pen);
     MoveToEx(dc, cx - px(4), cy - px(2), nullptr);
     LineTo(dc, cx, cy + px(2));
@@ -3878,8 +3942,13 @@ static void paint_recorder_module(HDC dc)
 
     draw_plain_button(dc, kRecSettingsL, kRecSettingsT, kRecSettingsR, kRecSettingsB, "Source",
                       g_rec_hover == REC_CTL_SETTINGS, g_rec_pressed == REC_CTL_SETTINGS, recording);
-    draw_plain_button(dc, kRecListBtnL, kRecListBtnT, kRecListBtnR, kRecListBtnB, "Recordings",
-                      g_rec_hover == REC_CTL_LIST, g_rec_pressed == REC_CTL_LIST, false);
+    if (right_panel_kind() == RIGHT_PANEL_RECORDINGS) {
+        draw_side_toggle_button(dc, kRecListBtnL, kRecListBtnT, kRecListBtnR, kRecListBtnB,
+                                "Recordings", true, false, false);
+    } else {
+        draw_plain_button(dc, kRecListBtnL, kRecListBtnT, kRecListBtnR, kRecListBtnB, "Recordings",
+                          g_rec_hover == REC_CTL_LIST, g_rec_pressed == REC_CTL_LIST, false);
+    }
 
     draw_action_button(dc, kRecButtonL, kRecButtonT, kRecButtonR, kRecButtonB,
                        recording ? "Stop" : "Record",
@@ -4092,9 +4161,9 @@ static UINT window_dpi(HWND hwnd)
     return dpi;
 }
 
-static SIZE window_size_for_client(DWORD style, UINT dpi, int client_h)
+static SIZE window_size_for_client(DWORD style, UINT dpi, int client_w, int client_h)
 {
-    RECT rc = { 0, 0, px((float)kClientW), px((float)client_h) };
+    RECT rc = { 0, 0, px((float)client_w), px((float)client_h) };
     typedef BOOL (WINAPI *Fn)(LPRECT, DWORD, BOOL, DWORD, UINT);
     Fn fn = reinterpret_cast<Fn>(user32_proc("AdjustWindowRectExForDpi"));
     if (fn)
@@ -4103,6 +4172,59 @@ static SIZE window_size_for_client(DWORD style, UINT dpi, int client_h)
         AdjustWindowRect(&rc, style, FALSE);
     SIZE s = { rc.right - rc.left, rc.bottom - rc.top };
     return s;
+}
+
+// Physical origin of the main content block inside the client area. The content
+// stays centered on the monitor, so left/right panels get the remaining space.
+static POINT g_content_origin = { 0, 0 };
+
+// Position the left/right panels at the client edges and center the content block.
+static void layout_panels(HWND hwnd)
+{
+    RECT client;
+    GetClientRect(hwnd, &client);
+    const int side_px = px((float)side_panel_width());
+    const int right_px = px((float)right_panel_width());
+    const int cw = px((float)kClientW);
+    const int ch = px((float)kClientH);
+    g_content_origin.x = side_px + (std::max)(0, (int)((client.right - side_px - right_px - cw) / 2));
+    g_content_origin.y = (std::max)(0, (int)((client.bottom - ch) / 2));
+    side_panel_set_bounds(0, 0, side_px, client.bottom);
+    right_panel_set_bounds(client.right - right_px, 0, right_px, client.bottom);
+}
+
+static void relayout_side_panel(HWND hwnd)
+{
+    const int side = side_panel_width();
+    const int right = right_panel_width();
+    MONITORINFO mi = { sizeof(mi) };
+    GetMonitorInfoA(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+    const UINT dpi = window_dpi(hwnd);
+    // Scale that fits the whole layout (content + both panels) in the work area,
+    // so opening panels never pushes part of the window off screen.
+    float target = dpi / 96.0f;
+    const float max_w = (float)(mi.rcWork.right - mi.rcWork.left) /
+                        (float)(kClientW + side + right + 16);
+    const float max_h = (float)(mi.rcWork.bottom - mi.rcWork.top) / (float)(kClientH + 40);
+    if (target > max_w) target = max_w;
+    if (target > max_h) target = max_h;
+    if (std::fabs(target - g_scale) > 0.001f) {
+        g_scale = target;
+        destroy_gdi_objects();
+        create_gdi_objects();
+        side_panel_set_scale(g_scale);
+        right_panel_set_scale(g_scale);
+    }
+    // A maximized window keeps its size; panels and content just re-center.
+    if (!IsZoomed(hwnd)) {
+        const DWORD style = (DWORD)GetWindowLongA(hwnd, GWL_STYLE);
+        const SIZE s = window_size_for_client(style, dpi, kClientW + side + right, kClientH);
+        const int x = mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - s.cx) / 2;
+        const int y = mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - s.cy) / 2;
+        SetWindowPos(hwnd, nullptr, x, y, s.cx, s.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    layout_panels(hwnd);
+    InvalidateRect(hwnd, nullptr, FALSE);
 }
 
 // Use the monitor's DPI, but never make the window larger than the work area.
@@ -4201,6 +4323,16 @@ static void update_hover(HWND hwnd, int x, int y)
 static int logical_x(int physical)
 {
     return (int)std::lround(physical / g_scale);
+}
+
+static int content_x(int physical)
+{
+    return (int)std::lround((physical - g_content_origin.x) / g_scale);
+}
+
+static int content_y(int physical)
+{
+    return (int)std::lround((physical - g_content_origin.y) / g_scale);
 }
 
 static void hit_test_and_begin_drag(HWND hwnd, int x, int y)
@@ -4344,6 +4476,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetForegroundWindow(hwnd);
         return 0;
 
+    case WM_SIDE_PANEL_CHANGED:
+    case WM_RIGHT_PANEL_CHANGED:
+        relayout_side_panel(hwnd);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+
     case WM_SYSCOMMAND:
         if ((wp & 0xFFF0) == SC_MINIMIZE) {
             ShowWindow(hwnd, SW_HIDE);
@@ -4380,31 +4518,48 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         DestroyWindow(hwnd);
         return 0;
 
-    case WM_ERASEBKGND:
+    case WM_ERASEBKGND: {
+        // Fill with the theme so maximized margins around the content look right.
+        HDC dc = (HDC)wp;
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        HBRUSH brush = CreateSolidBrush(g_theme.bg);
+        FillRect(dc, &rc, brush);
+        DeleteObject(brush);
         return 1;
+    }
 
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(hwnd, &ps);
-        RECT client;
-        GetClientRect(hwnd, &client);
-        HDC mem = CreateCompatibleDC(hdc);
-        HBITMAP bmp = CreateCompatibleBitmap(hdc, client.right, client.bottom);
-        HGDIOBJ old = SelectObject(mem, bmp);
-        IntersectClipRect(mem, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
-        paint_all(mem);
-        BitBlt(hdc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right - ps.rcPaint.left,
-               ps.rcPaint.bottom - ps.rcPaint.top, mem, ps.rcPaint.left, ps.rcPaint.top, SRCCOPY);
-        SelectObject(mem, old);
-        DeleteObject(bmp);
-        DeleteDC(mem);
+        ui_debug_paint_begin(hwnd, &ps.rcPaint, "main");
+        // Paint the content block clipped to the dirty rect: meter ticks only
+        // repaint their small card instead of the full 960x824 block.
+        const int ox = g_content_origin.x, oy = g_content_origin.y;
+        const int cw = px((float)kClientW), ch = px((float)kClientH);
+        const int l = (std::max)((int)ps.rcPaint.left, ox);
+        const int t = (std::max)((int)ps.rcPaint.top, oy);
+        const int r = (std::min)((int)ps.rcPaint.right, ox + cw);
+        const int b = (std::min)((int)ps.rcPaint.bottom, oy + ch);
+        if (r > l && b > t) {
+            HDC mem = CreateCompatibleDC(hdc);
+            HBITMAP bmp = CreateCompatibleBitmap(hdc, cw, ch);
+            HGDIOBJ old = SelectObject(mem, bmp);
+            IntersectClipRect(mem, l - ox, t - oy, r - ox, b - oy);
+            paint_all(mem);
+            BitBlt(hdc, l, t, r - l, b - t, mem, l - ox, t - oy, SRCCOPY);
+            SelectObject(mem, old);
+            DeleteObject(bmp);
+            DeleteDC(mem);
+        }
+        ui_debug_paint_end(hwnd, hdc);
         EndPaint(hwnd, &ps);
         return 0;
     }
 
     case WM_LBUTTONDOWN: {
-        int x = logical_x((short)LOWORD(lp));
-        int y = logical_x((short)HIWORD(lp));
+        int x = content_x((short)LOWORD(lp));
+        int y = content_y((short)HIWORD(lp));
         if (g_view != 0) {
             if (point_in_back(x, y)) {
                 g_back_pressed = true;
@@ -4471,8 +4626,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     case WM_MOUSEMOVE: {
-        int x = logical_x((short)LOWORD(lp));
-        int y = logical_x((short)HIWORD(lp));
+        int x = content_x((short)LOWORD(lp));
+        int y = content_y((short)HIWORD(lp));
         TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
         TrackMouseEvent(&tme);
         if (g_view != 0) {
@@ -4657,8 +4812,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_LBUTTONUP: {
-        int x = logical_x((short)LOWORD(lp));
-        int y = logical_x((short)HIWORD(lp));
+        int x = content_x((short)LOWORD(lp));
+        int y = content_y((short)HIWORD(lp));
         if (g_view != 0) {
             if (g_back_pressed) {
                 g_back_pressed = false;
@@ -4866,7 +5021,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 else if (ctl == REC_CTL_SETTINGS)
                     show_recorder_source_menu(hwnd);
                 else if (ctl == REC_CTL_LIST)
-                    open_recordings_window(hwnd, recordings_host());
+                    open_recordings_side(hwnd);
             }
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
@@ -4931,7 +5086,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 ReleaseCapture();
             InvalidateRect(hwnd, nullptr, FALSE);
             if (click)
-                open_presets_window(hwnd);
+                open_presets_side(hwnd);
             return 0;
         }
         if (g_save_pressed) {
@@ -5011,6 +5166,13 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         apply_title_bar(hwnd);
         mixer_set_theme(g_theme);
         normalizer_set_theme(g_theme);
+        side_panel_set_theme(g_theme);
+        right_panel_set_theme(g_theme);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+
+    case WM_SIZE:
+        layout_panels(hwnd);
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
 
@@ -5022,15 +5184,22 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_scale = fit_scale(dpi, mi.rcWork);
         destroy_gdi_objects();
         create_gdi_objects();
+        const int side = side_panel_width();
+        const int right = right_panel_width();
         SIZE s = window_size_for_client((DWORD)GetWindowLongA(hwnd, GWL_STYLE), dpi,
-                                        kClientH);
+                                        kClientW + side + right, kClientH);
         SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, s.cx, s.cy,
                      SWP_NOZORDER | SWP_NOACTIVATE);
-        InvalidateRect(hwnd, nullptr, FALSE);
+        side_panel_set_scale(g_scale);
+        right_panel_set_scale(g_scale);
+        relayout_side_panel(hwnd);
         return 0;
     }
 
     case WM_KEYDOWN:
+        if (ui_debug_handle_key(hwnd, wp, (GetKeyState(VK_CONTROL) & 0x8000) != 0,
+                                (GetKeyState(VK_SHIFT) & 0x8000) != 0))
+            return 0;
         if (wp == VK_ESCAPE && g_view != 0) {
             if (g_view == 2 || g_view == 3)
                 g_view = 1;
@@ -5052,8 +5221,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         pt.x = (short)LOWORD(lp);
         pt.y = (short)HIWORD(lp);
         ScreenToClient(hwnd, &pt);
-        pt.x = logical_x(pt.x);
-        pt.y = logical_x(pt.y);
+        pt.x = content_x(pt.x);
+        pt.y = content_y(pt.y);
         // Precision touchpads send small deltas; add them up.
         g_wheel_accum += GET_WHEEL_DELTA_WPARAM(wp);
         int delta = g_wheel_accum / WHEEL_DELTA;
@@ -5233,6 +5402,9 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_save_pending = false;
         }
         recorder_stop();
+        side_panel_shutdown();
+        right_panel_shutdown();
+        ui_debug_shutdown();
         mixer_shutdown();
         normalizer_shutdown();
         KillTimer(hwnd, TIMER_METER);
@@ -5378,7 +5550,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     if (!RegisterClassA(&wc))
         return 1;
 
-    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 
     RECT work;
     if (!SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0)) {
@@ -5400,7 +5572,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     UINT dpi = window_dpi(hwnd);
     g_scale = fit_scale(dpi, work);
     create_gdi_objects();
-    SIZE size = window_size_for_client(style, dpi, kClientH);
+    SIZE size = window_size_for_client(style, dpi, kClientW, kClientH);
     int x = work.left + (work.right - work.left - size.cx) / 2;
     int y = work.top + (work.bottom - work.top - size.cy) / 2;
     SetWindowPos(hwnd, nullptr, x, y, size.cx, size.cy, SWP_NOZORDER | SWP_NOACTIVATE);
