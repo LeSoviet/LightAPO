@@ -2,6 +2,12 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - v1.2.28 release
+
+- Release `v1.2.28` from `main`: merges PRs #52 (clean uninstall/restore audio without backup, ordered app exit, quiet uninstall), #53 (settings list hover above area), #54 (minimize to taskbar, slow timers while hidden), #55 (finish recordings/save on shutdown, config save retry, 256 KB config cap), #56 (connector use via HD Audio default device), #57 (linear-in-block full-scale guard, pending engine waits during crossfade).
+- Verified locally: `release-local.ps1` build + `test_engine` exit 0, `test_com` exit 0; installed LightAPO.exe hash matches build, DisplayVersion 1.2.28 in uninstall key; app v1.2.28 left open. Release assets built by the Release workflow on tag push.
+- Standby: PR #50 (normalizer + mixer, draft; crackle part superseded by #57), PR #51 (side panels, stacked on #50), PR #58 (redesign draft).
+
 ## 2026-12-22 - use of the connectors without PinConfigOverrideVerbs
 
 - Branch `fix/connector-use`. `src/gui/rtk_audio.cpp`: the number that the driver gives for each jack is the "default device" of the High Definition Audio standard, not the role that the app uses. The rear line output (0) appeared as "Line in" and the digital output (4) as "Speakers".
