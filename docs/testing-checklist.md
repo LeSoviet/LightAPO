@@ -23,6 +23,7 @@ Use Hyper-V or VMware with snapshots; repeat for Windows 10 and the latest Windo
 2. **Non-admin user**
    - App runs without elevation.
    - Changing EQ, presets and tray toggles works.
+   - With loud music, turning Preamp up and down until CLIP lights up does not crackle.
    - Close and open the app with changes without Save: they are still there, marked with `*`, and Revert removes them.
    - Settings, Help: Copy copies exactly the text on screen, without the name of the user.
 3. **Upgrade**

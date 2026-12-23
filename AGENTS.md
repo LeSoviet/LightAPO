@@ -26,7 +26,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 ## Architecture
 
 - `src/apo/LightAPO.cpp` - APO COM DLL (`IAudioProcessingObject`, `IAudioSystemEffects`).
-  - Watches `config.txt` and rebuilds the DSP engine with a short crossfade.
+  - Watches `config.txt` and rebuilds the DSP engine with a short crossfade. The last guard (`keep_within_full_scale`) must never change the volume in steps.
   - Publishes output meter data to `meter.bin` (`src/common/meter_shared.h`).
   - Publishes pre-EQ stereo input to a shared ring buffer (`flat.bin`, `LightEqFlatShared`, 240000 frames) for flat recording, only while the recorder heartbeat (`recorder_tick`) is recent.
   - APO CLSID is stable product identity; do not change it.

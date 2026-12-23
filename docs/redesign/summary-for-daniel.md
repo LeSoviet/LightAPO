@@ -1,12 +1,12 @@
 # LightAPO redesign: summary for Daniel
 
-**We would like your opinion before writing any redesign code.** Nothing here has been pushed, and every part is open to change.
+**We would like your opinion.** It is built and it works, in the branches `redesign/01-themes` to `redesign/14-fixes` of a fork, but every part is open to change and nothing has been merged.
 
 ## The idea
 
 LightAPO stays an equalizer. It only borrows the look and the habits of music production software: one window, the curve in the center, a vertical master meter, and a mixer that folds away. It also has to stay as light as it is today (0 % CPU and 6.7 MB of memory with the window hidden), so it stays in Win32 and GDI+.
 
-![Main window with the mixer closed and open](sketches/1-main-window.png)
+![Main window in Advanced mode](../screenshots/advanced.png)
 
 ## What would change
 
@@ -19,7 +19,7 @@ LightAPO stays an equalizer. It only borrows the look and the habits of music pr
 - **Diagnostics:** Copy produces a ready-to-paste GitHub issue. Send report opens a draft in the user's mail program; the app holds no credentials.
 - **Seven themes**, made of colors only: Dark, Light, Studio Gray, Studio Black, Retro 98, Blue 2001 and Paper. The two classic ones are inspired by their time and copy no logos or artwork.
 
-More pictures: [equalizer modes](sketches/2-equalizer-modes.png), [Settings](sketches/3-settings.png), [microphone and connectors](sketches/4-microphone-connectors.png), [themes](sketches/5-themes.png), [dark tones](sketches/6-dark-tones.png). Values and devices in the pictures are examples.
+More pictures of the app: [mixer](../screenshots/mixer.png), [Simple](../screenshots/simple.png), [Original](../screenshots/original.png), [themes](../screenshots/themes.png). First sketches: [equalizer modes](sketches/2-equalizer-modes.png), [Settings](sketches/3-settings.png), [microphone and connectors](sketches/4-microphone-connectors.png), [themes](sketches/5-themes.png), [dark tones](sketches/6-dark-tones.png). Values and devices in the sketches are examples.
 
 ## Fixes that are ready to review
 
@@ -30,9 +30,19 @@ While preparing this we found problems in version 1.2.26 that do not depend on t
 3. The wrong row lighting up in the settings list.
 4. Minimize hiding the window instead of sending it to the taskbar.
 5. Recordings and unsaved changes lost when Windows shuts down.
-6. Keyboard and screen reader support for the main window, plus automated UI tests.
+6. The use of the connectors shown wrong with some Realtek drivers.
+7. Crackle when the preamp or the bands push the sound over the maximum.
+8. Keyboard and screen reader support for the main window, plus automated UI tests.
 
-They pass 224 engine tests and 35 UI tests on one PC. A real install and uninstall with these changes, and the new CI steps, have not been tested yet.
+They pass the engine tests, the audio component tests and the UI tests on one PC and in the CI of the fork. The redesign with these fixes is installed on that PC. A real uninstall has not been tested yet.
+
+## Your pull requests 50 and 51
+
+We saw them when this was already built. They change the same window, so both designs cannot be merged as they are:
+
+- Pull request 51 puts Mixer, Presets and Recordings inside the window with side panels. Here the mixer opens at the side, and Presets and Recordings are pages.
+- The normalizer of pull request 50 is not in the redesign. It can be added later as a card of the Master column.
+- Our fix for the crackle changes the same lines as yours. Only one of them should be merged.
 
 ## Code signing
 
@@ -46,7 +56,7 @@ Windows warns about LightAPO because it is not signed. We suggest [SignPath Foun
 ## What we need from you
 
 1. Do you agree with the direction, and is there anything you would not change?
-2. Can we open the six fixes as separate pull requests?
+2. Which of the two window designs do you prefer to continue with?
 3. Are the theme names fine?
 4. Do you want to apply to SignPath?
 

@@ -2,6 +2,14 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - no crackle over full scale
+
+- Branch `fix/audio-crackle`, from `main` and also merged into `redesign/14-fixes`. The last volume guard of `LightAPO.cpp` used one gain for each block, so the volume jumped every 10 ms when the sound went over the maximum. Now it goes down in a straight line that ends at the peak and comes back in about 100 ms, without delay. Own code: nothing was taken from pull request 50 of LightSuite, which changes the same lines.
+- An engine that arrives during a crossfade waits in `pending_`; before, it could replace a newer one.
+- `test_com` plays a pure tone while the settings change and measures what is not that tone: 0.14 before, 0.002 now. Cost: 7 us for each block of 10 ms, only while the sound is over the maximum.
+- `redesign/14-fixes` also remembers the range of Advanced (`AdvancedRange`).
+- Pull requests 50 and 51 of LightSuite touch the same window. By decision of the user, the redesign does not include them.
+
 ## 2026-12-22 - redesign: open with the last settings
 
 - Branch `redesign/13-remember`. The app opens with what is in `config.txt`; if it differs from the preset, it shows as not saved and Revert works. Before, everything without Save was lost when the app closed, also in 1.2.26.
