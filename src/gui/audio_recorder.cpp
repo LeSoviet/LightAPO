@@ -431,6 +431,8 @@ struct ProcessCapture {
     bool is_float = false;
     StereoResampler resampler;
 
+    HANDLE wait_handle() const { return event; }
+
     ~ProcessCapture() { close(); }
 
     void close()
@@ -627,6 +629,8 @@ struct WasapiCapture {
     int rate = 0;
     int bits = 0;
     bool is_float = false;
+    HANDLE event = nullptr;
+    bool use_event = false;
     StereoResampler resampler;
 
     ~WasapiCapture() { close(); }
@@ -640,7 +644,11 @@ struct WasapiCapture {
         if (device) { device->Release(); device = nullptr; }
         if (enumerator) { enumerator->Release(); enumerator = nullptr; }
         if (format) { CoTaskMemFree(format); format = nullptr; }
+        if (event) { CloseHandle(event); event = nullptr; }
+        use_event = false;
     }
+
+    HANDLE wait_handle() const { return use_event ? event : nullptr; }
 
     bool open(bool use_loopback, std::string* err)
     {
@@ -681,10 +689,32 @@ struct WasapiCapture {
             return false;
         }
         DWORD flags = loopback ? AUDCLNT_STREAMFLAGS_LOOPBACK : 0;
-        hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 0, 0, format, nullptr);
+        if (loopback) {
+            event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+            if (event)
+                flags |= AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+        }
+        // Loopback capture fills a small shared buffer; polling it with Sleep(10)
+        // (closer to 15 ms on Windows) overran it and crackled. Use an event and
+        // a 50 ms buffer so the recorder drains packets as soon as they arrive.
+        const REFERENCE_TIME buffer_duration = loopback ? 500000 : 0;
+        hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, buffer_duration, 0, format,
+                                nullptr);
+        if (FAILED(hr) && loopback && (flags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK)) {
+            flags &= ~AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+            hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 0, 0, format, nullptr);
+        }
         if (FAILED(hr)) {
             *err = "Could not initialize audio capture";
             return false;
+        }
+        if (loopback && (flags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK)) {
+            hr = client->SetEventHandle(event);
+            if (FAILED(hr)) {
+                *err = "Could not initialize audio capture";
+                return false;
+            }
+            use_event = true;
         }
         hr = client->GetService(__uuidof(IAudioCaptureClient), (void**)&capture);
         if (FAILED(hr) || !capture) {
@@ -893,10 +923,16 @@ struct StereoSource {
     FlatFallback fallback;
     std::vector<float> loop_buf;
 
-    bool open(std::string* err)
+    bool open(bool use_eq, std::string* err)
     {
-        has_flat = flat.open();
         fallback.start(GetTickCount64());
+        if (use_eq) {
+            // Post-EQ stereo mix: the default output loopback carries the APO equalizer.
+            has_flat = false;
+            loopback_open = loopback.open(true, err);
+            return loopback_open;
+        }
+        has_flat = flat.open();
         // An idle tap may also be a stale file, so listen to the loopback from the start.
         if (!has_flat || !flat.active()) {
             loopback_open = loopback.open(true, err);
@@ -916,6 +952,8 @@ struct StereoSource {
         close_loopback();
         flat.close();
     }
+
+    HANDLE wait_handle() const { return loopback_open ? loopback.wait_handle() : nullptr; }
 
     HRESULT poll(std::vector<float>& out)
     {
@@ -999,7 +1037,7 @@ static std::string mf_init_error(const char* stage, HRESULT hr)
     return buf;
 }
 
-static void record_thread(int source)
+static void record_thread(int source, bool stereo_eq)
 {
     std::string err;
     HRESULT com_hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -1041,7 +1079,7 @@ static void record_thread(int source)
     }
     if (ok && use_mic && !mic.open(false, &err))
         ok = false;
-    if (ok && use_stereo && !stereo.open(&err))
+    if (ok && use_stereo && !stereo.open(stereo_eq, &err))
         ok = false;
     if (ok && use_app) {
         DWORD pid = 0;
@@ -1297,7 +1335,22 @@ static void record_thread(int source)
                 peak_r *= 0.45f;
                 last_bar = now;
             }
-            Sleep(10);
+            HANDLE waits[2] = {};
+            DWORD wait_count = 0;
+            if (use_stereo) {
+                if (HANDLE h = stereo.wait_handle())
+                    waits[wait_count++] = h;
+            }
+            if (use_app) {
+                if (HANDLE h = app_cap.wait_handle())
+                    waits[wait_count++] = h;
+            }
+            if (wait_count == 1)
+                WaitForSingleObject(waits[0], 10);
+            else if (wait_count == 2)
+                WaitForMultipleObjects(2, waits, FALSE, 10);
+            else
+                Sleep(10);
         }
 
         if (!pending.empty()) {
@@ -1330,7 +1383,7 @@ static void record_thread(int source)
     g_recording.store(false);
 }
 
-bool recorder_start(int source, bool auto_level)
+bool recorder_start(int source, bool auto_level, bool stereo_eq)
 {
     if (g_recording.load())
         return false;
@@ -1353,7 +1406,7 @@ bool recorder_start(int source, bool auto_level)
         set_error("Could not initialize recorder");
         return false;
     }
-    g_thread = std::thread(record_thread, source);
+    g_thread = std::thread(record_thread, source, stereo_eq);
     DWORD wr = WaitForSingleObject(g_init_event, 5000);
     CloseHandle(g_init_event);
     g_init_event = nullptr;

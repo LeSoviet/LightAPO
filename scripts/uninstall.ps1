@@ -161,10 +161,12 @@ $dll = Join-Path $InstallDir "LightAPO.dll"
 if (Test-Path $dll) {
     Start-Process -FilePath "$env:SystemRoot\System32\regsvr32.exe" -ArgumentList "/s /u `"$dll`"" -Wait | Out-Null
 }
-$desktop = [Environment]::GetFolderPath("Desktop")
-if ($desktop) {
-    $linkPath = Join-Path $desktop "LightAPO.lnk"
-    if (Test-Path $linkPath) { Remove-Item $linkPath -Force }
+foreach ($folder in @("Desktop", "Programs")) {
+    $dir = [Environment]::GetFolderPath($folder)
+    if ($dir) {
+        $linkPath = Join-Path $dir "LightAPO.lnk"
+        if (Test-Path $linkPath) { Remove-Item $linkPath -Force }
+    }
 }
 
 # Settings of every signed-in user, because the administrator may be a different account.

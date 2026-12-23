@@ -64,7 +64,7 @@ Native Windows audio toolkit for sound control: 31-band graphic EQ, presets, per
 
 Download `LightAPO-Setup.exe` from [Releases](https://github.com/LightSuite/LightAPO/releases/latest) and run it. UAC is required; LightAPO opens automatically after installation.
 
-- Installs to `%ProgramFiles%\LightAPO` with a desktop shortcut and an **Installed apps** entry.
+- Installs to `%ProgramFiles%\LightAPO` with desktop and Start menu shortcuts and an **Installed apps** entry.
 - Data is stored in `%ProgramData%\LightAPO`; legacy `%ProgramData%\LightEQ` is migrated automatically.
 - The manual package `LightAPO-v*-win64.zip` contains the setup, binaries, scripts, resources, screenshots and source.
 

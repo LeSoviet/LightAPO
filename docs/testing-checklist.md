@@ -15,7 +15,7 @@ Use Hyper-V or VMware with snapshots; repeat for Windows 10 and the latest Windo
 
 1. **Install**
    - Run `LightAPO-Setup.exe` as admin; accept UAC.
-   - Desktop shortcut exists and points to `%ProgramFiles%\LightAPO\LightAPO.exe`.
+   - Desktop and Start menu shortcuts exist and point to `%ProgramFiles%\LightAPO\LightAPO.exe`.
    - App launches, window title shows `LightAPO v<version>`.
    - More page shows `Audio driver` as not detected without errors and every button remains responsive.
 2. **Non-admin user**

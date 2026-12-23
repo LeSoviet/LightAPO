@@ -162,6 +162,11 @@ void clamp_lighteq_config(LightEqConfig* cfg)
                                     kLimiterReleaseMax, 0.0);
     cfg->limiter_lookahead_ms = limit(cfg->limiter_lookahead_ms, kLimiterLookaheadMin,
                                       kLimiterLookaheadMax, 3.0);
+    cfg->mixer.master_volume = (float)limit(cfg->mixer.master_volume, 0.0, 1.0, 1.0);
+    for (PresetMixerApp& app : cfg->mixer.apps) {
+        app.volume = (float)limit(app.volume, 0.0, 1.0, 1.0);
+        app.pan = (float)limit(app.pan, -1.0, 1.0, 0.0);
+    }
 }
 
 // The audio service reads this file and any user can write it. A real one is under 1 KB.
@@ -218,22 +223,67 @@ bool load_lighteq_config(const wchar_t* path, LightEqConfig* out)
         } else if (key == "lowshelf_gain_db") {
             if (!parse_double(val, &cfg.lowshelf_gain_db))
                 return false;
-        } else if (key == "limiter_enabled") {
+        } else if (key == "limiter_enabled" || key == "limiter_ceiling_db" ||
+                   key == "limiter_release_ms" || key == "limiter_lookahead_ms") {
+            cfg.limiter_present = true;
+            if (key == "limiter_enabled") {
+                if (val == "0" || _stricmp(val.c_str(), "false") == 0)
+                    cfg.limiter_enabled = false;
+                else if (val == "1" || _stricmp(val.c_str(), "true") == 0)
+                    cfg.limiter_enabled = true;
+                else
+                    return false;
+            } else {
+                double* target = key == "limiter_ceiling_db" ? &cfg.limiter_ceiling_db
+                               : key == "limiter_release_ms" ? &cfg.limiter_release_ms
+                                                             : &cfg.limiter_lookahead_ms;
+                if (!parse_double(val, target))
+                    return false;
+            }
+        } else if (key == "auto_clip") {
             if (val == "0" || _stricmp(val.c_str(), "false") == 0)
-                cfg.limiter_enabled = false;
+                cfg.auto_clip = false;
             else if (val == "1" || _stricmp(val.c_str(), "true") == 0)
-                cfg.limiter_enabled = true;
+                cfg.auto_clip = true;
             else
                 return false;
-        } else if (key == "limiter_ceiling_db") {
-            if (!parse_double(val, &cfg.limiter_ceiling_db))
+            cfg.clip_present = true;
+        } else if (key == "preset_mixer") {
+            if (val == "0" || _stricmp(val.c_str(), "false") == 0)
+                cfg.mixer.present = false;
+            else if (val == "1" || _stricmp(val.c_str(), "true") == 0)
+                cfg.mixer.present = true;
+            else
                 return false;
-        } else if (key == "limiter_release_ms") {
-            if (!parse_double(val, &cfg.limiter_release_ms))
+        } else if (key == "master_volume") {
+            double v = 0.0;
+            if (!parse_double(val, &v))
                 return false;
-        } else if (key == "limiter_lookahead_ms") {
-            if (!parse_double(val, &cfg.limiter_lookahead_ms))
+            cfg.mixer.has_master = true;
+            cfg.mixer.master_volume = (float)v;
+        } else if (key == "mixer_app") {
+            size_t cut1 = val.find('|');
+            size_t cut2 = cut1 == std::string::npos ? cut1 : val.find('|', cut1 + 1);
+            size_t cut3 = cut2 == std::string::npos ? cut2 : val.find('|', cut2 + 1);
+            if (cut3 == std::string::npos)
                 return false;
+            std::string app = trim(val.substr(0, cut1));
+            double volume = 0.0, pan = 0.0;
+            if (app.empty() || !parse_double(trim(val.substr(cut1 + 1, cut2 - cut1 - 1)), &volume) ||
+                !parse_double(trim(val.substr(cut2 + 1, cut3 - cut2 - 1)), &pan))
+                return false;
+            std::string muted = trim(val.substr(cut3 + 1));
+            PresetMixerApp entry;
+            entry.app = app;
+            entry.volume = (float)volume;
+            entry.pan = (float)pan;
+            if (muted == "0" || _stricmp(muted.c_str(), "false") == 0)
+                entry.muted = false;
+            else if (muted == "1" || _stricmp(muted.c_str(), "true") == 0)
+                entry.muted = true;
+            else
+                return false;
+            cfg.mixer.apps.push_back(entry);
         } else if (key == "graphic_eq") {
             saw_graphic = true;
             cfg.bands.clear();
@@ -277,7 +327,8 @@ bool load_lighteq_config(const wchar_t* path, LightEqConfig* out)
     return true;
 }
 
-bool save_lighteq_config(const wchar_t* path, const LightEqConfig& cfg)
+static std::string serialize_config(const LightEqConfig& cfg, bool include_limiter,
+                                    const PresetMixerState* mixer, bool include_clip)
 {
     std::string out;
     char buf[128];
@@ -289,14 +340,16 @@ bool save_lighteq_config(const wchar_t* path, const LightEqConfig& cfg)
     out += buf;
     snprintf(buf, sizeof(buf), "lowshelf_gain_db=%.6g\n", cfg.lowshelf_gain_db);
     out += buf;
-    snprintf(buf, sizeof(buf), "limiter_enabled=%d\n", cfg.limiter_enabled ? 1 : 0);
-    out += buf;
-    snprintf(buf, sizeof(buf), "limiter_ceiling_db=%.6g\n", cfg.limiter_ceiling_db);
-    out += buf;
-    snprintf(buf, sizeof(buf), "limiter_release_ms=%.6g\n", cfg.limiter_release_ms);
-    out += buf;
-    snprintf(buf, sizeof(buf), "limiter_lookahead_ms=%.6g\n", cfg.limiter_lookahead_ms);
-    out += buf;
+    if (include_limiter) {
+        snprintf(buf, sizeof(buf), "limiter_enabled=%d\n", cfg.limiter_enabled ? 1 : 0);
+        out += buf;
+        snprintf(buf, sizeof(buf), "limiter_ceiling_db=%.6g\n", cfg.limiter_ceiling_db);
+        out += buf;
+        snprintf(buf, sizeof(buf), "limiter_release_ms=%.6g\n", cfg.limiter_release_ms);
+        out += buf;
+        snprintf(buf, sizeof(buf), "limiter_lookahead_ms=%.6g\n", cfg.limiter_lookahead_ms);
+        out += buf;
+    }
     out += "graphic_eq=";
     for (size_t i = 0; i < cfg.bands.size(); i++) {
         if (i)
@@ -305,11 +358,47 @@ bool save_lighteq_config(const wchar_t* path, const LightEqConfig& cfg)
         out += buf;
     }
     out += "\n";
+    if (include_clip) {
+        snprintf(buf, sizeof(buf), "auto_clip=%d\n", cfg.auto_clip ? 1 : 0);
+        out += buf;
+    }
+    if (mixer && mixer->present) {
+        out += "preset_mixer=1\n";
+        if (mixer->has_master) {
+            snprintf(buf, sizeof(buf), "master_volume=%.6g\n", (double)mixer->master_volume);
+            out += buf;
+        }
+        for (const PresetMixerApp& app : mixer->apps) {
+            if (app.app.empty() || app.app.find_first_of("|\r\n") != std::string::npos)
+                continue;
+            out += "mixer_app=" + app.app + "|";
+            snprintf(buf, sizeof(buf), "%.6g|%.6g|%d\n", (double)app.volume, (double)app.pan,
+                     app.muted ? 1 : 0);
+            out += buf;
+        }
+    }
+    return out;
+}
 
+static bool write_config_text(const wchar_t* path, const std::string& out)
+{
     FILE* f = nullptr;
     if (_wfopen_s(&f, path, L"wb") != 0 || !f)
         return false;
     bool ok = fwrite(out.data(), 1, out.size(), f) == out.size();
     fclose(f);
     return ok;
+}
+
+bool save_lighteq_config(const wchar_t* path, const LightEqConfig& cfg)
+{
+    return write_config_text(path, serialize_config(cfg, true, nullptr, false));
+}
+
+bool save_preset_config(const wchar_t* path, const LightEqConfig& cfg, int scope,
+                        const PresetMixerState& mixer)
+{
+    return write_config_text(path, serialize_config(cfg, scope >= kPresetScopeFull,
+                                                    scope >= kPresetScopeMixer ? &mixer : nullptr,
+                                                    true));
 }

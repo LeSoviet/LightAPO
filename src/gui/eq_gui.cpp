@@ -154,18 +154,24 @@ static const int kSetRowY = 166;
 static const int kSetRowW = 904;
 static const int kSetRowH = 50;
 static const int kSetRowCount = 9;
-static const int kUpdateCardY = 628;
-static const int kUpdateCardH = 88;
-static const int kUpdateBtnL = 760;
-static const int kUpdateBtnT = 652;
-static const int kUpdateBtnR = 916;
-static const int kUpdateBtnB = 692;
-static const int kDiagCardY = 726;
-static const int kDiagCardH = 88;
-static const int kDiagBtnL = 776;
-static const int kDiagBtnT = 750;
+static const int kPresetCardY = 624;
+static const int kPresetCardH = 92;
+static const int kScopeL = 556;
+static const int kScopeT = 654;
+static const int kScopeR = 916;
+static const int kScopeB = 690;
+static const int kScopeSegL[3] = { 558, 632, 746 };
+static const int kScopeSegR[3] = { 630, 744, 914 };
+static const int kUpdateCardY = 724;
+static const int kUpdateCardH = 90;
+static const int kUpdateBtnL = 592;
+static const int kUpdateBtnT = 761;
+static const int kUpdateBtnR = 748;
+static const int kUpdateBtnB = 801;
+static const int kDiagBtnL = 756;
+static const int kDiagBtnT = 761;
 static const int kDiagBtnR = 916;
-static const int kDiagBtnB = 790;
+static const int kDiagBtnB = 801;
 
 // Microphone page layout.
 static const int kMicVolCardY = 78;
@@ -237,17 +243,21 @@ static const int kRecListBtnL = 800;
 static const int kRecListBtnT = 618;
 static const int kRecListBtnR = 916;
 static const int kRecListBtnB = 648;
+static const int kRecEqL = 456;
+static const int kRecEqT = 674;
+static const int kRecEqR = 560;
+static const int kRecEqB = 696;
 static const int kRecMicL = 44;
 static const int kRecMicR = 452;
 static const int kRecStereoL = 508;
 static const int kRecStereoR = 916;
-static const int kRecSliderLabelY = 690;
-static const int kRecSliderTrackY = 722;
-static const int kRecSliderHitT = 704;
-static const int kRecSliderHitB = 738;
+static const int kRecSliderLabelY = 704;
+static const int kRecSliderTrackY = 733;
+static const int kRecSliderHitT = 717;
+static const int kRecSliderHitB = 749;
 static const int kRecMeterBarL = 64;
-static const int kRecMeterBarY1 = 744;
-static const int kRecMeterBarY2 = 762;
+static const int kRecMeterBarY1 = 754;
+static const int kRecMeterBarY2 = 770;
 static const int kRecMeterBarW = 760;
 static const int kRecMeterBarH = 6;
 
@@ -265,6 +275,7 @@ static const int kMeterBarW = 500;
 static const int kMeterBarH = 6;
 
 static LightEqConfig g_cfg;
+static double g_manual_preamp_db = 0.0; // user's preamp setting; auto clip lowers g_cfg.preamp_db only
 static char g_status[256] = "";
 static ULONGLONG g_status_until = 0;
 
@@ -322,18 +333,22 @@ static bool g_update_btn_hover = false;
 static bool g_update_btn_pressed = false;
 static bool g_diag_btn_hover = false;
 static bool g_diag_btn_pressed = false;
+static int g_preset_scope = kPresetScopeMixer;
+static int g_scope_hover = -1;
+static int g_scope_pressed = -1;
 static bool g_config_stamp_valid = false;
 static ULONGLONG g_config_mtime = 0;
 static DWORD g_config_size = 0;
 static bool g_bypass_hover = false;
 static bool g_bypass_pressed = false;
-static bool g_clip_guard = false;
+static bool g_clip_guard = true;
 static bool g_clip_hover = false;
 static bool g_clip_pressed = false;
 static LONG g_clip_last_tick = 0;
 static ULONGLONG g_clip_last_reduce = 0;
 static int g_rec_source = RECORDER_SOURCE_STEREO;
-static bool g_rec_auto_level = true;
+static bool g_rec_auto_level = false;
+static bool g_rec_stereo_eq = false;
 static float g_rec_mic_db = 0.0f;
 static float g_rec_stereo_db = 0.0f;
 static bool g_rec_ui_active = false;
@@ -402,7 +417,8 @@ enum RecorderControl {
     REC_CTL_PAUSE = 3,
     REC_CTL_LIST = 4,
     REC_CTL_MIC_SLIDER = 5,
-    REC_CTL_STEREO_SLIDER = 6
+    REC_CTL_STEREO_SLIDER = 6,
+    REC_CTL_EQ = 7
 };
 
 static int g_mic_hover = MIC_CTL_NONE;
@@ -591,6 +607,16 @@ static bool point_in_diag_button(int x, int y)
     return point_in(x, y, kDiagBtnL, kDiagBtnT, kDiagBtnR, kDiagBtnB);
 }
 
+static int scope_segment_at(int x, int y)
+{
+    if (y < kScopeT + 2 || y >= kScopeB - 2)
+        return -1;
+    for (int i = 0; i < 3; i++)
+        if (x >= kScopeSegL[i] && x < kScopeSegR[i])
+            return i;
+    return -1;
+}
+
 static int setting_row_at(int x, int y)
 {
     if (x < kSetRowX || x > kSetRowX + kSetRowW)
@@ -682,6 +708,9 @@ static int recorder_control_at(int x, int y)
     if (!recorder_is_recording() &&
         point_in(x, y, kRecSettingsL, kRecSettingsT, kRecSettingsR, kRecSettingsB))
         return REC_CTL_SETTINGS;
+    if (!recorder_is_recording() &&
+        point_in(x, y, kRecEqL, kRecEqT, kRecEqR, kRecEqB))
+        return REC_CTL_EQ;
     if (point_in(x, y, kRecListBtnL, kRecListBtnT, kRecListBtnR, kRecListBtnB))
         return REC_CTL_LIST;
     if (point_in(x, y, kRecMicL - 8, kRecSliderHitT, kRecMicR + 8, kRecSliderHitB))
@@ -706,6 +735,8 @@ static void reset_page_interaction()
     g_update_btn_pressed = false;
     g_diag_btn_hover = false;
     g_diag_btn_pressed = false;
+    g_scope_hover = -1;
+    g_scope_pressed = -1;
 }
 
 static int px(float v);
@@ -1106,6 +1137,98 @@ static bool prompt_alert(HWND owner, const char* title, const char* message)
     return run_prompt(owner, title, message, "", false, "OK", true, nullptr);
 }
 
+static LightEqConfig g_base_cfg;
+static bool g_base_clip = true;
+static PresetMixerState g_base_mixer;
+
+static bool same_preset_number(double a, double b)
+{
+    return std::fabs(a - b) < 1e-6;
+}
+
+static bool eq_matches_baseline()
+{
+    // Automatic anti-clip attenuation changes g_cfg.preamp_db only; the manual
+    // preamp setting is what the preset stores and compares.
+    if (!same_preset_number(g_manual_preamp_db, g_base_cfg.preamp_db) ||
+        !same_preset_number(g_cfg.lowshelf_fc, g_base_cfg.lowshelf_fc) ||
+        !same_preset_number(g_cfg.lowshelf_gain_db, g_base_cfg.lowshelf_gain_db) ||
+        g_cfg.bands.size() != g_base_cfg.bands.size())
+        return false;
+    for (size_t i = 0; i < g_cfg.bands.size(); i++) {
+        if (!same_preset_number(g_cfg.bands[i].freq, g_base_cfg.bands[i].freq) ||
+            !same_preset_number(g_cfg.bands[i].gain, g_base_cfg.bands[i].gain))
+            return false;
+    }
+    return true;
+}
+
+static bool limiter_matches_baseline()
+{
+    return g_cfg.limiter_enabled == g_base_cfg.limiter_enabled &&
+           same_preset_number(g_cfg.limiter_ceiling_db, g_base_cfg.limiter_ceiling_db) &&
+           same_preset_number(g_cfg.limiter_release_ms, g_base_cfg.limiter_release_ms) &&
+           same_preset_number(g_cfg.limiter_lookahead_ms, g_base_cfg.limiter_lookahead_ms);
+}
+
+static void refresh_dirty(HWND hwnd)
+{
+    bool dirty = !eq_matches_baseline() || g_clip_guard != g_base_clip;
+    if (!dirty && g_preset_scope >= kPresetScopeMixer && !mixer_matches_preset(g_base_mixer))
+        dirty = true;
+    if (!dirty && g_preset_scope >= kPresetScopeFull && !limiter_matches_baseline())
+        dirty = true;
+    if (dirty == g_unsaved)
+        return;
+    g_unsaved = dirty;
+    if (hwnd)
+        InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void capture_dirty_baseline(const PresetMixerState* loaded_mixer)
+{
+    g_base_cfg = g_cfg;
+    g_base_cfg.preamp_db = g_manual_preamp_db;
+    g_base_clip = g_clip_guard;
+    PresetMixerState live;
+    mixer_capture_preset(&live);
+    if (loaded_mixer && loaded_mixer->present) {
+        PresetMixerState merged = *loaded_mixer;
+        if (!merged.has_master && live.has_master) {
+            merged.has_master = true;
+            merged.master_volume = live.master_volume;
+        }
+        for (const PresetMixerApp& app : live.apps) {
+            bool exists = false;
+            for (const PresetMixerApp& base : merged.apps) {
+                if (_stricmp(base.app.c_str(), app.app.c_str()) == 0) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists)
+                merged.apps.push_back(app);
+        }
+        g_base_mixer = merged;
+    } else {
+        g_base_mixer = live;
+    }
+    g_unsaved = false;
+}
+
+static bool save_current_preset_file(const std::string& name)
+{
+    LightEqConfig out = g_cfg;
+    out.preamp_db = g_manual_preamp_db;
+    out.auto_clip = g_clip_guard;
+    out.clip_present = true;
+    PresetMixerState mixer;
+    if (g_preset_scope >= kPresetScopeMixer)
+        mixer_capture_preset(&mixer);
+    return save_profile_file(name, out, g_preset_scope,
+                             g_preset_scope >= kPresetScopeMixer ? &mixer : nullptr);
+}
+
 static PresetActionResult action_save_preset(HWND hwnd)
 {
     if (g_profile.empty())
@@ -1115,10 +1238,10 @@ static PresetActionResult action_save_preset(HWND hwnd)
     if (g_unsaved)
         snapshot_profile(g_profile);
     bool ok = write_engine_config();
-    if (ok && !save_profile_file(g_profile, g_cfg))
+    if (ok && !save_current_preset_file(g_profile))
         ok = false;
     if (ok)
-        g_unsaved = false;
+        capture_dirty_baseline(nullptr);
     set_status(ok ? "Preset saved" : "Could not save preset");
     InvalidateRect(hwnd, nullptr, FALSE);
     return ok ? PresetActionResult::Done : PresetActionResult::Failed;
@@ -1156,13 +1279,13 @@ static PresetActionResult action_save_named(HWND hwnd, const std::string& initia
     g_save_pending = false;
     if (profile_exists(name))
         snapshot_profile(name);
-    if (!save_profile_file(name, g_cfg)) {
+    if (!save_current_preset_file(name)) {
         set_status("Could not save preset");
         InvalidateRect(hwnd, nullptr, FALSE);
         return PresetActionResult::Failed;
     }
     g_profile = name;
-    g_unsaved = false;
+    capture_dirty_baseline(nullptr);
     scan_profile_dir();
     save_active_profile_name();
     write_engine_config();
@@ -1206,13 +1329,13 @@ static PresetActionResult action_save_as(HWND hwnd)
     g_save_pending = false;
     if (profile_exists(name))
         snapshot_profile(name);
-    if (!save_profile_file(name, g_cfg)) {
+    if (!save_current_preset_file(name)) {
         set_status("Could not save preset");
         InvalidateRect(hwnd, nullptr, FALSE);
         return PresetActionResult::Failed;
     }
     g_profile = name;
-    g_unsaved = false;
+    capture_dirty_baseline(nullptr);
     scan_profile_dir();
     save_active_profile_name();
     write_engine_config();
@@ -1294,19 +1417,22 @@ static PresetActionResult action_delete_named(HWND hwnd, const std::string& del)
     if (was_active) {
         g_profile = profile_exists("Default") ? "Default"
                    : (g_profiles.empty() ? "Default" : g_profiles[0]);
-        g_unsaved = false;
         LightEqConfig cfg;
         bool was_enabled = g_cfg.enabled;
-        if (load_profile_file(g_profile, &cfg)) {
-            g_cfg = cfg;
+        bool loaded = load_profile_file(g_profile, &cfg);
+        if (loaded) {
+            apply_loaded_preset(&g_cfg, cfg);
             g_cfg.enabled = was_enabled;
         } else {
             g_cfg = default_lighteq_config();
             g_cfg.enabled = was_enabled;
+            g_manual_preamp_db = g_cfg.preamp_db;
+            mixer_apply_preset(PresetMixerState());
         }
         KillTimer(hwnd, TIMER_SAVE);
         g_save_pending = false;
         save_active_profile_name();
+        capture_dirty_baseline(loaded ? &cfg.mixer : nullptr);
         write_engine_config();
     }
     char buf[200];
@@ -1625,8 +1751,9 @@ static void load_settings()
     g_rec_source = (int)rec_src;
     recorder_set_app_target(wide_to_utf8(reg_get_string(L"RecorderAppExe")),
                             wide_to_utf8(reg_get_string(L"RecorderAppName")));
-    g_rec_auto_level = reg_get_dword(L"RecorderAutoLevel", 1) != 0;
-    g_clip_guard = reg_get_dword(L"AutoClip", 0) != 0;
+    g_rec_auto_level = reg_get_dword(L"RecorderAutoLevel", 0) != 0;
+    g_rec_stereo_eq = reg_get_dword(L"RecorderStereoEq", 0) != 0;
+    g_clip_guard = reg_get_dword(L"AutoClip", 1) != 0;
     int mic_tenths = (int)reg_get_dword(L"RecorderMicDb", 0);
     int stereo_tenths = (int)reg_get_dword(L"RecorderStereoDb", 0);
     if (mic_tenths < -240) mic_tenths = -240;
@@ -1637,6 +1764,9 @@ static void load_settings()
     g_rec_stereo_db = (float)stereo_tenths / 10.0f;
     g_update_auto = reg_get_dword(L"UpdateCheckEnabled", 1) != 0;
     g_embedded_windows = reg_get_dword(L"EmbeddedWindows", 0) != 0;
+    DWORD preset_scope = reg_get_dword(L"PresetScope", kPresetScopeMixer);
+    g_preset_scope = preset_scope <= (DWORD)kPresetScopeFull ? (int)preset_scope
+                                                              : kPresetScopeMixer;
     g_update_latest = wide_to_utf8(reg_get_string(L"UpdateLatestVersion"));
     g_update_url = wide_to_utf8(reg_get_string(L"UpdateLatestUrl"));
     g_update_checked = reg_get_dword(L"UpdateLastCheck", 0) != 0;
@@ -1650,6 +1780,9 @@ static void refresh_settings_cache()
     g_remember_pos = reg_get_dword(L"RememberWindowPosition", 0) != 0;
     g_update_auto = reg_get_dword(L"UpdateCheckEnabled", 1) != 0;
     g_embedded_windows = reg_get_dword(L"EmbeddedWindows", 0) != 0;
+    DWORD preset_scope = reg_get_dword(L"PresetScope", kPresetScopeMixer);
+    g_preset_scope = preset_scope <= (DWORD)kPresetScopeFull ? (int)preset_scope
+                                                              : kPresetScopeMixer;
     g_realtek_popup_disabled = g_realtek_detected && rtk_popup_disabled();
 }
 
@@ -2367,7 +2500,7 @@ static void toggle_recording(HWND hwnd)
         g_rec_meter_l = 0.0f;
         g_rec_meter_r = 0.0f;
         recorder_set_manual_gains(g_rec_mic_db, g_rec_stereo_db);
-        if (!recorder_start(g_rec_source, g_rec_auto_level)) {
+        if (!recorder_start(g_rec_source, g_rec_auto_level, g_rec_stereo_eq)) {
             const std::string err = recorder_last_error();
             log_line("recorder start failed: %s",
                      err.empty() ? "unknown error" : err.c_str());
@@ -2380,6 +2513,17 @@ static void toggle_recording(HWND hwnd)
         }
     }
     update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void toggle_recorder_stereo_eq(HWND hwnd)
+{
+    if (recorder_is_recording())
+        return;
+    g_rec_stereo_eq = !g_rec_stereo_eq;
+    reg_set_dword(L"RecorderStereoEq", g_rec_stereo_eq ? 1 : 0);
+    set_status(g_rec_stereo_eq ? "Stereo mix recordings include the EQ"
+                               : "Stereo mix recordings are flat");
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
@@ -2599,9 +2743,30 @@ static void toggle_clip_guard(HWND hwnd)
     if (!g_clip_guard) {
         g_clip_last_tick = 0;
         g_clip_last_reduce = 0;
+        // Turning anti-clip off drops its automatic attenuation, keeping the manual setting.
+        if (g_cfg.preamp_db != g_manual_preamp_db) {
+            g_cfg.preamp_db = g_manual_preamp_db;
+            write_engine_config();
+        }
     }
+    // Auto clip belongs to the EQ, so every preset scope saves it.
+    refresh_dirty(hwnd);
     set_status(g_clip_guard ? "Auto clip enabled" : "Auto clip disabled");
     InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void apply_auto_clip(bool enabled)
+{
+    if (g_clip_guard == enabled)
+        return;
+    g_clip_guard = enabled;
+    reg_set_dword(L"AutoClip", g_clip_guard ? 1 : 0);
+    if (!g_clip_guard) {
+        g_clip_last_tick = 0;
+        g_clip_last_reduce = 0;
+    }
+    if (g_main_hwnd)
+        InvalidateRect(g_main_hwnd, nullptr, FALSE);
 }
 
 static void tray_show_window(HWND hwnd)
@@ -2619,7 +2784,7 @@ static void tray_open_update(HWND hwnd)
 static void tray_set_limiter_enabled(HWND hwnd, bool enabled)
 {
     g_cfg.limiter_enabled = enabled;
-    g_unsaved = true;
+    refresh_dirty(hwnd);
     bool ok = write_engine_config();
     set_status(ok ? (g_cfg.limiter_enabled ? "Output limiter enabled" : "Output limiter disabled")
                   : "Could not write config.txt");
@@ -2629,7 +2794,7 @@ static void tray_set_limiter_enabled(HWND hwnd, bool enabled)
 static void tray_set_limiter_ceiling(HWND hwnd, double ceiling)
 {
     g_cfg.limiter_ceiling_db = ceiling;
-    g_unsaved = true;
+    refresh_dirty(hwnd);
     bool ok = write_engine_config();
     char msg[64];
     snprintf(msg, sizeof(msg), "Limiter ceiling %.0f dB", g_cfg.limiter_ceiling_db);
@@ -2640,7 +2805,7 @@ static void tray_set_limiter_ceiling(HWND hwnd, double ceiling)
 static void tray_set_limiter_release(HWND hwnd, double release_ms)
 {
     g_cfg.limiter_release_ms = release_ms;
-    g_unsaved = true;
+    refresh_dirty(hwnd);
     bool ok = write_engine_config();
     char msg[64];
     if (g_cfg.limiter_release_ms <= 0.0)
@@ -2822,7 +2987,8 @@ static void check_external_config_change(HWND hwnd)
     if (!load_lighteq_config(lighteq_config_path(), &cfg) || cfg.bands.empty())
         return; // External write may still be in progress.
     g_cfg = cfg;
-    g_unsaved = false;
+    g_manual_preamp_db = g_cfg.preamp_db;
+    capture_dirty_baseline(nullptr);
     remember_config_stamp();
     log_line("config reloaded from disk");
     update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
@@ -2855,10 +3021,10 @@ static void invalidate_meter(HWND hwnd)
 
 static void update_from_mouse(HWND hwnd, int x, int y)
 {
-    g_unsaved = true;
     if (g_drag_kind == DRAG_PREAMP) {
         double t = clamp_d((double)(x - kTrackX) / (double)kTrackW, 0.0, 1.0);
         g_cfg.preamp_db = snap_d(kPreampMin + t * (kPreampMax - kPreampMin), kPreampStep);
+        g_manual_preamp_db = g_cfg.preamp_db;
         char buf[96];
         snprintf(buf, sizeof(buf), "Preamp: %.2f dB", g_cfg.preamp_db);
         set_status(buf);
@@ -2890,6 +3056,7 @@ static void update_from_mouse(HWND hwnd, int x, int y)
         InvalidateRect(hwnd, nullptr, FALSE);
         schedule_save(hwnd);
     }
+    refresh_dirty(hwnd);
 }
 
 static Gdiplus::Color gp(COLORREF c, BYTE a = 255)
@@ -3028,9 +3195,18 @@ static bool mixer_set_limiter(const MixerLimiter& l)
     g_cfg.limiter_ceiling_db = l.ceiling_db;
     g_cfg.limiter_lookahead_ms = l.lookahead_ms;
     g_cfg.limiter_release_ms = l.release_ms;
-    g_unsaved = true;
+    refresh_dirty(g_main_hwnd);
     InvalidateRect(g_main_hwnd, nullptr, FALSE);
     return write_engine_config();
+}
+
+static void mixer_mark_unsaved()
+{
+    if (g_preset_scope < kPresetScopeMixer)
+        return;
+    refresh_dirty(g_main_hwnd);
+    if (g_main_hwnd)
+        InvalidateRect(g_main_hwnd, nullptr, FALSE);
 }
 
 static void open_mixer(HWND hwnd)
@@ -3047,6 +3223,7 @@ static void open_mixer(HWND hwnd)
     host.open_presets = open_presets_window;
     host.save_prompt = [](HWND owner) { action_save_prompt(owner); };
     host.reload_profile = [](HWND owner) { select_profile(owner, g_profile); };
+    host.mark_unsaved = mixer_mark_unsaved;
     host.style_title_bar = apply_title_bar;
     host.embedded_windows = g_embedded_windows;
     mixer_open(host, g_theme);
@@ -3545,9 +3722,39 @@ static void paint_settings(HDC dc)
         }
     }
 
-    // Updates card: current version, last result and manual check / release link.
+    // Preset contents card: what Save writes into a preset file.
+    draw_card_rect(dc, kCardX, kPresetCardY, kCardW, kPresetCardH);
+    draw_text(dc, "Preset contents", 44, kPresetCardY + 8, 300, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    draw_text(dc, "Choose what Save stores in a preset.", 44, kPresetCardY + 24, 480, 22,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+    draw_text(dc, "Loading always applies everything stored in the file.", 44,
+              kPresetCardY + 48, 480, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+
+    fill_round(dc, (float)kScopeL, (float)kScopeT, (float)kScopeR, (float)kScopeB, 4,
+               g_theme.control, &g_theme.control_border);
+    static const char* kScopeLabels[3] = { "EQ", "EQ + Mixer", "EQ + Mixer + Limiter" };
+    for (int i = 0; i < 3; i++) {
+        bool selected = g_preset_scope == i;
+        bool hover = g_scope_hover == i || g_scope_pressed == i;
+        if (selected) {
+            COLORREF fill = g_scope_pressed == i ? shade_color(g_theme.accent, 0.82f)
+                                                  : g_theme.accent;
+            fill_round(dc, (float)kScopeSegL[i], (float)(kScopeT + 2), (float)kScopeSegR[i],
+                       (float)(kScopeB - 2), 3, fill, &g_theme.accent);
+        } else if (hover) {
+            fill_round(dc, (float)kScopeSegL[i], (float)(kScopeT + 2), (float)kScopeSegR[i],
+                       (float)(kScopeB - 2), 3, g_theme.control_hover, nullptr);
+        }
+        draw_text(dc, kScopeLabels[i], kScopeSegL[i], kScopeT + 2, kScopeSegR[i] - kScopeSegL[i],
+                  kScopeB - kScopeT - 4, DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_button_font,
+                  selected ? g_theme.on_accent : g_theme.text);
+    }
+
+    // Updates and diagnostics share one card with both buttons on the same row.
     draw_card_rect(dc, kCardX, kUpdateCardY, kCardW, kUpdateCardH);
-    draw_text(dc, "Updates", 44, kUpdateCardY + 8, 300, 16,
+    draw_text(dc, "Updates & diagnostics", 44, kUpdateCardY + 8, 400, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
 
     bool available = update_available();
@@ -3580,21 +3787,15 @@ static void paint_settings(HDC dc)
         hint_line = "Installed v" LIGHTAPO_VERSION_ANSI
                     ". Checks GitHub Releases once a day. No personal data is sent.";
     }
-    draw_text(dc, status_line.c_str(), 44, kUpdateCardY + 25, 690, 22,
+    draw_text(dc, status_line.c_str(), 44, kUpdateCardY + 26, 536, 22,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font, status_color);
-    draw_text(dc, hint_line.c_str(), 44, kUpdateCardY + 51, 690, 16,
+    draw_text(dc, hint_line.c_str(), 44, kUpdateCardY + 50, 536, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font,
               g_theme.text2);
 
     const char* btn_label = available ? "Update now" : (checking ? "Checking..." : "Check now");
     draw_plain_button(dc, kUpdateBtnL, kUpdateBtnT, kUpdateBtnR, kUpdateBtnB, btn_label,
                       g_update_btn_hover, g_update_btn_pressed, checking);
-
-    draw_card_rect(dc, kCardX, kDiagCardY, kCardW, kDiagCardH);
-    draw_text(dc, "Diagnostics", 44, kDiagCardY + 20, 300, 16,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
-    draw_text(dc, "Copy a system report to paste into bug reports.", 44, kDiagCardY + 37, 690, 22,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font, g_theme.text);
     draw_plain_button(dc, kDiagBtnL, kDiagBtnT, kDiagBtnR, kDiagBtnB, "Copy report",
                       g_diag_btn_hover, g_diag_btn_pressed, false);
 }
@@ -3930,7 +4131,7 @@ static void paint_recorder_module(HDC dc)
     draw_text(dc, "Recorder", 44, kRecCardY + 20, 100, 20,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
     if (recording) {
-        draw_text(dc, paused ? "PAUSED" : "REC", kRecTimerX, kRecTimerY - 20, kRecTimerW, 18,
+        draw_text(dc, paused ? "PAUSED" : "REC", kRecTimerX, kRecTimerY - 10, kRecTimerW, 16,
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_small_bold_font,
                   paused ? g_theme.yellow : g_theme.red);
     }
@@ -3967,6 +4168,14 @@ static void paint_recorder_module(HDC dc)
     snprintf(timer, sizeof(timer), "%02d:%02d:%02d", total / 3600, (total / 60) % 60, total % 60);
     draw_text(dc, timer, kRecTimerX, kRecTimerY, kRecTimerW, kRecTimerH,
               DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_header_font, g_theme.text);
+
+    if (g_rec_stereo_eq)
+        draw_action_button(dc, kRecEqL, kRecEqT, kRecEqR, kRecEqB, "Apply EQ",
+                           g_theme.accent, g_rec_hover == REC_CTL_EQ,
+                           g_rec_pressed == REC_CTL_EQ);
+    else
+        draw_plain_button(dc, kRecEqL, kRecEqT, kRecEqR, kRecEqB, "Apply EQ",
+                          g_rec_hover == REC_CTL_EQ, g_rec_pressed == REC_CTL_EQ, recording);
 
     // Manual source volumes (moving either slider switches auto-level off).
     struct RecSlider { int l, r, ctl; const char* label; float db; };
@@ -4024,7 +4233,7 @@ static void paint_recorder_module(HDC dc)
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font,
                   live_peak >= 1.0f ? g_theme.red : g_theme.text);
     }
-    int scale_y = kRecCardY + 180;
+    int scale_y = kRecCardY + 186;
     for (int i = 0; i < 5; i++) {
         int cx = kRecMeterBarL + (kRecMeterBarW * i) / 4;
         draw_text(dc, kMeterTicks[i], cx - 30, scale_y, 60, 14,
@@ -4566,6 +4775,11 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     g_diag_btn_hover = true;
                     SetCapture(hwnd);
                     InvalidateRect(hwnd, nullptr, FALSE);
+                } else if (scope_segment_at(x, y) >= 0) {
+                    g_scope_pressed = scope_segment_at(x, y);
+                    g_scope_hover = g_scope_pressed;
+                    SetCapture(hwnd);
+                    InvalidateRect(hwnd, nullptr, FALSE);
                 } else {
                     int row = setting_row_at(x, y);
                     if (row >= 0) {
@@ -4642,6 +4856,13 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         g_diag_btn_hover = over;
                         changed = true;
                     }
+                } else if (g_scope_pressed >= 0) {
+                    int seg = scope_segment_at(x, y);
+                    int hover = seg == g_scope_pressed ? seg : -1;
+                    if (hover != g_scope_hover) {
+                        g_scope_hover = hover;
+                        changed = true;
+                    }
                 } else if (g_pressed_setting >= 0) {
                     int row = setting_row_at(x, y);
                     int hover = (row == g_pressed_setting) ? row : -1;
@@ -4654,12 +4875,15 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     int hr = setting_row_at(x, y);
                     bool uh = point_in_update_button(x, y) && !g_update_checking;
                     bool dh = point_in_diag_button(x, y);
+                    int sh = scope_segment_at(x, y);
                     if (bh != g_back_hover || hr != g_hover_setting || uh != g_update_btn_hover ||
-                        dh != g_diag_btn_hover || mh != g_mic_nav_hover || ch != g_conn_nav_hover) {
+                        dh != g_diag_btn_hover || sh != g_scope_hover ||
+                        mh != g_mic_nav_hover || ch != g_conn_nav_hover) {
                         g_back_hover = bh;
                         g_hover_setting = hr;
                         g_update_btn_hover = uh;
                         g_diag_btn_hover = dh;
+                        g_scope_hover = sh;
                         g_mic_nav_hover = mh;
                         g_conn_nav_hover = ch;
                         changed = true;
@@ -4774,6 +4998,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_update_btn_pressed = false;
         g_diag_btn_hover = false;
         g_diag_btn_pressed = false;
+        g_scope_hover = -1;
+        g_scope_pressed = -1;
         g_mic_nav_hover = false;
         g_conn_nav_hover = false;
         g_mic_hover = MIC_CTL_NONE;
@@ -4867,6 +5093,26 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         } else {
                             set_status("Could not copy diagnostics");
                         }
+                    }
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
+                if (g_scope_pressed >= 0) {
+                    int seg = g_scope_pressed;
+                    g_scope_pressed = -1;
+                    bool click = scope_segment_at(x, y) == seg;
+                    if (GetCapture() == hwnd)
+                        ReleaseCapture();
+                    if (click && g_preset_scope != seg) {
+                        g_preset_scope = seg;
+                        reg_set_dword(L"PresetScope", (DWORD)g_preset_scope);
+                        static const char* kScopeStatus[3] = {
+                            "Presets save EQ only",
+                            "Presets save EQ and mixer",
+                            "Presets save EQ, mixer and limiter"
+                        };
+                        set_status(kScopeStatus[g_preset_scope]);
+                        refresh_dirty(hwnd);
                     }
                     InvalidateRect(hwnd, nullptr, FALSE);
                     return 0;
@@ -4993,6 +5239,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     toggle_recording_pause(hwnd);
                 else if (ctl == REC_CTL_SETTINGS)
                     show_recorder_source_menu(hwnd);
+                else if (ctl == REC_CTL_EQ)
+                    toggle_recorder_stereo_eq(hwnd);
                 else if (ctl == REC_CTL_LIST)
                     open_recordings_window(hwnd, recordings_host());
             }
@@ -5109,6 +5357,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_back_pressed = false;
         g_back_hover = false;
         g_pressed_setting = -1;
+        g_scope_hover = -1;
+        g_scope_pressed = -1;
         g_mic_pressed = MIC_CTL_NONE;
         g_mic_hover = MIC_CTL_NONE;
         g_conn_pressed = CONN_CTL_NONE;
@@ -5177,6 +5427,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         bool changed = false;
         if (point_in_preamp_slider(pt.x, pt.y)) {
             g_cfg.preamp_db = clamp_d(g_cfg.preamp_db + delta * kPreampStep, kPreampMin, kPreampMax);
+            g_manual_preamp_db = g_cfg.preamp_db;
             changed = true;
         } else if (point_in_bass_gain_slider(pt.x, pt.y)) {
             g_cfg.lowshelf_gain_db = clamp_d(g_cfg.lowshelf_gain_db + delta * kBassGainStep, kBassGainMin, kBassGainMax);
@@ -5195,7 +5446,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
         }
         if (changed) {
-            g_unsaved = true;
+            refresh_dirty(hwnd);
             InvalidateRect(hwnd, nullptr, FALSE);
             schedule_save(hwnd);
         }
@@ -5242,7 +5493,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         double next_preamp = clamp_d(g_cfg.preamp_db - 1.0, kPreampMin, kPreampMax);
                         if (next_preamp < g_cfg.preamp_db - 0.001) {
                             g_cfg.preamp_db = next_preamp;
-                            g_unsaved = true;
+                            refresh_dirty(hwnd);
                             if (write_engine_config()) {
                                 auto_clipped = true;
                                 char msg[96];
@@ -5446,6 +5697,12 @@ static void bind_presets_host()
     host.last_status = g_status;
     host.log = log_line;
     host.write_engine_config = write_engine_config;
+    host.apply_auto_clip = apply_auto_clip;
+    host.config_loaded = []() { g_manual_preamp_db = g_cfg.preamp_db; };
+    host.reset_dirty_baseline = [](const PresetMixerState* loaded_mixer) {
+        capture_dirty_baseline(loaded_mixer);
+    };
+    host.refresh_dirty = []() { refresh_dirty(g_main_hwnd); };
     host.save_prompt = action_save_prompt;
     host.rename_preset = action_rename_preset;
     host.delete_preset = action_delete_preset;
@@ -5477,6 +5734,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     if (load_profile_file(g_profile, &prof_cfg)) {
         g_cfg = prof_cfg;
         g_cfg.enabled = enabled;
+        if (prof_cfg.clip_present)
+            apply_auto_clip(prof_cfg.auto_clip);
     } else if (have_cfg) {
         g_cfg = saved_cfg;
     } else {
@@ -5487,11 +5746,14 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
         g_cfg = default_lighteq_config();
         g_cfg.enabled = enabled;
     }
-    g_unsaved = false;
+    g_manual_preamp_db = g_cfg.preamp_db;
     write_engine_config();
     log_line("started LightAPO v" LIGHTAPO_VERSION_ANSI " profile=%s enabled=%d",
              g_profile.c_str(), g_cfg.enabled ? 1 : 0);
     mixer_init();
+    if (g_cfg.mixer.present)
+        mixer_apply_preset(g_cfg.mixer);
+    capture_dirty_baseline(&g_cfg.mixer);
 
     enable_dpi_awareness();
     Gdiplus::GdiplusStartupInput gdiplus_input;

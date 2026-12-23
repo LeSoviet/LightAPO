@@ -490,6 +490,10 @@ static bool launch_installed_app()
 
 static int do_install(HINSTANCE inst)
 {
+    // First install shows the shortcut confirmation; updates and reinstalls
+    // finish quietly and just bring the app back.
+    const bool already_installed =
+        GetFileAttributesW(install_exe().c_str()) != INVALID_FILE_ATTRIBUTES;
     std::wstring tmp;
     if (!create_secure_temp_dir(tmp)) {
         show_message(L"Could not create a secure temporary folder.", MB_ICONERROR | MB_OK);
@@ -523,9 +527,11 @@ static int do_install(HINSTANCE inst)
     if (!g_quiet)
         launch_installed_app();
 
-    show_message(L"LightAPO was installed successfully.\n\n"
-                 L"A LightAPO shortcut was created on the desktop.",
-                 MB_ICONINFORMATION | MB_OK);
+    if (!already_installed) {
+        show_message(L"LightAPO was installed successfully.\n\n"
+                     L"LightAPO shortcuts were created on the desktop and in the Start menu.",
+                     MB_ICONINFORMATION | MB_OK);
+    }
     return 0;
 }
 

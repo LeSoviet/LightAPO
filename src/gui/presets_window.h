@@ -43,6 +43,10 @@ struct PresetsHost {
     const char* last_status = ""; // text of the latest set_status call
     void (*log)(const char*, ...) = nullptr;
     bool (*write_engine_config)() = nullptr;
+    void (*apply_auto_clip)(bool enabled) = nullptr;
+    void (*config_loaded)() = nullptr;
+    void (*reset_dirty_baseline)(const PresetMixerState* loaded_mixer) = nullptr;
+    void (*refresh_dirty)() = nullptr;
     PresetActionResult (*save_prompt)(HWND) = nullptr;
     PresetActionResult (*rename_preset)(HWND) = nullptr;
     PresetActionResult (*delete_preset)(HWND) = nullptr;
@@ -57,7 +61,12 @@ void presets_set_host(const PresetsHost& host);
 bool profile_path_for(const std::string& name, wchar_t* out);
 bool profile_exists(const std::string& name);
 bool load_profile_file(const std::string& name, LightEqConfig* out);
-bool save_profile_file(const std::string& name, const LightEqConfig& cfg);
+bool save_profile_file(const std::string& name, const LightEqConfig& cfg,
+                       int scope = kPresetScopeMixer,
+                       const PresetMixerState* mixer = nullptr);
+// Applies a loaded preset or snapshot to the live config (keeps the limiter when
+// the file has none) and applies its mixer section. Loading always applies the full file.
+void apply_loaded_preset(LightEqConfig* live, const LightEqConfig& loaded);
 void save_active_profile_name();
 void scan_profile_dir();
 void init_profiles();

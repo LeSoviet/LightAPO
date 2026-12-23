@@ -1,5 +1,6 @@
 #pragma once
 
+#include "config_format.h"
 #include "mixer_logic.h"
 
 #include <windows.h>
@@ -8,6 +9,7 @@
 #include <mmdeviceapi.h>
 #include <wrl/client.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -49,6 +51,13 @@ public:
     bool master_volume(float* volume) const;
     void set_master_volume(float volume);
 
+    // Preset mixer section: master volume plus per-app volume, pan and user mute
+    // (solo is transient and never stored). Pending entries wait for the app to appear.
+    void capture_preset(PresetMixerState* out) const;
+    void apply_preset_mixer(const PresetMixerState& state);
+    bool matches_preset(const PresetMixerState& state) const;
+    bool has_pending_preset() const { return !pending_apps_.empty() || pending_master_; }
+
 private:
     struct Session {
         std::wstring key;
@@ -59,6 +68,7 @@ private:
 
     bool open_device();
     void apply_mutes();
+    void apply_pending();
     void rebuild_tracks();
     SoloState::Keys present() const;
 
@@ -69,4 +79,7 @@ private:
     Microsoft::WRL::ComPtr<IAudioEndpointVolume> endpoint_;
     std::vector<Session> sessions_;
     std::vector<MixerTrack> tracks_;
+    std::map<std::wstring, PresetMixerApp> pending_apps_;
+    bool pending_master_ = false;
+    float pending_master_volume_ = 1.0f;
 };

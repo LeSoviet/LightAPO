@@ -124,6 +124,9 @@ struct MixerWindow {
     int drag_x = 0;
     double drag_value = 0.0;
     float out_l = 0.0f, out_r = 0.0f, reduction = 0.0f;
+    float num_out_l = 0.0f, num_out_r = 0.0f;
+    std::wstring out_db_text = L"-inf";
+    int level_text_div = 0;
     bool limiter_dirty = false;
     bool stale = true;
     HBITMAP background = nullptr;
@@ -295,7 +298,8 @@ static std::wstring fmt(const wchar_t* format, double value)
 
 static std::wstring db_text(double linear)
 {
-    return linear < 0.001 ? L"-inf" : fmt(L"%.1f", 20.0 * std::log10(linear));
+    // Same -inf threshold as the main window dBFS readout.
+    return linear < 0.00001 ? L"-inf" : fmt(L"%.1f", 20.0 * std::log10(linear));
 }
 
 static std::wstring pan_text(float pan)
@@ -586,6 +590,12 @@ static bool mixer_unsaved()
     return g_win.host.unsaved && g_win.host.unsaved();
 }
 
+static void mark_mixer_unsaved()
+{
+    if (g_win.host.mark_unsaved)
+        g_win.host.mark_unsaved();
+}
+
 // With no unsaved edits the Save/Ignore icons are hidden, so stretch the
 // preset selector to sit next to Close instead of floating mid-header.
 static int mixer_profile_r()
@@ -780,7 +790,7 @@ static float shown_reduction() { return g_limiter.enabled ? g_win.reduction : 0.
 static void paint_levels(HDC dc)
 {
     const Theme& t = g_win.theme;
-    text(dc, db_text(std::max(g_win.out_l, g_win.out_r)), kMasterCardX + 24, kBottomY + 36,
+    text(dc, g_win.out_db_text, kMasterCardX + 24, kBottomY + 36,
          220, 40, DT_LEFT, g_win.title_font, t.text);
     float volume = 0.0f;
     if (sessions().master_volume(&volume)) {
@@ -968,8 +978,10 @@ static void drag_move(int x, int y, bool fine)
     switch (g_win.drag.control) {
     case kFader: {
         const int i = dragged_index();
-        if (i >= 0)
+        if (i >= 0) {
             sessions().set_volume((size_t)i, fader_to_volume(slider_pos(x, kSliderL, kSliderW)));
+            mark_mixer_unsaved();
+        }
         break;
     }
     case kPan: {
@@ -980,11 +992,13 @@ static void drag_move(int x, int y, bool fine)
         if (std::fabs(pan) < 0.03)
             pan = 0.0;
         sessions().set_pan((size_t)i, (float)pan);
+        mark_mixer_unsaved();
         break;
     }
     case kMaster:
         sessions().set_master_volume(fader_to_volume(slider_pos(x, kMasterSliderL,
                                                                  kMasterSliderW)));
+        mark_mixer_unsaved();
         break;
     case kScroll:
         scroll_to(x);
@@ -1038,6 +1052,7 @@ static void press(int x, int y, bool ctrl)
         return;
     case kMute:
         sessions().toggle_mute((size_t)h.index);
+        mark_mixer_unsaved();
         break;
     case kSolo:
         sessions().click_solo((size_t)h.index, ctrl);
@@ -1074,16 +1089,19 @@ static void press(int x, int y, bool ctrl)
 static void double_click(int x, int y, bool ctrl)
 {
     const Hit h = hit_test(x, y);
-    if (h.control == kFader)
+    if (h.control == kFader) {
         sessions().set_volume((size_t)h.index, 1.0f);
-    else if (h.control == kPan)
+        mark_mixer_unsaved();
+    } else if (h.control == kPan) {
         sessions().set_pan((size_t)h.index, 0.0f);
-    else if (h.control == kCeiling) {
+        mark_mixer_unsaved();
+    } else if (h.control == kCeiling) {
         g_limiter.ceiling_db = MixerLimiter().ceiling_db;
         save_limiter();
-    } else if (h.control == kMaster)
+    } else if (h.control == kMaster) {
         sessions().set_master_volume(1.0f);
-    else {
+        mark_mixer_unsaved();
+    } else {
         press(x, y, ctrl);
         return;
     }
@@ -1097,15 +1115,19 @@ static void wheel(int x, int y, int steps, bool shift)
     if (h.control == kFader && !shift) {
         const float now = std::round(tracks[h.index].volume * 100.0f) / 100.0f;
         sessions().set_volume((size_t)h.index, now + steps * 0.05f);
+        mark_mixer_unsaved();
     } else if (h.control == kPan && !shift) {
         sessions().set_pan((size_t)h.index,
                            std::round((tracks[h.index].pan + steps * 0.1f) * 50) / 50);
+        mark_mixer_unsaved();
     } else if (h.control == kCeiling) {
         set_ceiling(g_limiter.ceiling_db + steps * 0.5);
     } else if (h.control == kMaster) {
         float volume = 0.0f;
-        if (sessions().master_volume(&volume))
+        if (sessions().master_volume(&volume)) {
             sessions().set_master_volume(std::round(volume * 100.0f) / 100.0f + steps * 0.05f);
+            mark_mixer_unsaved();
+        }
     } else {
         g_win.scroll -= steps;
     }
@@ -1165,14 +1187,30 @@ static void read_output_levels()
 {
     const LightEqMeterShared* m = g_win.host.meter ? g_win.host.meter() : nullptr;
     float l = 0.0f, r = 0.0f, reduction = 0.0f;
+    bool active = false;
     if (m && m->active && (DWORD)(GetTickCount() - (DWORD)m->update_tick) < 250) {
         l = leqm_bits_to_float(m->peak_l_bits);
         r = leqm_bits_to_float(m->peak_r_bits);
         reduction = -leqm_bits_to_float(m->limiter_gr_bits);
+        active = true;
     }
-    g_win.out_l = std::max(l, g_win.out_l * 0.86f);
-    g_win.out_r = std::max(r, g_win.out_r * 0.86f);
+    // Same smoothing and 4-tick text cadence as the main window dBFS readout.
+    if (active) {
+        g_win.out_l += (l - g_win.out_l) * 0.5f;
+        g_win.out_r += (r - g_win.out_r) * 0.5f;
+    } else {
+        g_win.out_l *= 0.965f;
+        g_win.out_r *= 0.965f;
+    }
+    if (g_win.out_l < 0.0005f) g_win.out_l = 0.0f;
+    if (g_win.out_r < 0.0005f) g_win.out_r = 0.0f;
     g_win.reduction = std::max(reduction, g_win.reduction * 0.86f);
+    if (++g_win.level_text_div >= 4) {
+        g_win.level_text_div = 0;
+        g_win.num_out_l = g_win.out_l;
+        g_win.num_out_r = g_win.out_r;
+        g_win.out_db_text = db_text(std::max(g_win.num_out_l, g_win.num_out_r));
+    }
 }
 
 static LRESULT CALLBACK mixer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -1293,8 +1331,32 @@ void mixer_init()
 
 void mixer_service()
 {
-    if (!g_win.hwnd && sessions().has_held())
-        sessions().refresh();
+    if (g_win.hwnd)
+        return;
+    MixerSessions& s = sessions();
+    if (s.has_held() || s.has_pending_preset())
+        s.refresh();
+}
+
+void mixer_capture_preset(PresetMixerState* out)
+{
+    if (!out)
+        return;
+    MixerSessions& s = sessions();
+    s.refresh();
+    s.capture_preset(out);
+}
+
+void mixer_apply_preset(const PresetMixerState& state)
+{
+    sessions().apply_preset_mixer(state);
+    if (g_win.hwnd)
+        redraw();
+}
+
+bool mixer_matches_preset(const PresetMixerState& state)
+{
+    return sessions().matches_preset(state);
 }
 
 void mixer_set_theme(const Theme& theme)

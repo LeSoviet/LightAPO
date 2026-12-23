@@ -4,6 +4,7 @@
 
 #include <string>
 
+#include "config_format.h"
 #include "meter_shared.h"
 #include "ui_theme.h"
 
@@ -28,6 +29,7 @@ struct MixerHost {
     void (*open_presets)(HWND owner) = nullptr;
     void (*save_prompt)(HWND owner) = nullptr;
     void (*reload_profile)(HWND owner) = nullptr;
+    void (*mark_unsaved)() = nullptr; // a mixer value changed and presets include the mixer
     void (*style_title_bar)(HWND) = nullptr;
     bool embedded_windows = false;
 };
@@ -40,5 +42,9 @@ void mixer_open(const MixerHost& host, const Theme& theme);
 // Non-null only while the Mixer runs as an embedded child of the main window.
 HWND mixer_window_hwnd();
 void mixer_set_theme(const Theme& theme);
+// Preset mixer section: master volume plus per-app volume, pan and user mute (never solo).
+void mixer_capture_preset(PresetMixerState* out);
+void mixer_apply_preset(const PresetMixerState& state);
+bool mixer_matches_preset(const PresetMixerState& state);
 // Ends any solo and closes the window.
 void mixer_shutdown();

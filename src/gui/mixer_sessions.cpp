@@ -90,6 +90,30 @@ static std::wstring lower(std::wstring s)
     return s;
 }
 
+static std::string utf8_from_wide(const std::wstring& s)
+{
+    if (s.empty())
+        return std::string();
+    int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0, nullptr, nullptr);
+    if (n <= 0)
+        return std::string();
+    std::string out((size_t)n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), &out[0], n, nullptr, nullptr);
+    return out;
+}
+
+static std::wstring preset_key_from_utf8(const std::string& s)
+{
+    if (s.empty())
+        return std::wstring();
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    if (n <= 0)
+        return std::wstring();
+    std::wstring out((size_t)n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &out[0], n);
+    return preset_app_name(out);
+}
+
 MixerSessions::MixerSessions()
 {
     state_.set_held(load_held());
@@ -143,6 +167,10 @@ void MixerSessions::refresh()
         sessions_.clear();
         tracks_.clear();
         return;
+    }
+    if (pending_master_ && endpoint_) {
+        endpoint_->SetMasterVolumeLevelScalar(pending_master_volume_, nullptr);
+        pending_master_ = false;
     }
     ComPtr<IAudioSessionEnumerator> list;
     int count = 0;
@@ -210,7 +238,39 @@ void MixerSessions::refresh()
     state_.keep_only(keys);
     for (const std::wstring& key : keys)
         state_.observe(key, muted.count(key) != 0);
+    apply_pending();
     apply_mutes();
+}
+
+void MixerSessions::apply_pending()
+{
+    if (pending_apps_.empty())
+        return;
+    for (auto it = pending_apps_.begin(); it != pending_apps_.end();) {
+        const PresetMixerApp& want = it->second;
+        bool matched = false;
+        for (const Session& s : sessions_) {
+            if (preset_app_name(s.key) != it->first)
+                continue;
+            matched = true;
+            const float volume = std::max(0.0f, std::min(1.0f, want.volume));
+            s.volume->SetMasterVolume(volume, nullptr);
+            if (s.channels) {
+                UINT32 n = 0;
+                if (SUCCEEDED(s.channels->GetChannelCount(&n)) && n >= 2) {
+                    float l = 1.0f, r = 1.0f;
+                    pan_to_gains(std::max(-1.0f, std::min(1.0f, want.pan)), &l, &r);
+                    s.channels->SetChannelVolume(0, l, nullptr);
+                    s.channels->SetChannelVolume(1, r, nullptr);
+                }
+            }
+            state_.set_user_mute(s.key, want.muted);
+        }
+        if (matched)
+            it = pending_apps_.erase(it);
+        else
+            ++it;
+    }
 }
 
 void MixerSessions::apply_mutes()
@@ -347,4 +407,81 @@ void MixerSessions::set_master_volume(float volume)
 {
     if (endpoint_)
         endpoint_->SetMasterVolumeLevelScalar(std::max(0.0f, std::min(1.0f, volume)), nullptr);
+}
+
+void MixerSessions::capture_preset(PresetMixerState* out) const
+{
+    if (!out)
+        return;
+    *out = PresetMixerState();
+    out->present = true;
+    float master = 0.0f;
+    if (master_volume(&master)) {
+        out->has_master = true;
+        out->master_volume = std::max(0.0f, std::min(1.0f, master));
+    }
+    for (const MixerTrack& t : tracks_) {
+        const std::wstring key = preset_app_name(t.key);
+        if (key.empty())
+            continue;
+        PresetMixerApp app;
+        app.app = utf8_from_wide(key);
+        app.volume = std::max(0.0f, std::min(1.0f, t.volume));
+        app.pan = t.can_pan ? std::max(-1.0f, std::min(1.0f, t.pan)) : 0.0f;
+        app.muted = t.muted;
+        out->apps.push_back(app);
+    }
+}
+
+bool MixerSessions::matches_preset(const PresetMixerState& state) const
+{
+    if (!state.present)
+        return true;
+    if (state.has_master) {
+        float master = 0.0f;
+        if (master_volume(&master) && std::fabs(master - state.master_volume) > 0.0005f)
+            return false;
+    }
+    for (const MixerTrack& t : tracks_) {
+        const std::wstring id = preset_app_name(t.key);
+        const PresetMixerApp* base = nullptr;
+        for (const PresetMixerApp& app : state.apps) {
+            if (preset_key_from_utf8(app.app) == id) {
+                base = &app;
+                break;
+            }
+        }
+        if (!base) {
+            // A new app at default values does not dirty the preset.
+            if (std::fabs(t.volume - 1.0f) > 0.0005f ||
+                (t.can_pan && std::fabs(t.pan) > 0.0005f) || t.muted)
+                return false;
+            continue;
+        }
+        if (std::fabs(t.volume - base->volume) > 0.0005f)
+            return false;
+        if (t.can_pan && std::fabs(t.pan - base->pan) > 0.0005f)
+            return false;
+        if (t.muted != base->muted)
+            return false;
+    }
+    return true;
+}
+
+void MixerSessions::apply_preset_mixer(const PresetMixerState& state)
+{
+    pending_apps_.clear();
+    pending_master_ = false;
+    if (!state.present)
+        return;
+    if (state.has_master) {
+        pending_master_ = true;
+        pending_master_volume_ = std::max(0.0f, std::min(1.0f, state.master_volume));
+    }
+    for (const PresetMixerApp& app : state.apps) {
+        const std::wstring key = preset_key_from_utf8(app.app);
+        if (!key.empty())
+            pending_apps_[key] = app;
+    }
+    refresh();
 }

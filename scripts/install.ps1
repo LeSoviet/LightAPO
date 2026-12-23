@@ -321,18 +321,20 @@ $json = $backup | ConvertTo-Json -Depth 5
 Set-Content -Path $backupPath -Value $json -Encoding UTF8
 
 $exePath = Join-Path $InstallDir "LightAPO.exe"
-$desktop = [Environment]::GetFolderPath("Desktop")
-if ($desktop) {
-    $linkPath = Join-Path $desktop "LightAPO.lnk"
-    $shell = New-Object -ComObject WScript.Shell
+$shell = New-Object -ComObject WScript.Shell
+function New-LightApoShortcut([string]$folder, [string]$label) {
+    if (-not $folder) { return }
+    $linkPath = Join-Path $folder "LightAPO.lnk"
     $sc = $shell.CreateShortcut($linkPath)
     $sc.TargetPath = $exePath
     $sc.WorkingDirectory = $InstallDir
     $sc.IconLocation = "$exePath,0"
     $sc.Description = "LightAPO"
     $sc.Save()
-    Write-Output "Desktop shortcut: $linkPath"
+    Write-Output "$label shortcut: $linkPath"
 }
+New-LightApoShortcut ([Environment]::GetFolderPath("Desktop")) "Desktop"
+New-LightApoShortcut ([Environment]::GetFolderPath("Programs")) "Start menu"
 
 Start-Service -Name Audiosrv
 Write-Output "Installed. Audio service restarted. Backup: $backupPath"

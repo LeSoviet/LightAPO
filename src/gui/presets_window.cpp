@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "config_format.h"
+#include "mixer_window.h"
 #include "preset_utils.h"
 #include "presets_logic.h"
 #include "presets_window.h"
@@ -113,10 +114,18 @@ bool load_profile_file(const std::string& name, LightEqConfig* out)
     wchar_t path[MAX_PATH];
     if (!profile_path_for(name, path))
         return false;
-    return load_lighteq_config(path, out);
+    if (!load_lighteq_config(path, out))
+        return false;
+    // Default presets keep auto clip on, including old copies without the key.
+    if (!profile_is_user(name) && !out->clip_present) {
+        out->auto_clip = true;
+        out->clip_present = true;
+    }
+    return true;
 }
 
-bool save_profile_file(const std::string& name, const LightEqConfig& cfg)
+bool save_profile_file(const std::string& name, const LightEqConfig& cfg, int scope,
+                       const PresetMixerState* mixer)
 {
     wchar_t final_path[MAX_PATH];
     if (!profile_path_for(name, final_path))
@@ -124,10 +133,31 @@ bool save_profile_file(const std::string& name, const LightEqConfig& cfg)
     wchar_t tmp_path[MAX_PATH];
     wcscpy_s(tmp_path, final_path);
     wcscat_s(tmp_path, L".tmp");
-    if (!save_lighteq_config(tmp_path, cfg))
+    PresetMixerState empty;
+    if (!save_preset_config(tmp_path, cfg, scope, mixer ? *mixer : empty))
         return false;
     return MoveFileExW(tmp_path, final_path,
                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+}
+
+void apply_loaded_preset(LightEqConfig* live, const LightEqConfig& loaded)
+{
+    if (!live)
+        return;
+    LightEqConfig next = loaded;
+    if (!loaded.limiter_present) {
+        next.limiter_enabled = live->limiter_enabled;
+        next.limiter_ceiling_db = live->limiter_ceiling_db;
+        next.limiter_release_ms = live->limiter_release_ms;
+        next.limiter_lookahead_ms = live->limiter_lookahead_ms;
+    }
+    next.enabled = live->enabled;
+    *live = next;
+    if (g_host && g_host->config_loaded)
+        g_host->config_loaded();
+    if (loaded.clip_present && g_host && g_host->apply_auto_clip)
+        g_host->apply_auto_clip(loaded.auto_clip);
+    mixer_apply_preset(loaded.mixer);
 }
 
 void save_active_profile_name()
@@ -222,11 +252,12 @@ bool select_profile(HWND hwnd, const std::string& name)
     }
     KillTimer(hwnd, g_host->save_timer);
     *g_host->save_pending = false;
-    bool was_enabled = g_host->cfg->enabled;
-    *g_host->cfg = cfg;
-    g_host->cfg->enabled = was_enabled;
+    apply_loaded_preset(g_host->cfg, cfg);
     *g_host->profile = name;
-    *g_host->unsaved = false;
+    if (g_host->reset_dirty_baseline)
+        g_host->reset_dirty_baseline(&cfg.mixer);
+    else
+        *g_host->unsaved = false;
     save_active_profile_name();
     bool ok = g_host->write_engine_config();
     if (ok) {
@@ -317,9 +348,12 @@ bool apply_history_file(HWND hwnd, const std::string& path)
         return false;
     }
     bool enabled = g_host->cfg->enabled;
-    *g_host->cfg = cfg;
+    apply_loaded_preset(g_host->cfg, cfg);
     g_host->cfg->enabled = enabled;
-    *g_host->unsaved = true;
+    if (g_host->refresh_dirty)
+        g_host->refresh_dirty();
+    else
+        *g_host->unsaved = true;
     KillTimer(hwnd, g_host->save_timer);
     *g_host->save_pending = false;
     bool ok = g_host->write_engine_config();

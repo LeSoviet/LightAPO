@@ -36,6 +36,21 @@ inline float gains_to_pan(float left, float right)
     return right > left ? 1.0f - left / top : right / top - 1.0f;
 }
 
+// Preset files store apps by lower-case executable file name (or "system") so
+// presets stay portable and do not embed local paths.
+inline std::wstring preset_app_name(const std::wstring& key)
+{
+    if (key == L"system")
+        return key;
+    size_t slash = key.find_last_of(L"\\/");
+    std::wstring base = slash == std::wstring::npos ? key : key.substr(slash + 1);
+    for (wchar_t& c : base) {
+        if (c >= L'A' && c <= L'Z')
+            c = (wchar_t)(c - L'A' + L'a');
+    }
+    return base;
+}
+
 // Windows has no solo, so soloing mutes the other apps. Windows also remembers each
 // app's mute after it closes. "held" lists the apps muted by solo and not by the user:
 // it is saved to disk so they can always be unmuted later, even after a crash.

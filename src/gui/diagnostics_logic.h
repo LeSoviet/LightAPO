@@ -60,7 +60,7 @@ struct DiagnosticsSnapshot {
     int mic_channels = 0;
     double mic_boost_db = 0.0;
     std::string recorder_source;
-    bool rec_auto_level = true;
+    bool rec_auto_level = false;
     double rec_mic_db = 0.0;
     double rec_stereo_db = 0.0;
 

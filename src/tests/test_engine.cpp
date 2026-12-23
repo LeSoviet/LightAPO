@@ -331,6 +331,77 @@ static void run_config_size_checks()
     DeleteFileW(path);
 }
 
+static void run_preset_scope_checks()
+{
+    wchar_t dir[MAX_PATH], path[MAX_PATH];
+    GetTempPathW(MAX_PATH, dir);
+    GetTempFileNameW(dir, L"leq", 0, path);
+    LightEqConfig base = default_lighteq_config();
+    base.preamp_db = -3.0;
+    base.limiter_enabled = true;
+    base.limiter_ceiling_db = -2.0;
+    base.limiter_release_ms = 80.0;
+    base.limiter_lookahead_ms = 4.0;
+    base.auto_clip = true;
+    PresetMixerState mixer;
+    mixer.present = true;
+    mixer.has_master = true;
+    mixer.master_volume = 0.42f;
+    mixer.apps.push_back({ "spotify.exe", 0.35f, -0.5f, true });
+    mixer.apps.push_back({ "system", 0.8f, 0.1f, false });
+
+    LightEqConfig loaded;
+    check(save_preset_config(path, base, kPresetScopeEq, mixer) &&
+          load_lighteq_config(path, &loaded),
+          "EQ-only preset round-trip", 0);
+    check(!loaded.limiter_present && !loaded.mixer.present && loaded.preamp_db == -3.0 &&
+          loaded.bands.size() == base.bands.size() && !loaded.limiter_enabled &&
+          loaded.clip_present && loaded.auto_clip,
+          "EQ-only preset keeps auto clip and omits limiter and mixer", 0);
+
+    check(save_preset_config(path, base, kPresetScopeMixer, mixer) &&
+          load_lighteq_config(path, &loaded),
+          "mixer preset round-trip", 0);
+    check(!loaded.limiter_present && !loaded.limiter_enabled && loaded.clip_present &&
+          loaded.auto_clip && loaded.mixer.present && loaded.mixer.has_master &&
+          std::fabs(loaded.mixer.master_volume - 0.42f) < 0.0001f &&
+          loaded.mixer.apps.size() == 2 &&
+          loaded.mixer.apps[0].app == "spotify.exe" &&
+          std::fabs(loaded.mixer.apps[0].volume - 0.35f) < 0.0001f &&
+          std::fabs(loaded.mixer.apps[0].pan + 0.5f) < 0.0001f &&
+          loaded.mixer.apps[0].muted &&
+          loaded.mixer.apps[1].app == "system" && !loaded.mixer.apps[1].muted,
+          "mixer preset stores auto clip, master and per-app values and omits limiter", 0);
+
+    check(save_preset_config(path, base, kPresetScopeFull, mixer) &&
+          load_lighteq_config(path, &loaded),
+          "full preset round-trip", 0);
+    check(loaded.limiter_present && loaded.limiter_enabled && loaded.limiter_ceiling_db == -2.0 &&
+          loaded.limiter_release_ms == 80.0 && loaded.limiter_lookahead_ms == 4.0 &&
+          loaded.clip_present && loaded.auto_clip && loaded.mixer.present,
+          "full preset stores limiter, auto clip and mixer", 0);
+
+    PresetMixerState absent;
+    check(save_preset_config(path, base, kPresetScopeFull, absent) &&
+          load_lighteq_config(path, &loaded) && !loaded.mixer.present,
+          "full scope omits mixer when no mixer state was captured", 0);
+
+    LightEqConfig cfg;
+    check(!load_text("mixer_app=spotify.exe|oops|0|0\n", &cfg),
+          "parser rejects invalid mixer app entries", 0);
+    load_text("preamp_db=0\n", &cfg);
+    check(!cfg.limiter_present && !cfg.clip_present && !cfg.mixer.present,
+          "files without optional sections report them absent", 0);
+    check(save_lighteq_config(path, base) && load_lighteq_config(path, &loaded) &&
+          !loaded.clip_present && loaded.limiter_present && !loaded.mixer.present,
+          "engine config omits the preset auto clip", 0);
+
+    check(preset_app_name(L"C:\\Program Files\\App\\Spotify.EXE") == L"spotify.exe" &&
+          preset_app_name(L"system") == L"system",
+          "preset app names keep only the lower-case executable name", 0);
+    DeleteFileW(path);
+}
+
 static void run_limiter_checks()
 {
     const int sr = 48000;
@@ -1066,6 +1137,7 @@ int main(int argc, char** argv)
 {
     run_checks();
     run_config_size_checks();
+    run_preset_scope_checks();
     run_limiter_checks();
     run_mixer_checks();
     run_presets_checks();
