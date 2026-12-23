@@ -953,6 +953,17 @@ static void run_mode_checks()
     cfg.advanced = { { EqShape::LowCut, 35.0, 0.0, 0.71, true }, { EqShape::Bell, 1000.0, 6.0, 1.4, true },
                      { EqShape::Notch, 3000.0, 0.0, 4.0, true }, { EqShape::HighShelf, 9000.0, -4.0, 0.71, true },
                      { EqShape::Bell, 200.0, 12.0, 2.0, false } };
+    LightEqConfig dragged = cfg;
+    dragged.advanced[1].freq = 1234.56789012;
+    dragged.advanced[1].gain = 3.14159265;
+    dragged.preamp_db = -1.0 / 3.0;
+    save_lighteq_config(path, dragged);
+    check(load_lighteq_config(path, &back) && same_lighteq_settings(back, dragged), "settings are the same after saving them", 0);
+    back.enabled = !back.enabled;
+    check(same_lighteq_settings(back, dragged), "the switch does not count as a change", 0);
+    back.advanced[4].on = !back.advanced[4].on;
+    check(!same_lighteq_settings(back, dragged), "any other change is noticed", 0);
+
     save_lighteq_config(path, cfg);
     bool same = load_lighteq_config(path, &back) && back.mode == EQ_ADVANCED && back.advanced.size() == 5 &&
                 back.simple.size() == 4 && back.simple[1].gain == -2.5 && back.bands[10].gain == 4.5 &&

@@ -35,7 +35,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 - `src/common/config_format.*` - config/profile text format and portable path resolution.
   - `lighteq_data_dir()` resolves `%ProgramData%\LightAPO`; if that does not exist but legacy `%ProgramData%\LightEQ` exists, it falls back to the legacy directory.
   - Paths: `config.txt`, `meter.bin`, `flat.bin`, `profiles\`, `history\`, `active_profile.txt`.
-  - Config format: `enabled`, `preamp_db`, `lowshelf_fc`, `lowshelf_gain_db`, `graphic_eq=freq:gain,...` (31 bands from 20 Hz to 20 kHz in `Original`, 512 calculated points in the other modes) and `eq_mode`, `original_eq`, `simple_eq`, `advanced_eq` with the bands of each mode.
+  - Config format: `enabled`, `preamp_db`, `lowshelf_fc`, `lowshelf_gain_db`, `graphic_eq=freq:gain,...` (31 bands from 20 Hz to 20 kHz in `Original`, 512 calculated points in the other modes) and `eq_mode`, `original_eq`, `simple_eq`, `advanced_eq` with the bands of each mode. It always has the settings in use, also with `enabled=0` and without Save; the app opens with them.
 - `src/gui/eq_gui.cpp` - the main window: state, actions, mouse, keyboard, timers, tray and start of the program. `src/gui/app.h` is what it offers to the pages.
 - `src/gui/page_main.cpp`, `src/gui/page_settings.cpp` - what is on screen. A page is a function that receives a `Ui` and puts texts and controls on it; the same function runs to paint, to find what is under the mouse, for the keyboard, screen readers and tests. Add a control in one place and all of that works.
 - `src/gui/ui_kit.*` - drawing helpers, fonts and the look of every control. `src/gui/ui_theme.*` - the colors of the themes.

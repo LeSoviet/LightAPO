@@ -378,7 +378,7 @@ bool load_lighteq_config(const wchar_t* path, LightEqConfig* out)
     return true;
 }
 
-bool save_lighteq_config(const wchar_t* path, const LightEqConfig& cfg)
+static std::string config_text(const LightEqConfig& cfg)
 {
     std::string out;
     char buf[128];
@@ -405,7 +405,21 @@ bool save_lighteq_config(const wchar_t* path, const LightEqConfig& cfg)
     }
     write_points("simple_eq", cfg.simple, &out);
     write_points("advanced_eq", cfg.advanced, &out);
+    return out;
+}
 
+bool same_lighteq_settings(LightEqConfig a, LightEqConfig b)
+{
+    if (a.mode != b.mode)
+        return false;
+    a.mode = b.mode = EQ_ORIGINAL; // the curve of the other modes comes from their points
+    a.enabled = b.enabled;
+    return config_text(a) == config_text(b);
+}
+
+bool save_lighteq_config(const wchar_t* path, const LightEqConfig& cfg)
+{
+    const std::string out = config_text(cfg);
     FILE* f = nullptr;
     if (_wfopen_s(&f, path, L"wb") != 0 || !f)
         return false;

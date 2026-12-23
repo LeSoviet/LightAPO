@@ -61,3 +61,5 @@ void clamp_lighteq_config(LightEqConfig* cfg);
 // "graphic_eq" is always what the engine plays, so any version of LightAPO can play any preset.
 bool load_lighteq_config(const wchar_t* path, LightEqConfig* out);
 bool save_lighteq_config(const wchar_t* path, const LightEqConfig& cfg);
+// Everything but the switch, with the precision of the file.
+bool same_lighteq_settings(LightEqConfig a, LightEqConfig b);

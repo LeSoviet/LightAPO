@@ -211,11 +211,65 @@ static class Program
         }
         bool tour = args.Contains("--tour");
         Session(root, 0, 100, (app, config, automation) => Run(app, config, automation, tour));
+        Session(root, 0, 100, (app, config, automation) => Reopen(root, app, config, automation));
         Session(root, 1, 125, (_, _, _) => Look("125", 1));
         Session(root, 2, 150, (_, _, _) => Look("150", 2));
         Session(root, 3, 200, (_, _, _) => Look("200", 3));
         Console.WriteLine(failures == 0 ? "UI_TESTS_OK" : $"{failures} UI test(s) failed");
         return failures == 0 ? 0 : 1;
+    }
+
+    // Closes and opens the app: it goes on with the last settings, saved or not.
+    static void Reopen(string root, Process first, string config, UIA3Automation automation)
+    {
+        Process app = first;
+        void Again(Action? closed = null)
+        {
+            Native.PostMessage(hwnd, 0x111, 2002, 0);
+            app.WaitForExit(5000);
+            closed?.Invoke();
+            app = Native.Start(Path.Combine(root, "build", "LightAPOTest.exe"), Path.GetDirectoryName(Path.GetDirectoryName(config))!);
+            hwnd = IntPtr.Zero;
+            Until(() => (hwnd = Native.FindWindow("LightAPOTestWindow", null)) != IntPtr.Zero);
+            window = automation.FromHandle(hwnd);
+            Until(() => window.FindFirstChild("preamp") != null);
+        }
+        bool Unsaved() => Find("preset").Name.EndsWith("(unsaved)") && Find("revert").IsEnabled;
+        try
+        {
+            Again();
+            Check(!Unsaved(), "without changes it opens with the preset");
+            Click("mode-simple");
+            Until(() => State("mode-simple") == ToggleState.On);
+            Find("preamp").Patterns.RangeValue.Pattern.SetValue(-5);
+            Again();
+            Check(State("mode-simple") == ToggleState.On && Value("preamp") == -5, "it opens with the last settings");
+            Check(Unsaved(), "and says that they are not saved");
+            Click("eq");
+            Until(() => State("eq") == ToggleState.Off);
+            Again();
+            Check(State("eq") == ToggleState.Off && State("mode-simple") == ToggleState.On && Value("preamp") == -5 && Unsaved(),
+                  "also when the equalizer was off");
+            Click("revert");
+            Check(Until(() => State("mode-original") == ToggleState.On) && Value("preamp") == 0 && !Unsaved(), "Revert goes back to the preset");
+            Again();
+            Check(State("mode-original") == ToggleState.On && Value("preamp") == 0 && !Unsaved(), "and the next time it opens with the preset");
+            Again(() =>
+            {
+                File.WriteAllText(Path.Combine(Path.GetDirectoryName(config)!, "active_profile.txt"), "Rock");
+                File.WriteAllText(config, "enabled=0\npreamp_db=0\nlowshelf_fc=70\nlowshelf_gain_db=0\ngraphic_eq=" +
+                    string.Join(",", new[] { 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000,
+                                             2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000, 20000 }.Select(f => f + ":0")) + "\n");
+            });
+            Check(State("eq") == ToggleState.Off && Find("preset").Name == "Preset: Rock" && Value("band-20") == 3 && !Unsaved(),
+                  "a flat file left by an older version while it was off does not replace the preset");
+        }
+        finally
+        {
+            if (!app.HasExited)
+                app.Kill();
+            app.WaitForExit();
+        }
     }
 
     static void Pictures(string config, string folder)

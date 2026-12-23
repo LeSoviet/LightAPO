@@ -1722,19 +1722,37 @@ static bool read_config_stamp(ULONGLONG& mtime, DWORD& size)
 
 static bool write_engine_config()
 {
-    LightEqConfig out = g_cfg;
-    if (!out.enabled) {
-        out = default_lighteq_config();
-        out.enabled = false;
-        out.limiter_enabled = g_cfg.limiter_enabled;
-        out.limiter_ceiling_db = g_cfg.limiter_ceiling_db;
-        out.limiter_release_ms = g_cfg.limiter_release_ms;
-        out.limiter_lookahead_ms = g_cfg.limiter_lookahead_ms;
-    }
-    const bool ok = save_atomic(out);
+    const bool ok = save_atomic(g_cfg);
     if (ok)
         g_config_stamp_valid = read_config_stamp(g_config_mtime, g_config_size);
     return ok;
+}
+
+static bool differs_from_preset()
+{
+    LightEqConfig preset;
+    return load_profile_file(g_profile, &preset) && !same_lighteq_settings(g_cfg, preset);
+}
+
+// The app opens with the last settings, saved in the preset or not.
+static void load_last_settings()
+{
+    LightEqConfig last, preset;
+    const bool have_last = load_lighteq_config(lighteq_config_path(), &last) && !last.bands.empty();
+    const bool have_preset = load_profile_file(g_profile, &preset) && !preset.bands.empty();
+    bool use_last = have_last;
+    if (have_last && have_preset && !last.enabled) {
+        // Up to 1.2.26 the file was flat while the equalizer was off: then only the preset has the settings.
+        LightEqConfig flat = default_lighteq_config();
+        flat.limiter_enabled = last.limiter_enabled;
+        flat.limiter_ceiling_db = last.limiter_ceiling_db;
+        flat.limiter_release_ms = last.limiter_release_ms;
+        flat.limiter_lookahead_ms = last.limiter_lookahead_ms;
+        use_last = !same_lighteq_settings(last, flat);
+    }
+    g_cfg = use_last ? last : have_preset ? preset : default_lighteq_config();
+    g_cfg.enabled = have_last ? last.enabled : true;
+    g_unsaved = differs_from_preset();
 }
 
 static void check_external_config_change(HWND hwnd)
@@ -1750,7 +1768,7 @@ static void check_external_config_change(HWND hwnd)
     if (!load_lighteq_config(lighteq_config_path(), &cfg) || cfg.bands.empty())
         return; // External write may still be in progress.
     g_cfg = cfg;
-    g_unsaved = false;
+    g_unsaved = differs_from_preset();
     g_config_stamp_valid = read_config_stamp(g_config_mtime, g_config_size);
     log_line("config reloaded from disk");
     update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
@@ -2822,27 +2840,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
         start_hidden = true;
 
     init_profiles();
-    LightEqConfig saved_cfg = {};
-    bool have_cfg = load_lighteq_config(lighteq_config_path(), &saved_cfg);
-    bool enabled = have_cfg ? saved_cfg.enabled : true;
-    LightEqConfig prof_cfg;
-    if (load_profile_file(g_profile, &prof_cfg)) {
-        g_cfg = prof_cfg;
-        g_cfg.enabled = enabled;
-    } else if (have_cfg) {
-        g_cfg = saved_cfg;
-    } else {
-        g_cfg = default_lighteq_config();
-        g_cfg.enabled = enabled;
-    }
-    if (g_cfg.bands.empty()) {
-        g_cfg = default_lighteq_config();
-        g_cfg.enabled = enabled;
-    }
-    g_unsaved = false;
+    load_last_settings();
     write_engine_config();
-    log_line("started LightAPO v" LIGHTAPO_VERSION_ANSI " profile=%s enabled=%d",
-             g_profile.c_str(), g_cfg.enabled ? 1 : 0);
+    log_line("started LightAPO v" LIGHTAPO_VERSION_ANSI " profile=%s%s enabled=%d",
+             g_profile.c_str(), g_unsaved ? " (unsaved changes)" : "", g_cfg.enabled ? 1 : 0);
     mixer_service(); // apps left silent by a solo when the program closed unexpectedly
 
     enable_dpi_awareness();
