@@ -2,6 +2,10 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-23 - v1.2.30 release
+
+- Released `v1.2.30` from `main` (commit `919ae01`): embedded-windows Settings toggle (Presets/Recordings/Mixer as full-client child windows, embedded Presets shows Snapshots below), History→Snapshots rename, native Windows icons (SIID_AUDIOFILES presets, MP3 file icon recordings), Mixer exact-fit/centered canvas + taller header/rows + centered opening, unified page headers, Settings rename + subtitle, 12 px scrollbar gutters, flicker fixes. Verified: `release-local.ps1` BUILD_OK + tests, installed hash matches build, installed title/uninstall version 1.2.30, GitHub release assets published, repo clean.
+
 ## 2026-12-23 - presets Close + Snapshots rename, star rows, vertical centering, mixer subtitle
 
 - `presets_window.cpp`: header now `Snapshots`/`Back` (512..624) plus explicit `Close` (632..696, `preset_close_hit`) in both views; user-visible "History" renamed to standard `Snapshots` (title, button, footer, status, profile menu in `eq_gui.cpp`); default-preset and snapshot rows use star U+E734 (was document/clock); snapshots view restyled (group headers as tinted strips with accent bar, entry-only count in title, star in accent on hover).
