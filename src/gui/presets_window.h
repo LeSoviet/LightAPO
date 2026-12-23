@@ -18,6 +18,8 @@ struct PresetsHost {
     HFONT* small_bold_font = nullptr;
     HFONT* title_font = nullptr;
     HFONT* header_font = nullptr;
+    HFONT* icon_font = nullptr;
+    HFONT* button_font = nullptr;
     HICON* icon_big = nullptr;
     HICON* icon_small = nullptr;
     std::vector<std::string>* profiles = nullptr;
@@ -41,9 +43,9 @@ struct PresetsHost {
     void (*log)(const char*, ...) = nullptr;
     bool (*write_engine_config)() = nullptr;
     PresetActionResult (*save_prompt)(HWND) = nullptr;
-    PresetActionResult (*save_as)(HWND) = nullptr;
     PresetActionResult (*rename_preset)(HWND) = nullptr;
     PresetActionResult (*delete_preset)(HWND) = nullptr;
+    PresetActionResult (*delete_named)(HWND, const std::string&) = nullptr;
     std::string (*wide_to_utf8)(const std::wstring&) = nullptr;
     std::wstring (*utf8_to_wide)(const std::string&) = nullptr;
 };

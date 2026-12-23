@@ -173,17 +173,20 @@ static void paint_recordings_window(HDC dc)
     FillRect(dc, &all, bg);
     DeleteObject(bg);
 
-    g_host.draw_text(dc, "Recent recordings", 20, 10, 400, 36,
+    g_host.fill_round(dc, 16, 6, 544, 70, 8, theme.card, &theme.card_border);
+    g_host.draw_text(dc, "Recent recordings", 32, 8, 400, 34,
                      DT_LEFT | DT_VCENTER | DT_SINGLELINE, *g_host.header_font, theme.text);
-    g_host.draw_text(dc, "Play to listen, or copy to the clipboard.", 20, 44, 430, 18,
+    g_host.draw_text(dc, "Play to listen, or copy to the clipboard.", 32, 42, 410, 16,
                      DT_LEFT | DT_VCENTER | DT_SINGLELINE, *g_host.small_font, theme.text2);
-    g_host.draw_plain_button(dc, 464, 14, 540, 44, "Close",
+    g_host.draw_plain_button(dc, 464, 23, 528, 53, "Close",
                              g_recwin.close_hover, g_recwin.close_pressed, false);
+    g_host.fill_round(dc, 16, 78, 544, 526, 8, theme.card, &theme.card_border);
 
     int count = (int)g_recwin.items.size();
     if (count == 0) {
-        g_host.draw_text(dc, "No recordings yet.", 20, 130, 520, 24,
-                         DT_CENTER | DT_VCENTER | DT_SINGLELINE, *g_host.font, theme.text2);
+        g_host.draw_text(dc, "No recordings yet.", kRecWinRowX, kRecWinListY + 10,
+                         kRecWinRowW, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                         *g_host.small_font, theme.text2);
     } else {
         int visible = count - g_recwin.scroll;
         if (visible > kRecWinVisibleRows)
@@ -192,29 +195,38 @@ static void paint_recordings_window(HDC dc)
             int idx = g_recwin.scroll + slot;
             int y = kRecWinListY + slot * kRecWinRowPitch;
             bool active = (g_recwin.hover == idx || g_recwin.pressed == idx);
-            COLORREF fill = g_recwin.pressed == idx ? theme.control_pressed
-                            : active ? theme.control_hover : theme.control;
-            g_host.fill_round(dc, (float)kRecWinRowX, (float)y,
-                              (float)(kRecWinRowX + kRecWinRowW), (float)(y + kRecWinRowH),
-                              6, fill, &theme.control_border);
+            if (active) {
+                COLORREF fill = g_recwin.pressed == idx ? theme.control_pressed
+                                : theme.control_hover;
+                g_host.fill_round(dc, (float)kRecWinRowX, (float)y,
+                                  (float)(kRecWinRowX + kRecWinRowW), (float)(y + kRecWinRowH),
+                                  6, fill, nullptr);
+            }
             const RecordingEntry& e = g_recwin.items[idx];
             bool playing = g_rec_playing && g_rec_playing_path == e.path;
             if (g_recwin.copied == idx)
-                g_host.fill_round(dc, (float)kRecWinRowX, (float)y, (float)(kRecWinRowX + 4),
-                                  (float)(y + kRecWinRowH), 2, theme.accent, nullptr);
+                g_host.fill_round(dc, (float)kRecWinRowX, (float)y, (float)(kRecWinRowX + 3),
+                                  (float)(y + kRecWinRowH), 1.5f, theme.accent, nullptr);
             else if (playing)
-                g_host.fill_round(dc, (float)kRecWinRowX, (float)y, (float)(kRecWinRowX + 4),
-                                  (float)(y + kRecWinRowH), 2, theme.green, nullptr);
-            g_host.draw_text(dc, e.name, 32, y + 4, 350, 22,
+                g_host.fill_round(dc, (float)kRecWinRowX, (float)y, (float)(kRecWinRowX + 3),
+                                  (float)(y + kRecWinRowH), 1.5f, theme.green, nullptr);
+            g_host.draw_text(dc, e.name, kRecWinRowX + 12, y + 4, kRecWinRowW - 168, 22,
                              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                              *g_host.font, theme.text);
-            g_host.draw_text(dc, e.meta, 32, y + 24, 350, 16,
-                             DT_LEFT | DT_VCENTER | DT_SINGLELINE, *g_host.small_font, theme.text2);
-            g_host.draw_plain_button(dc, 390, y + 8, 446, y + 38, "Copy",
-                                     g_recwin.hover_copy == idx, g_recwin.pressed_copy == idx, false);
-            g_host.draw_action_button(dc, 454, y + 8, 530, y + 38, playing ? "Stop" : "Play",
-                                      playing ? theme.red : theme.green,
+            g_host.draw_text(dc, e.meta, kRecWinRowX + 12, y + 24, kRecWinRowW - 168, 16,
+                             DT_LEFT | DT_VCENTER | DT_SINGLELINE, *g_host.small_font,
+                             theme.text2);
+            g_host.draw_plain_button(dc, 368, y + 8, 424, y + 38, "Copy",
+                                     g_recwin.hover_copy == idx, g_recwin.pressed_copy == idx,
+                                     false);
+            g_host.draw_action_button(dc, 432, y + 8, 508, y + 38, playing ? "Stop" : "Play",
+                                      playing ? theme.red : theme.accent,
                                       g_recwin.hover_play == idx, g_recwin.pressed_play == idx);
+            if (slot < visible - 1)
+                g_host.fill_round(dc, (float)(kRecWinRowX + 12),
+                                  (float)(y + kRecWinRowPitch - 1),
+                                  (float)(kRecWinRowX + kRecWinRowW - 12),
+                                  (float)(y + kRecWinRowPitch), 0, theme.card_border, nullptr);
         }
         if (recwin_has_scrollbar(count)) {
             float sx = (float)kRecWinScrollX;
@@ -229,14 +241,11 @@ static void paint_recordings_window(HDC dc)
         }
     }
 
-    if (!g_recwin.status.empty()) {
-        g_host.draw_text(dc, g_recwin.status.c_str(), 20, 510, 520, 22,
-                         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                         *g_host.small_font, theme.text);
-    }
-
+    bool has_status = !g_recwin.status.empty();
     char footer[160];
-    if (count > kRecWinVisibleRows) {
+    if (has_status) {
+        snprintf(footer, sizeof(footer), "%s", g_recwin.status.c_str());
+    } else if (count > kRecWinVisibleRows) {
         int first = g_recwin.scroll + 1;
         int last = g_recwin.scroll + kRecWinVisibleRows;
         if (last > count)
@@ -246,8 +255,10 @@ static void paint_recordings_window(HDC dc)
     } else {
         snprintf(footer, sizeof(footer), "%d recording%s", count, count == 1 ? "" : "s");
     }
-    g_host.draw_text(dc, footer, 20, 534, 520, 18,
-                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, *g_host.small_font, theme.text2);
+    g_host.draw_text(dc, footer, 28, 538, 504, 18,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                     has_status ? *g_host.small_bold_font : *g_host.small_font,
+                     has_status ? theme.accent : theme.text2);
 }
 
 static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)

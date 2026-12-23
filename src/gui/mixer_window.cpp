@@ -21,39 +21,44 @@ namespace Gdiplus { using std::max; using std::min; }
 #include "mixer_window.h"
 #include "ui_text.h"
 
-// Layout in logical pixels (96 DPI), matching the main window: 960x824.
-static const int kWinW = 960;
-static const int kWinH = 824;
+// Layout in logical pixels (96 DPI): the content is authored on a 960x824
+// canvas and scaled uniformly to fit the client exactly (880/960), centered
+// if the work-area clamp ever shrinks the scale below the DPI scale.
+static const int kWinW = 880;
+static const int kWinH = 756;
+static const float kLayoutScale = 0.9167f;
+static const int kCanvasW = 960;
+static const int kCanvasH = 824;
 static const int kHeaderX = 16;
 static const int kHeaderY = 6;
 static const int kHeaderW = 928;
-static const int kHeaderH = 58;
+static const int kHeaderH = 72;
 static const int kProfileL = 504;
-static const int kProfileT = 19;
+static const int kProfileT = 26;
 static const int kProfileR = 704;
-static const int kProfileB = 51;
+static const int kProfileB = 58;
 static const int kIgnoreL = 712;
-static const int kIgnoreT = 19;
+static const int kIgnoreT = 26;
 static const int kIgnoreR = 768;
-static const int kIgnoreB = 51;
+static const int kIgnoreB = 58;
 static const int kSaveL = 776;
-static const int kSaveT = 19;
+static const int kSaveT = 26;
 static const int kSaveR = 832;
-static const int kSaveB = 51;
+static const int kSaveB = 58;
 static const int kCloseL = 840;
-static const int kCloseT = 19;
+static const int kCloseT = 26;
 static const int kCloseR = 928;
-static const int kCloseB = 51;
+static const int kCloseB = 58;
 static const int kAppsX = 16;
-static const int kAppsY = 76;
+static const int kAppsY = 90;
 static const int kAppsW = 928;
-static const int kAppsH = 460;
+static const int kAppsH = 446;
 static const int kRowsX = 28;
-static const int kRowsY = 116;
+static const int kRowsY = 130;
 static const int kRowW = 904;
-static const int kRowH = 60;
-static const int kRowPitch = 68;
-static const int kVisible = 6;
+static const int kRowH = 66;
+static const int kRowPitch = 76;
+static const int kVisible = 5;
 static const int kSliderLabelX = 220;
 static const int kSliderL = 285;
 static const int kSliderR = 820;
@@ -108,6 +113,7 @@ struct MixerWindow {
     HFONT section_font = nullptr;
     HFONT value_font = nullptr;
     HFONT button_font = nullptr;
+    HFONT icon_font = nullptr;
     std::map<std::wstring, HICON> icons;
     std::map<std::wstring, int> colors;
     int scroll = 0;
@@ -200,8 +206,17 @@ static void set_ceiling(double db)
 
 // ---- Drawing ----------------------------------------------------------------
 
-static int px(float v) { return (int)std::lround(v * g_win.scale); }
-static int logical(int v) { return (int)std::lround(v / g_win.scale); }
+static int client_px(float v) { return (int)std::lround(v * g_win.scale); }
+// The authored canvas is scaled down uniformly, so center it in the client
+// instead of anchoring it top-left (which left a wide empty strip at right).
+static float layout_scale() { return g_win.scale * kLayoutScale; }
+static float layout_off_x() { return (kWinW - kCanvasW * kLayoutScale) * 0.5f * g_win.scale; }
+static float layout_off_y() { return (kWinH - kCanvasH * kLayoutScale) * 0.5f * g_win.scale; }
+static int px(float v) { return (int)std::lround(v * layout_scale() + layout_off_x()); }
+static int py(float v) { return (int)std::lround(v * layout_scale() + layout_off_y()); }
+static int spx(float v) { return (int)std::lround(v * layout_scale()); }
+static int logical_x(int v) { return (int)std::lround((v - layout_off_x()) / layout_scale()); }
+static int logical_y(int v) { return (int)std::lround((v - layout_off_y()) / layout_scale()); }
 
 static Gdiplus::Color color(COLORREF c)
 {
@@ -212,7 +227,9 @@ static void setup(Gdiplus::Graphics& g)
 {
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-    g.ScaleTransform(g_win.scale, g_win.scale);
+    const float s = layout_scale();
+    Gdiplus::Matrix m(s, 0.0f, 0.0f, s, layout_off_x(), layout_off_y());
+    g.SetTransform(&m);
 }
 
 static void box(HDC dc, float l, float t, float r, float b, float radius, COLORREF fill,
@@ -241,7 +258,7 @@ static void box(HDC dc, float l, float t, float r, float b, float radius, COLORR
 static void text(HDC dc, const std::wstring& s, int x, int y, int w, int h, UINT align,
                  HFONT font, COLORREF c)
 {
-    RECT rc = { px((float)x), px((float)y), px((float)(x + w)), px((float)(y + h)) };
+    RECT rc = { px((float)x), py((float)y), px((float)(x + w)), py((float)(y + h)) };
     const UINT final_align = align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
     if (ui_text_draw(dc, s, rc, final_align, font, c))
         return;
@@ -412,7 +429,7 @@ static void draw_hq_icon(HDC dc, HICON icon, float x, float y, float size)
         if (pixels[i] != 0) { has_alpha = true; break; }
     }
     if (!has_alpha) {
-        DrawIconEx(dc, px(x), px(y), icon, px(size), px(size), 0, nullptr, DI_NORMAL);
+        DrawIconEx(dc, px(x), py(y), icon, spx(size), spx(size), 0, nullptr, DI_NORMAL);
         return;
     }
 
@@ -455,7 +472,7 @@ static void hslider(HDC dc, int x, int center_y, int width, double value, bool h
 
 static void fill(HDC dc, float l, float t, float r, float b, COLORREF c)
 {
-    const RECT rc = { px(l), px(t), px(r), px(b) };
+    const RECT rc = { px(l), py(t), px(r), py(b) };
     if (rc.bottom <= rc.top || rc.right <= rc.left)
         return;
     SetDCBrushColor(dc, c);
@@ -497,25 +514,25 @@ static void draw_app_row(HDC dc, int slot, int index)
     const int y = kRowsY + slot * kRowPitch;
     box(dc, (float)kRowsX, (float)y, (float)(kRowsX + kRowW), (float)(y + kRowH), 8,
         t.bg, &t.card_border);
-    draw_hq_icon(dc, track_icon(track), (float)(kRowsX + 14), (float)(y + 18), 24.0f);
-    text(dc, track.name, kRowsX + 46, y + 6, 126, 20, DT_LEFT, g_win.section_font, t.text);
-    button(dc, kRowsX + 46, y + 32, 40, 22, L"M", track.muted, t.yellow, is_over(kMute, index));
-    button(dc, kRowsX + 90, y + 32, 40, 22, L"S", track.soloed, t.accent, is_over(kSolo, index));
-    box(dc, (float)(kRowsX + 184), (float)(y + 10), (float)(kRowsX + 185), (float)(y + 50),
+    draw_hq_icon(dc, track_icon(track), (float)(kRowsX + 14), (float)(y + 21), 24.0f);
+    text(dc, track.name, kRowsX + 46, y + 8, 126, 20, DT_LEFT, g_win.section_font, t.text);
+    button(dc, kRowsX + 46, y + 34, 40, 24, L"M", track.muted, t.accent, is_over(kMute, index));
+    button(dc, kRowsX + 90, y + 34, 40, 24, L"S", track.soloed, t.accent, is_over(kSolo, index));
+    box(dc, (float)(kRowsX + 184), (float)(y + 12), (float)(kRowsX + 185), (float)(y + 54),
         0, t.card_border);
 
     const COLORREF activity = track.audible ? track_color(track.key) : t.track;
-    text(dc, L"Volume", kSliderLabelX, y + 5, 60, 24, DT_LEFT, g_win.font, t.text);
-    hslider(dc, kSliderL, y + 17, kSliderW, volume_to_fader(track.volume),
+    text(dc, L"Volume", kSliderLabelX, y + 9, 60, 24, DT_LEFT, g_win.font, t.text);
+    hslider(dc, kSliderL, y + 21, kSliderW, volume_to_fader(track.volume),
             is_over(kFader, index), true, track.audible);
-    text(dc, db_text(track.volume) + L" dB", kValueX, y + 5, kValueW, 24, DT_RIGHT,
-         g_win.font, t.text);
-    text(dc, L"Pan", kSliderLabelX, y + 31, 60, 24, DT_LEFT, g_win.font,
+    text(dc, std::to_wstring((int)std::lround(track.volume * 100.0f)) + L"%",
+         kValueX, y + 9, kValueW, 24, DT_RIGHT, g_win.font, t.text);
+    text(dc, L"Pan", kSliderLabelX, y + 36, 60, 24, DT_LEFT, g_win.font,
          track.can_pan ? t.text : t.text2);
-    hslider(dc, kSliderL, y + 43, kSliderW, track.can_pan ? (track.pan + 1.0) / 2.0 : 0.5,
+    hslider(dc, kSliderL, y + 48, kSliderW, track.can_pan ? (track.pan + 1.0) / 2.0 : 0.5,
             is_over(kPan, index), track.can_pan, true);
     (void)activity;
-    text(dc, track.can_pan ? pan_text(track.pan) : L"-", kValueX, y + 31, kValueW, 24,
+    text(dc, track.can_pan ? pan_text(track.pan) : L"-", kValueX, y + 36, kValueW, 24,
          DT_RIGHT, g_win.font, t.text);
 }
 
@@ -552,11 +569,19 @@ static bool mixer_unsaved()
     return g_win.host.unsaved && g_win.host.unsaved();
 }
 
+// With no unsaved edits the Save/Ignore icons are hidden, so stretch the
+// preset selector to sit next to Close instead of floating mid-header.
+static int mixer_profile_r()
+{
+    return mixer_unsaved() ? kProfileR : (kCloseL - 8);
+}
+
 static void draw_mixer_profile_button(HDC dc)
 {
     const Theme& t = g_win.theme;
     const bool hover = is_over(kProfile, 0);
-    box(dc, (float)kProfileL, (float)kProfileT, (float)kProfileR, (float)kProfileB, 4,
+    const int pr = mixer_profile_r();
+    box(dc, (float)kProfileL, (float)kProfileT, (float)pr, (float)kProfileB, 4,
         hover ? t.control_hover : t.control, &t.control_border);
     std::string label;
     if (const std::string* p = mixer_profile())
@@ -564,16 +589,9 @@ static void draw_mixer_profile_button(HDC dc)
     if (mixer_unsaved())
         label += " *";
     text(dc, wide_from_utf8(label), kProfileL + 10, kProfileT,
-         kProfileR - kProfileL - 34, kProfileB - kProfileT, DT_LEFT, g_win.font, t.text);
-    const int cx = px((float)(kProfileR - 16));
-    const int cy = px((float)((kProfileT + kProfileB) / 2));
-    HPEN pen = CreatePen(PS_SOLID, 1, t.text2);
-    HPEN old = (HPEN)SelectObject(dc, pen);
-    MoveToEx(dc, cx - px(4), cy - px(2), nullptr);
-    LineTo(dc, cx, cy + px(2));
-    LineTo(dc, cx + px(4), cy - px(2));
-    SelectObject(dc, old);
-    DeleteObject(pen);
+         pr - kProfileL - 34, kProfileB - kProfileT, DT_LEFT, g_win.font, t.text);
+    text(dc, L"\uE70D", pr - 28, kProfileT, 20, kProfileB - kProfileT, DT_CENTER,
+         g_win.icon_font, t.text2);
 }
 
 static void draw_mixer_save_button(HDC dc)
@@ -582,10 +600,10 @@ static void draw_mixer_save_button(HDC dc)
         return;
     const Theme& t = g_win.theme;
     const bool hover = is_over(kSave, 0);
-    const COLORREF base = t.green;
+    const COLORREF base = t.accent;
     const COLORREF fill = hover ? shade_color(base, 1.10f) : base;
-    box(dc, (float)kSaveL, (float)kSaveT, (float)kSaveR, (float)kSaveB, 4, fill, &base);
     const COLORREF icon = ink_on(fill);
+    box(dc, (float)kSaveL, (float)kSaveT, (float)kSaveR, (float)kSaveB, 4, fill, &base);
     const float cx = (float)(kSaveL + kSaveR) * 0.5f;
     const float cy = (float)(kSaveT + kSaveB) * 0.5f;
     const float x = cx - 7.0f, y = cy - 7.0f;
@@ -611,10 +629,10 @@ static void draw_mixer_ignore_button(HDC dc)
         return;
     const Theme& t = g_win.theme;
     const bool hover = is_over(kIgnore, 0);
-    const COLORREF base = t.red;
-    const COLORREF fill = hover ? shade_color(base, 1.10f) : base;
-    box(dc, (float)kIgnoreL, (float)kIgnoreT, (float)kIgnoreR, (float)kIgnoreB, 4, fill, &base);
-    const COLORREF icon = ink_on(fill);
+    const COLORREF fill = hover ? t.control_hover : t.control;
+    box(dc, (float)kIgnoreL, (float)kIgnoreT, (float)kIgnoreR, (float)kIgnoreB, 4, fill,
+        &t.control_border);
+    const COLORREF icon = t.text;
     const float cx = (float)(kIgnoreL + kIgnoreR) * 0.5f;
     const float cy = (float)(kIgnoreT + kIgnoreB) * 0.5f;
     Gdiplus::Graphics g(dc);
@@ -636,9 +654,9 @@ static void paint_background(HDC dc, const RECT& client)
     // Header card, same pattern as the main window.
     box(dc, (float)kHeaderX, (float)kHeaderY, (float)(kHeaderX + kHeaderW),
         (float)(kHeaderY + kHeaderH), 8, t.card, &t.card_border);
-    text(dc, L"Mixer", kHeaderX + 16, kHeaderY, 100, kHeaderH, DT_LEFT, g_win.title_font, t.text);
+    text(dc, L"Mixer", kHeaderX + 16, kHeaderY + 4, 200, 34, DT_LEFT, g_win.title_font, t.text);
     text(dc, L"Per-app volume and pan on the default output.",
-         kHeaderX + 118, kHeaderY, kProfileL - (kHeaderX + 118) - 12, kHeaderH, DT_RIGHT,
+         kHeaderX + 16, kHeaderY + 44, kProfileL - (kHeaderX + 16) - 12, 16, DT_LEFT,
          g_win.small_font, t.text2);
     draw_mixer_profile_button(dc);
     draw_mixer_save_button(dc);
@@ -695,40 +713,45 @@ static void paint_background(HDC dc, const RECT& client)
         t.card, &t.card_border);
     const bool on = g_limiter.enabled;
     box(dc, (float)(kLimiterCardX + 12), (float)(kBottomY + 16),
-        (float)(kLimiterCardX + 16), (float)(kBottomY + 30), 2, on ? t.green : t.track);
+        (float)(kLimiterCardX + 16), (float)(kBottomY + 30), 2, on ? t.accent : t.track);
     text(dc, L"Limiter", kLimiterCardX + 24, kBottomY + 10, 200, 24, DT_LEFT,
          g_win.section_font, t.text);
-    button(dc, 864, kBottomY + 8, 56, 28, on ? L"On" : L"Off", on, t.green,
+    button(dc, 864, kBottomY + 8, 56, 28, on ? L"On" : L"Off", on, t.accent,
            is_over(kLimSwitch, 0));
 
-    text(dc, L"Ceiling", kLimiterLabelX, kBottomY + 52, 90, 24, DT_LEFT, g_win.font, t.text);
-    hslider(dc, kCeilingSliderL, kBottomY + 64, kCeilingSliderW,
+    // Each limiter row shares one vertical center so labels, controls and values line up.
+    const int kCeilingCy = kBottomY + 64;
+    text(dc, L"Ceiling", kLimiterLabelX, kCeilingCy - 12, 90, 24, DT_LEFT, g_win.font, t.text);
+    hslider(dc, kCeilingSliderL, kCeilingCy, kCeilingSliderW,
             (g_limiter.ceiling_db - kLimiterCeilingMin) / (kLimiterCeilingMax - kLimiterCeilingMin),
             is_over(kCeiling, 0), on, true);
-    text(dc, fmt(L"%.1f dB", g_limiter.ceiling_db), 840, kBottomY + 52, 80, 24, DT_RIGHT,
+    text(dc, fmt(L"%.1f dB", g_limiter.ceiling_db), 840, kCeilingCy - 12, 80, 24, DT_RIGHT,
          g_win.font, on ? t.text : t.text2);
 
-    text(dc, L"Lookahead", kLimiterLabelX, kBottomY + 94, 90, 24, DT_LEFT, g_win.font, t.text);
+    const int kLookCy = kBottomY + 104;
+    text(dc, L"Lookahead", kLimiterLabelX, kLookCy - 12, 90, 24, DT_LEFT, g_win.font, t.text);
     static const wchar_t* labels[3] = { L"1.5", L"3", L"6" };
     for (int i = 0; i < 3; i++)
-        button(dc, 440 + i * 49, kBottomY + 90, 44, 26, labels[i],
+        button(dc, 440 + i * 49, kLookCy - 13, 44, 26, labels[i],
                std::fabs(g_limiter.lookahead_ms - kLookaheads[i]) < 0.01 && on, t.accent,
                is_over(kLook, i), on);
-    text(dc, L"ms", 590, kBottomY + 94, 32, 24, DT_LEFT, g_win.small_font, t.text2);
+    text(dc, L"ms", 590, kLookCy - 12, 32, 24, DT_LEFT, g_win.small_font, t.text2);
 
+    const int kReleaseCy = kBottomY + 146;
     const bool automatic = g_limiter.release_ms <= 0.0;
-    text(dc, L"Release", kLimiterLabelX, kBottomY + 136, 90, 24, DT_LEFT, g_win.font, t.text);
-    button(dc, 440, kBottomY + 132, 72, 26, L"Auto", automatic && on, t.accent,
+    text(dc, L"Release", kLimiterLabelX, kReleaseCy - 12, 90, 24, DT_LEFT, g_win.font, t.text);
+    button(dc, 440, kReleaseCy - 13, 72, 26, L"Auto", automatic && on, t.accent,
            is_over(kAuto, 0), on);
-    hslider(dc, kReleaseSliderL, kBottomY + 145, kReleaseSliderW,
+    hslider(dc, kReleaseSliderL, kReleaseCy, kReleaseSliderW,
             automatic ? 0.0 : release_position(g_limiter.release_ms),
             is_over(kRelease, 0), on && !automatic, true);
     text(dc, automatic ? L"automatic" : fmt(L"%.0f ms", g_limiter.release_ms), 824,
-         kBottomY + 132, 96, 26, DT_RIGHT, g_win.font, on ? t.text : t.text2);
+         kReleaseCy - 13, 96, 26, DT_RIGHT, g_win.font, on ? t.text : t.text2);
 
-    text(dc, L"Gain reduction", kLimiterLabelX, kBottomY + 176, 120, 22, DT_LEFT,
+    const int kGainCy = kBottomY + 188;
+    text(dc, L"Gain reduction", kLimiterLabelX, kGainCy - 12, 120, 22, DT_LEFT,
          g_win.small_font, t.text2);
-    box(dc, 570.0f, (float)(kBottomY + 184), 820.0f, (float)(kBottomY + 192), 3, t.track);
+    box(dc, 570.0f, (float)(kGainCy - 4), 820.0f, (float)(kGainCy + 4), 3, t.track);
     text(dc, on ? fmt(L"Adds %g ms of delay", g_limiter.lookahead_ms) : L"No delay while off",
          kLimiterLabelX, kBottomY + 214, 280, 20, DT_LEFT, g_win.small_font, t.text2);
     text(dc, on ? L"Auto clip is paused" : L"", 600, kBottomY + 214, 220, 20, DT_RIGHT,
@@ -753,13 +776,14 @@ static void paint_levels(HDC dc)
     meter_bar_h(dc, kMasterMeterX, kBottomY + 200, kMasterMeterW, g_win.out_r);
 
     const float reduction = shown_reduction();
+    const int gain_cy = kBottomY + 188;
     text(dc, reduction < 0.05f ? L"0.0 dB" : fmt(L"-%.1f dB", reduction), 470,
-         kBottomY + 170, 90, 28, DT_LEFT, g_win.value_font,
+         gain_cy - 14, 90, 28, DT_LEFT, g_win.value_font,
          g_limiter.enabled ? t.text : t.text2);
     const float k = std::min(1.0f, reduction / 20.0f);
     if (k > 0.005f)
-        fill(dc, 570.0f + (1.0f - k) * 250.0f, (float)(kBottomY + 184), 820.0f,
-             (float)(kBottomY + 192), t.yellow);
+        fill(dc, 570.0f + (1.0f - k) * 250.0f, (float)(gain_cy - 4), 820.0f,
+             (float)(gain_cy + 4), t.yellow);
 }
 
 // True when the meters would look different from the last frame.
@@ -826,7 +850,7 @@ static Hit hit_test(int x, int y)
         h.index = 0;
         return h;
     }
-    if (inside(x, y, kProfileL, kProfileT, kProfileR - kProfileL, kProfileB - kProfileT)) {
+    if (inside(x, y, kProfileL, kProfileT, mixer_profile_r() - kProfileL, kProfileB - kProfileT)) {
         h.control = kProfile;
         h.index = 0;
         return h;
@@ -849,13 +873,13 @@ static Hit hit_test(int x, int y)
         if (!inside(x, y, kRowsX, y0, kRowW, kRowH))
             continue;
         h.index = g_win.scroll + slot;
-        if (inside(x, y, kRowsX + 46, y0 + 32, 40, 22))
+        if (inside(x, y, kRowsX + 46, y0 + 34, 40, 24))
             h.control = kMute;
-        else if (inside(x, y, kRowsX + 90, y0 + 32, 40, 22))
+        else if (inside(x, y, kRowsX + 90, y0 + 34, 40, 24))
             h.control = kSolo;
-        else if (inside(x, y, kSliderL - 12, y0 + 2, kSliderW + 24, 28))
+        else if (inside(x, y, kSliderL - 12, y0 + 4, kSliderW + 24, 30))
             h.control = kFader;
-        else if (inside(x, y, kSliderL - 12, y0 + 29, kSliderW + 24, 29))
+        else if (inside(x, y, kSliderL - 12, y0 + 33, kSliderW + 24, 30))
             h.control = kPan;
         return h;
     }
@@ -1053,9 +1077,8 @@ static void wheel(int x, int y, int steps, bool shift)
     const Hit h = hit_test(x, y);
     const std::vector<MixerTrack>& tracks = sessions().tracks();
     if (h.control == kFader && !shift) {
-        const float now = std::max(tracks[h.index].volume, 0.001f);
-        sessions().set_volume((size_t)h.index,
-                              now * std::pow(10.0f, steps / 20.0f));
+        const float now = std::round(tracks[h.index].volume * 100.0f) / 100.0f;
+        sessions().set_volume((size_t)h.index, now + steps * 0.05f);
     } else if (h.control == kPan && !shift) {
         sessions().set_pan((size_t)h.index,
                            std::round((tracks[h.index].pan + steps * 0.1f) * 50) / 50);
@@ -1064,8 +1087,7 @@ static void wheel(int x, int y, int steps, bool shift)
     } else if (h.control == kMaster) {
         float volume = 0.0f;
         if (sessions().master_volume(&volume))
-            sessions().set_master_volume(std::max(0.0f, std::min(1.0f,
-                volume * std::pow(10.0f, steps / 20.0f))));
+            sessions().set_master_volume(std::round(volume * 100.0f) / 100.0f + steps * 0.05f);
     } else {
         g_win.scroll -= steps;
     }
@@ -1076,7 +1098,8 @@ static void wheel(int x, int y, int steps, bool shift)
 
 static HFONT make_font(int size, int weight, const wchar_t* face, const wchar_t* fallback)
 {
-    HFONT font = CreateFontW(-px((float)size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
+    // Fonts keep the same physical size as the rest of the app; only the layout canvas is scaled.
+    HFONT font = CreateFontW(-client_px((float)size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
                              OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                              DEFAULT_PITCH, face);
     HDC dc = GetDC(nullptr);
@@ -1087,7 +1110,7 @@ static HFONT make_font(int size, int weight, const wchar_t* face, const wchar_t*
     ReleaseDC(nullptr, dc);
     if (lstrcmpiW(actual, face) != 0) {
         DeleteObject(font);
-        font = CreateFontW(-px((float)size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
+        font = CreateFontW(-client_px((float)size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
                            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                            DEFAULT_PITCH, fallback);
     }
@@ -1097,7 +1120,8 @@ static HFONT make_font(int size, int weight, const wchar_t* face, const wchar_t*
 static void delete_fonts()
 {
     for (HFONT* f : { &g_win.font, &g_win.small_font, &g_win.title_font,
-                      &g_win.section_font, &g_win.value_font, &g_win.button_font }) {
+                      &g_win.section_font, &g_win.value_font, &g_win.button_font,
+                      &g_win.icon_font }) {
         if (*f)
             DeleteObject(*f);
         *f = nullptr;
@@ -1110,12 +1134,13 @@ static void set_scale(UINT dpi, const RECT& work)
                            std::min((work.right - work.left) / (float)(kWinW + 16),
                                     (work.bottom - work.top) / (float)(kWinH + 40)));
     delete_fonts();
-    g_win.font = make_font(13, FW_NORMAL, L"Segoe UI Variable Text", L"Segoe UI");
+    g_win.font = make_font(14, FW_NORMAL, L"Segoe UI Variable Text", L"Segoe UI");
     g_win.small_font = make_font(11, FW_NORMAL, L"Segoe UI Variable Small", L"Segoe UI");
     g_win.title_font = make_font(26, FW_SEMIBOLD, L"Segoe UI Variable Display", L"Segoe UI");
     g_win.section_font = make_font(14, FW_SEMIBOLD, L"Segoe UI Variable Text", L"Segoe UI");
     g_win.value_font = make_font(19, FW_SEMIBOLD, L"Segoe UI Variable Text", L"Segoe UI");
-    g_win.button_font = make_font(12, FW_SEMIBOLD, L"Segoe UI Variable Text", L"Segoe UI");
+    g_win.button_font = make_font(13, FW_SEMIBOLD, L"Segoe UI Variable Text", L"Segoe UI");
+    g_win.icon_font = make_font(12, FW_NORMAL, L"Segoe Fluent Icons", L"Segoe MDL2 Assets");
 }
 
 static void read_output_levels()
@@ -1134,7 +1159,7 @@ static void read_output_levels()
 
 static LRESULT CALLBACK mixer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
-    const int x = logical(GET_X_LPARAM(lp)), y = logical(GET_Y_LPARAM(lp));
+    const int x = logical_x(GET_X_LPARAM(lp)), y = logical_y(GET_Y_LPARAM(lp));
     switch (msg) {
     case WM_ERASEBKGND:
         return 1;
@@ -1199,7 +1224,7 @@ static LRESULT CALLBACK mixer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
         ScreenToClient(hwnd, &pt);
         const int delta = GET_WHEEL_DELTA_WPARAM(wp);
-        wheel(logical(pt.x), logical(pt.y), delta > 0 ? 1 : -1, (wp & MK_SHIFT) != 0);
+        wheel(logical_x(pt.x), logical_y(pt.y), delta > 0 ? 1 : -1, (wp & MK_SHIFT) != 0);
         return 0;
     }
     case WM_KEYDOWN:
@@ -1211,7 +1236,7 @@ static LRESULT CALLBACK mixer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         MONITORINFO mi = { sizeof(mi) };
         GetMonitorInfoW(MonitorFromRect(rc, MONITOR_DEFAULTTONEAREST), &mi);
         set_scale(HIWORD(wp), mi.rcWork);
-        RECT frame = { 0, 0, px((float)kWinW), px((float)kWinH) };
+        RECT frame = { 0, 0, client_px((float)kWinW), client_px((float)kWinH) };
         AdjustWindowRectExForDpi(&frame, (DWORD)GetWindowLongW(hwnd, GWL_STYLE), FALSE,
                                  (DWORD)GetWindowLongW(hwnd, GWL_EXSTYLE), HIWORD(wp));
         SetWindowPos(hwnd, nullptr, rc->left, rc->top, frame.right - frame.left,
@@ -1301,14 +1326,23 @@ void mixer_open(const MixerHost& host, const Theme& theme)
     const UINT dpi = GetDpiForWindow(host.owner);
     set_scale(dpi, mi.rcWork);
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT frame = { 0, 0, px((float)kWinW), px((float)kWinH) };
+    RECT frame = { 0, 0, client_px((float)kWinW), client_px((float)kWinH) };
     AdjustWindowRectExForDpi(&frame, style, FALSE, 0, dpi);
     const int w = frame.right - frame.left, h = frame.bottom - frame.top;
+    // Center on the main window like Presets/Recordings; fall back to the
+    // work area when it is hidden in the tray. Clamp inside the work area.
+    int x = mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - w) / 2;
+    int y = mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - h) / 2;
+    RECT wr;
+    if (host.owner && IsWindowVisible(host.owner) && GetWindowRect(host.owner, &wr)) {
+        x = wr.left + (wr.right - wr.left - w) / 2;
+        y = wr.top + (wr.bottom - wr.top - h) / 2;
+    }
+    x = std::max((int)mi.rcWork.left, std::min(x, (int)mi.rcWork.right - w));
+    y = std::max((int)mi.rcWork.top, std::min(y, (int)mi.rcWork.bottom - h));
     // Not owned by the main window, so it stays available when that one is in the tray.
     g_win.hwnd = CreateWindowExW(0, L"LightAPOMixer", L"LightAPO - Mixer", style,
-                                 mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - w) / 2,
-                                 mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - h) / 2,
-                                 w, h, nullptr, nullptr, inst, nullptr);
+                                 x, y, w, h, nullptr, nullptr, inst, nullptr);
     if (!g_win.hwnd)
         return;
     SendMessageW(g_win.hwnd, WM_SETICON, ICON_BIG, (LPARAM)host.icon_big);

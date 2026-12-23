@@ -9,13 +9,14 @@
 // Layout in logical pixels (96 DPI).
 static const int kRecWinW = 560;
 static const int kRecWinH = 572;
-static const int kRecWinListY = 78;
-static const int kRecWinRowX = 16;
-static const int kRecWinRowW = 528;
+static const int kRecWinListY = 94;
+static const int kRecWinRowX = 28;
+static const int kRecWinRowW = 488;
 static const int kRecWinRowH = 46;
 static const int kRecWinRowPitch = 52;
 static const int kRecWinVisibleRows = 8;
-static const int kRecWinScrollX = 546;
+// 12 px gutter between row end (28+488=516) and the scrollbar.
+static const int kRecWinScrollX = 528;
 static const int kRecWinScrollW = 8;
 static const int kRecWinScrollTop = kRecWinListY;
 static const int kRecWinScrollH = kRecWinVisibleRows * kRecWinRowPitch;
@@ -57,7 +58,7 @@ inline bool recwin_point_in(int x, int y, int l, int t, int r, int b)
 
 inline bool recwin_close_hit(int x, int y)
 {
-    return recwin_point_in(x, y, 464, 14, 540, 44);
+    return recwin_point_in(x, y, 464, 23, 528, 53);
 }
 
 inline int recwin_slot_row_y(int row, int scroll)
@@ -71,13 +72,13 @@ inline int recwin_slot_row_y(int row, int scroll)
 inline bool recwin_play_hit(int x, int y, int row, int scroll)
 {
     int ry = recwin_slot_row_y(row, scroll);
-    return ry >= 0 && recwin_point_in(x, y, 454, ry + 8, 530, ry + 38);
+    return ry >= 0 && recwin_point_in(x, y, 432, ry + 8, 508, ry + 38);
 }
 
 inline bool recwin_copy_hit(int x, int y, int row, int scroll)
 {
     int ry = recwin_slot_row_y(row, scroll);
-    return ry >= 0 && recwin_point_in(x, y, 390, ry + 8, 446, ry + 38);
+    return ry >= 0 && recwin_point_in(x, y, 368, ry + 8, 424, ry + 38);
 }
 
 inline bool recwin_has_scrollbar(int count)

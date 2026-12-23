@@ -410,8 +410,10 @@ static void run_mixer_checks()
         same = same && std::fabs(gains_to_pan(l, r) - p) < 1e-5f;
     }
     check(same, "pan survives a round trip", 0.0);
-    check(std::fabs(volume_to_fader(fader_to_volume(0.37f)) - 0.37f) < 1e-5f,
-          "fader survives a round trip", 0.0);
+    check(std::fabs(volume_to_fader(fader_to_volume(0.37f)) - 0.37f) < 1e-5f &&
+          std::fabs(fader_to_volume(0.25f) - 0.25f) < 1e-5f &&
+          std::fabs(volume_to_fader(0.25f) - 0.25f) < 1e-5f,
+          "fader survives a round trip and matches the Windows scalar", 0.0);
 
     const SoloState::Keys all = { L"a", L"b", L"c" };
     SoloState s;
@@ -459,14 +461,15 @@ static void run_mixer_checks()
 
 static void run_presets_checks()
 {
-    check(preset_close_hit(596, 14) && preset_close_hit(660, 44) && !preset_close_hit(595, 14) &&
-          !preset_close_hit(660, 45), "preset close button hit area", 0.0);
-    check(preset_btn_at(20, 482) == PA_SAVE && preset_btn_at(104, 514) == PA_SAVE &&
-          preset_btn_at(105, 514) == 0 && preset_btn_at(112, 482) == PA_SAVE_AS &&
-          preset_btn_at(230, 482) == PA_RENAME && preset_btn_at(422, 514) == PA_DELETE &&
-          preset_btn_at(430, 490) == 0, "preset action buttons hit area", 0.0);
+    check(preset_btn_at(28, 494) == PA_SAVE && preset_btn_at(132, 526) == PA_SAVE &&
+          preset_btn_at(133, 526) == 0 && preset_btn_at(140, 494) == PA_RENAME &&
+          preset_btn_at(252, 526) == PA_RENAME && preset_btn_at(260, 494) == PA_DELETE &&
+          preset_btn_at(360, 526) == PA_DELETE && preset_btn_at(368, 510) == 0 &&
+          preset_btn_at(592, 494) == PA_HISTORY && preset_btn_at(700, 526) == PA_HISTORY &&
+          preset_btn_at(701, 526) == 0, "preset action buttons hit area", 0.0);
     check(preset_btn_disabled("Default", PA_RENAME) && preset_btn_disabled("Default", PA_DELETE) &&
-          !preset_btn_disabled("Default", PA_SAVE) && !preset_btn_disabled("Rock", PA_RENAME),
+          !preset_btn_disabled("Default", PA_SAVE) && !preset_btn_disabled("Default", PA_HISTORY) &&
+          !preset_btn_disabled("Rock", PA_RENAME),
           "preset buttons disabled on Default", 0.0);
     check(preset_action_status(PA_SAVE, PresetActionResult::Done, "x") == "Preset saved" &&
           preset_action_status(PA_SAVE_AS, PresetActionResult::Done, "x") == "Preset saved" &&
@@ -478,27 +481,31 @@ static void run_presets_checks()
           "preset status stays empty after a cancelled action", 0.0);
     check(preset_action_status(PA_RENAME, PresetActionResult::Failed, "Could not rename preset") ==
           "Could not rename preset", "preset status shows why an action failed", 0.0);
-    check(preset_slot_at(20, kPresetListY, kPresetLeftX, kPresetLeftW) == 0 &&
-          preset_slot_at(326, kPresetListY + kPresetRowPitch, kPresetLeftX, kPresetLeftW) == 1 &&
-          preset_slot_at(327, kPresetListY, kPresetLeftX, kPresetLeftW) == -1 &&
+    check(preset_slot_at(28, kPresetListY, kPresetLeftX, kPresetLeftW) == 0 &&
+          preset_slot_at(324, kPresetListY + kPresetRowPitch, kPresetLeftX, kPresetLeftW) == 1 &&
+          preset_slot_at(325, kPresetListY, kPresetLeftX, kPresetLeftW) == -1 &&
           preset_slot_at(100, kPresetListY + kPresetRowH, kPresetLeftX, kPresetLeftW) == 0 &&
           preset_slot_at(100, kPresetListY + kPresetRowH + 1, kPresetLeftX, kPresetLeftW) == -1 &&
-          preset_slot_at(100, kPresetListY + 7 * kPresetRowPitch, kPresetLeftX, kPresetLeftW) == 7 &&
-          preset_slot_at(100, kPresetListY + 8 * kPresetRowPitch, kPresetLeftX, kPresetLeftW) == -1,
-          "preset list slots map click rows", 0.0);
-    check(preset_clamp_scroll(20, 99) == 12 && preset_clamp_scroll(20, -3) == 0 &&
-          preset_clamp_scroll(5, 4) == 0 && preset_clamp_scroll(8, 0) == 0,
+          preset_slot_at(100, kPresetListY + 8 * kPresetRowPitch, kPresetLeftX, kPresetLeftW) == 8 &&
+          preset_slot_at(100, kPresetListY + 9 * kPresetRowPitch, kPresetLeftX, kPresetLeftW) == -1 &&
+          kPresetScrollX >= kPresetLeftX + kPresetLeftW + 12 &&
+          kPresetRightX >= kPresetScrollX + kPresetScrollW + 16 &&
+          kPresetRightScrollX >= kPresetRightX + kPresetRightW + 12 &&
+          kPresetRightScrollX + kPresetScrollW <= kPresetWinW - 8,
+          "preset list slots and column gutters", 0.0);
+    check(preset_clamp_scroll(20, 99) == 11 && preset_clamp_scroll(20, -3) == 0 &&
+          preset_clamp_scroll(5, 4) == 0 && preset_clamp_scroll(9, 0) == 0,
           "preset scroll clamps to list bounds", 0.0);
     check(preset_scroll_thumb_h(20) == kPresetScrollH * kPresetVisibleRows / 20 &&
           preset_scroll_thumb_h(4) == kPresetScrollH,
           "preset scrollbar thumb scales with list length", 0.0);
     check(preset_scroll_thumb_y(20, 0) == kPresetScrollTop &&
-          preset_scroll_thumb_y(20, 12) == kPresetScrollTop + kPresetScrollH - preset_scroll_thumb_h(20),
+          preset_scroll_thumb_y(20, 11) == kPresetScrollTop + kPresetScrollH - preset_scroll_thumb_h(20),
           "preset scrollbar thumb follows scroll offset", 0.0);
     check(preset_scrollbar_hit(kPresetScrollX, kPresetScrollTop + 10, 20, kPresetScrollX) &&
-          !preset_scrollbar_hit(kPresetScrollX, kPresetScrollTop + 10, 8, kPresetScrollX),
+          !preset_scrollbar_hit(kPresetScrollX, kPresetScrollTop + 10, 9, kPresetScrollX),
           "preset scrollbar appears only when the list overflows", 0.0);
-    check(preset_scroll_from_y(kPresetScrollTop + kPresetScrollH, 20) == 12,
+    check(preset_scroll_from_y(kPresetScrollTop + kPresetScrollH, 20) == 11,
           "preset scrollbar drag maps rows to scroll offset", 0.0);
 
     std::vector<std::string> paths = {
@@ -541,6 +548,14 @@ static void run_presets_checks()
           rows[4].label == "Default" && rows[4].profile_index == 2 &&
           rows[5].label == "Jazz" && rows[6].label == "Rock",
           "preset window rows insert user and default section headers", 0.0);
+    std::vector<PresetListRow> user_col = build_preset_column(sectioned, user_flags, true);
+    std::vector<PresetListRow> default_col = build_preset_column(sectioned, user_flags, false);
+    check(user_col.size() == 2 && user_col[0].label == "Alpha" && user_col[0].profile_index == 0 &&
+          user_col[1].label == "GPRO" && user_col[1].profile_index == 1 &&
+          default_col.size() == 3 && default_col[0].label == "Default" &&
+          default_col[0].profile_index == 2 && default_col[1].label == "Jazz" &&
+          default_col[2].label == "Rock",
+          "preset window splits user and default columns", 0.0);
 
     std::vector<std::wstring> names = {
         L"20261221-090000.txt", L"20261222-101010.txt", L"20261222-111111.txt"
@@ -864,7 +879,7 @@ static void run_tray_checks()
     check(cmd.action == TRAY_CMD_NONE, "tray command rejects unknown id", 0.0);
     check(strcmp(tray_menu_item_state(TRAY_CMD_SHOW, flags, 0).label, "Open LightAPO") == 0 &&
           strcmp(tray_menu_item_state(TRAY_CMD_MIXER, flags, 0).label, "Mixer...") == 0 &&
-          strcmp(tray_menu_item_state(TRAY_CMD_SETTINGS, flags, 0).label, "More...") == 0 &&
+          strcmp(tray_menu_item_state(TRAY_CMD_SETTINGS, flags, 0).label, "Settings...") == 0 &&
           strcmp(tray_menu_item_state(TRAY_CMD_QUIT, flags, 0).label, "Quit") == 0,
           "tray menu static labels", 0.0);
 
@@ -904,6 +919,8 @@ static void run_recordings_checks()
           "recordings thumb stays at the top without overflow",
           (double)recwin_scroll_thumb_y(5, 3));
 
+    check(kRecWinScrollX >= kRecWinRowX + kRecWinRowW + 12,
+          "recordings scrollbar keeps a 12px gutter from rows", 0.0);
     check(recwin_scrollbar_hit(kRecWinScrollX, kRecWinScrollTop, 9),
           "recordings scrollbar accepts a click on the track", 0.0);
     check(!recwin_scrollbar_hit(kRecWinScrollX, kRecWinScrollTop, 8),
@@ -943,18 +960,18 @@ static void run_recordings_checks()
           "recordings row y hides rows below the visible slots", 0.0);
 
     const int row_y = kRecWinListY + kRecWinRowPitch; // row 3 with scroll 2
-    check(recwin_play_hit(454, row_y + 8, 3, 2) && recwin_play_hit(530, row_y + 38, 3, 2),
+    check(recwin_play_hit(432, row_y + 8, 3, 2) && recwin_play_hit(508, row_y + 38, 3, 2),
           "recordings play button hit area covers its row", 0.0);
-    check(!recwin_play_hit(453, row_y + 8, 3, 2) &&
-          !recwin_play_hit(454, row_y + 8, 1, 2),
+    check(!recwin_play_hit(431, row_y + 8, 3, 2) &&
+          !recwin_play_hit(432, row_y + 8, 1, 2),
           "recordings play button rejects misses and hidden rows", 0.0);
-    check(recwin_copy_hit(390, row_y + 8, 3, 2) && recwin_copy_hit(446, row_y + 38, 3, 2),
+    check(recwin_copy_hit(368, row_y + 8, 3, 2) && recwin_copy_hit(424, row_y + 38, 3, 2),
           "recordings copy button hit area covers its row", 0.0);
-    check(!recwin_copy_hit(447, row_y + 8, 3, 2) &&
-          !recwin_copy_hit(390, row_y + 8, 10, 2),
+    check(!recwin_copy_hit(425, row_y + 8, 3, 2) &&
+          !recwin_copy_hit(368, row_y + 8, 10, 2),
           "recordings copy button rejects misses and hidden rows", 0.0);
-    check(recwin_close_hit(464, 14) && recwin_close_hit(540, 44) &&
-          !recwin_close_hit(541, 44) && !recwin_close_hit(464, 13),
+    check(recwin_close_hit(464, 23) && recwin_close_hit(528, 53) &&
+          !recwin_close_hit(529, 53) && !recwin_close_hit(464, 22),
           "recordings close button hit area matches the frame", 0.0);
 
     check(recwin_row_at(kRecWinRowX, kRecWinListY, 20, 2) == 2,

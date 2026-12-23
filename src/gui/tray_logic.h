@@ -220,7 +220,7 @@ inline TrayMenuItemState tray_menu_item_state(TrayCommandAction action, const Tr
         item.label = "Mixer...";
         break;
     case TRAY_CMD_SETTINGS:
-        item.label = "More...";
+        item.label = "Settings...";
         break;
     case TRAY_CMD_RECORDINGS:
         item.label = "Recent recordings...";

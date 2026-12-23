@@ -13,17 +13,12 @@ static bool preset_point_in(int x, int y, int l, int t, int r, int b)
     return x >= l && x <= r && y >= t && y <= b;
 }
 
-bool preset_close_hit(int x, int y)
-{
-    return preset_point_in(x, y, 596, 14, 660, 44);
-}
-
 int preset_btn_at(int x, int y)
 {
-    if (preset_point_in(x, y, 20, 482, 104, 514)) return PA_SAVE;
-    if (preset_point_in(x, y, 112, 482, 222, 514)) return PA_SAVE_AS;
-    if (preset_point_in(x, y, 230, 482, 330, 514)) return PA_RENAME;
-    if (preset_point_in(x, y, 338, 482, 422, 514)) return PA_DELETE;
+    if (preset_point_in(x, y, 28, 494, 132, 526)) return PA_SAVE;
+    if (preset_point_in(x, y, 140, 494, 252, 526)) return PA_RENAME;
+    if (preset_point_in(x, y, 260, 494, 360, 526)) return PA_DELETE;
+    if (preset_point_in(x, y, 592, 494, 700, 526)) return PA_HISTORY;
     return 0;
 }
 
@@ -193,6 +188,19 @@ void sort_profile_names_sectioned(std::vector<std::string>& names, std::vector<c
     }
     names.swap(new_names);
     user_flags.swap(new_flags);
+}
+
+std::vector<PresetListRow> build_preset_column(const std::vector<std::string>& profiles,
+                                               const std::vector<char>& user_flags,
+                                               bool user_section)
+{
+    std::vector<PresetListRow> rows;
+    for (size_t i = 0; i < profiles.size(); i++) {
+        bool is_user = i < user_flags.size() && user_flags[i] != 0;
+        if (is_user == user_section)
+            rows.push_back({ false, profiles[i], (int)i });
+    }
+    return rows;
 }
 
 std::vector<PresetListRow> build_preset_rows(const std::vector<std::string>& profiles,

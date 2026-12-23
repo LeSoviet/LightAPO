@@ -15,6 +15,7 @@ struct RecordingsHost {
     const float* scale = nullptr;
     const HFONT* font = nullptr;
     const HFONT* small_font = nullptr;
+    const HFONT* small_bold_font = nullptr;
     const HFONT* header_font = nullptr;
     void (*fill_round)(HDC, float, float, float, float, float, COLORREF, const COLORREF*) = nullptr;
     void (*draw_text)(HDC, const std::string&, int, int, int, int, UINT, HFONT, COLORREF) = nullptr;

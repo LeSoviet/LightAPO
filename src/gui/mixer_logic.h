@@ -8,16 +8,16 @@
 
 // Mixer rules without Windows calls, so they can be tested.
 
-// Fader travel (0..1) to linear volume: half way is -12 dB.
+// Fader travel (0..1) maps 1:1 to the Windows volume scalar, matching the
+// 0..100% value shown by the Windows volume mixer.
 inline float fader_to_volume(float pos)
 {
-    pos = std::max(0.0f, std::min(1.0f, pos));
-    return pos * pos;
+    return std::max(0.0f, std::min(1.0f, pos));
 }
 
 inline float volume_to_fader(float volume)
 {
-    return std::sqrt(std::max(0.0f, std::min(1.0f, volume)));
+    return std::max(0.0f, std::min(1.0f, volume));
 }
 
 // Stereo balance: -1 = left, 0 = center, 1 = right. The favored side stays at full level.

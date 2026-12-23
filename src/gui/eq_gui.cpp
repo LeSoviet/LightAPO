@@ -133,84 +133,84 @@ static const int kBypassR = 928;
 static const int kBypassB = 51;
 
 static const int kBackL = 832;
-static const int kBackT = 19;
+static const int kBackT = 23;
 static const int kBackR = 928;
-static const int kBackB = 51;
-static const int kDriverCardY = 72;
+static const int kBackB = 53;
+static const int kDriverCardY = 78;
 static const int kDriverCardH = 76;
 static const int kMicNavL = 616;
-static const int kMicNavT = 94;
+static const int kMicNavT = 100;
 static const int kMicNavR = 760;
-static const int kMicNavB = 130;
+static const int kMicNavB = 136;
 static const int kConnNavL = 772;
-static const int kConnNavT = 94;
+static const int kConnNavT = 100;
 static const int kConnNavR = 916;
-static const int kConnNavB = 130;
-static const int kSetCardY = 156;
+static const int kConnNavB = 136;
+static const int kSetCardY = 162;
 static const int kSetCardH = 454;
 static const int kSetRowX = 28;
-static const int kSetRowY = 160;
+static const int kSetRowY = 166;
 static const int kSetRowW = 904;
 static const int kSetRowH = 56;
 static const int kSetRowCount = 8;
-static const int kUpdateCardY = 622;
+static const int kUpdateCardY = 628;
 static const int kUpdateCardH = 88;
 static const int kUpdateBtnL = 760;
-static const int kUpdateBtnT = 646;
+static const int kUpdateBtnT = 652;
 static const int kUpdateBtnR = 916;
-static const int kUpdateBtnB = 686;
-static const int kDiagCardY = 720;
+static const int kUpdateBtnB = 692;
+static const int kDiagCardY = 726;
 static const int kDiagCardH = 88;
 static const int kDiagBtnL = 776;
-static const int kDiagBtnT = 744;
+static const int kDiagBtnT = 750;
 static const int kDiagBtnR = 916;
-static const int kDiagBtnB = 784;
+static const int kDiagBtnB = 790;
 
 // Microphone page layout.
-static const int kMicVolCardY = 72;
+static const int kMicVolCardY = 78;
 static const int kMicVolCardH = 128;
 static const int kMicVolTrackL = 44;
 static const int kMicVolTrackR = 820;
-static const int kMicVolY = 126;
+static const int kMicVolY = 132;
 static const int kMicMuteL = 842;
-static const int kMicMuteT = 114;
+static const int kMicMuteT = 120;
 static const int kMicMuteR = 916;
-static const int kMicMuteB = 140;
+static const int kMicMuteB = 146;
 static const int kMicBoostL = 220;
-static const int kMicBoostT = 150;
+static const int kMicBoostT = 156;
 static const int kMicBoostR = 360;
-static const int kMicBoostB = 186;
-static const int kMicFxCardY = 212;
+static const int kMicBoostB = 192;
+static const int kMicFxCardY = 218;
 static const int kMicFxCardH = 172;
-static const int kMicNsRowT = 246;
-static const int kMicAecRowT = 298;
+static const int kMicNsRowT = 252;
+static const int kMicAecRowT = 304;
 static const int kMicRowH = 52;
 static const int kMicToggleX = 880;
-static const int kMicFmtCardY = 396;
+static const int kMicFmtCardY = 402;
 static const int kMicFmtCardH = 122;
 static const int kMicFmtFieldL = 44;
-static const int kMicFmtFieldT = 456;
+static const int kMicFmtFieldT = 462;
 static const int kMicFmtFieldR = 360;
-static const int kMicFmtFieldB = 490;
+static const int kMicFmtFieldB = 496;
 static const int kMicFmtResetL = 372;
 static const int kMicFmtResetR = 452;
 
 // Connectors page layout.
-static const int kConnPopupCardY = 72;
+static const int kConnPopupCardY = 78;
 static const int kConnPopupCardH = 82;
-static const int kConnRetaskCardY = 162;
+static const int kConnRetaskCardY = 168;
 static const int kConnRetaskCardH = 184;
-static const int kConnJackY = 226;
+static const int kConnJackY = 232;
 static const int kConnJackH = 32;
 static const int kConnJackStep = 34;
 static const int kConnJackBackL = 36;
 static const int kConnJackBackR = 460;
 static const int kConnJackFrontL = 472;
 static const int kConnJackFrontR = 920;
-static const int kConnRecCardY = 354;
+static const int kConnRecCardY = 360;
 static const int kConnRecCardH = 142;
-static const int kConnRecTieT = 392;
-static const int kConnRecSepT = 438;
+static const int kConnRecTieT = 398;
+static const int kConnRecSepT = 444;
 static const int kConnRecH = 44;
 
 // Recorder module layout (main page, below peak meter).
@@ -220,22 +220,22 @@ static const int kRecButtonL = 300;
 static const int kRecButtonT = 628;
 static const int kRecButtonR = 430;
 static const int kRecButtonB = 672;
-static const int kRecPauseL = 438;
+static const int kRecPauseL = 586;
 static const int kRecPauseT = 628;
-static const int kRecPauseR = 568;
+static const int kRecPauseR = 716;
 static const int kRecPauseB = 672;
-static const int kRecTimerX = 582;
+static const int kRecTimerX = 438;
 static const int kRecTimerY = 628;
 static const int kRecTimerW = 140;
 static const int kRecTimerH = 44;
 static const int kRecSettingsL = 800;
-static const int kRecSettingsT = 618;
+static const int kRecSettingsT = 656;
 static const int kRecSettingsR = 916;
-static const int kRecSettingsB = 648;
+static const int kRecSettingsB = 686;
 static const int kRecListBtnL = 800;
-static const int kRecListBtnT = 656;
+static const int kRecListBtnT = 618;
 static const int kRecListBtnR = 916;
-static const int kRecListBtnB = 686;
+static const int kRecListBtnB = 648;
 static const int kRecMicL = 44;
 static const int kRecMicR = 452;
 static const int kRecStereoL = 508;
@@ -272,6 +272,8 @@ static HFONT g_small_font;
 static HFONT g_small_bold_font;
 static HFONT g_title_font;
 static HFONT g_header_font;
+static HFONT g_button_font;
+static HFONT g_icon_font;
 
 static float g_scale = 1.0f;
 static ULONG_PTR g_gdiplus_token = 0;
@@ -515,9 +517,16 @@ static bool point_in(int x, int y, int l, int t, int r, int b)
     return x >= l && x <= r && y >= t && y <= b;
 }
 
+// Without unsaved edits the Save/Ignore icons are hidden, so stretch the
+// profile selector to sit next to Settings instead of floating mid-header.
+static int profile_r()
+{
+    return g_unsaved ? kProfileR : (kSettingsL - 8);
+}
+
 static bool point_in_profile(int x, int y)
 {
-    return point_in(x, y, kProfileL, kProfileT, kProfileR, kProfileB);
+    return point_in(x, y, kProfileL, kProfileT, profile_r(), kProfileB);
 }
 
 static bool point_in_mixer(int x, int y)
@@ -707,6 +716,7 @@ static void draw_plain_button(HDC dc, int l, int t, int r, int b, const char* te
                               bool hover, bool pressed, bool disabled);
 static void draw_action_button(HDC dc, int l, int t, int r, int b, const char* text,
                                COLORREF accent, bool hover, bool pressed);
+static void draw_chevron(HDC dc, int cx, int cy, bool up);
 static void apply_title_bar(HWND hwnd);
 static COLORREF shade_color(COLORREF c, float f);
 static bool write_engine_config();
@@ -810,6 +820,15 @@ struct PromptState {
 static void paint_prompt(HDC dc, PromptState* st);
 static void apply_title_bar(HWND hwnd);
 
+static const int kPromptContentX = 26;
+static const int kPromptContentW = 368;
+static const int kPromptAlertOkL = 168;
+static const int kPromptAlertOkR = 252;
+static const int kPromptOkL = 121;
+static const int kPromptOkR = 205;
+static const int kPromptCancelL = 215;
+static const int kPromptCancelR = 299;
+
 static bool prompt_point_in(int x, int y, int l, int t, int r, int b)
 {
     return x >= l && x <= r && y >= t && y <= b;
@@ -844,7 +863,7 @@ static LRESULT CALLBACK prompt_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             std::wstring winit = utf8_to_wide(st->initial);
             HWND edit = CreateWindowExW(0, L"EDIT", winit.c_str(),
                                         WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-                                        px(32), px(52), px(346), px(22), hwnd,
+                                        px(26), px(52), px(368), px(22), hwnd,
                                         (HMENU)(INT_PTR)1001, inst, nullptr);
             SendMessageW(edit, WM_SETFONT, (WPARAM)g_font, TRUE);
             st->edit = edit;
@@ -883,10 +902,10 @@ static LRESULT CALLBACK prompt_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             break;
         int x = (int)std::lround((short)LOWORD(lp) / g_scale);
         int y = (int)std::lround((short)HIWORD(lp) / g_scale);
-        int ok_l = st->alert ? 168 : 206;
-        int ok_r = st->alert ? 252 : 290;
+        int ok_l = st->alert ? kPromptAlertOkL : kPromptOkL;
+        int ok_r = st->alert ? kPromptAlertOkR : kPromptOkR;
         bool ho = prompt_point_in(x, y, ok_l, 98, ok_r, 128);
-        bool hc = !st->alert && prompt_point_in(x, y, 300, 98, 384, 128);
+        bool hc = !st->alert && prompt_point_in(x, y, kPromptCancelL, 98, kPromptCancelR, 128);
         if (ho != st->hover_ok || hc != st->hover_cancel) {
             st->hover_ok = ho;
             st->hover_cancel = hc;
@@ -905,13 +924,14 @@ static LRESULT CALLBACK prompt_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             break;
         int x = (int)std::lround((short)LOWORD(lp) / g_scale);
         int y = (int)std::lround((short)HIWORD(lp) / g_scale);
-        int ok_l = st->alert ? 168 : 206;
-        int ok_r = st->alert ? 252 : 290;
+        int ok_l = st->alert ? kPromptAlertOkL : kPromptOkL;
+        int ok_r = st->alert ? kPromptAlertOkR : kPromptOkR;
         if (prompt_point_in(x, y, ok_l, 98, ok_r, 128)) {
             st->pressed_ok = true;
             SetCapture(hwnd);
             InvalidateRect(hwnd, nullptr, FALSE);
-        } else if (!st->alert && prompt_point_in(x, y, 300, 98, 384, 128)) {
+        } else if (!st->alert &&
+                   prompt_point_in(x, y, kPromptCancelL, 98, kPromptCancelR, 128)) {
             st->pressed_cancel = true;
             SetCapture(hwnd);
             InvalidateRect(hwnd, nullptr, FALSE);
@@ -923,11 +943,11 @@ static LRESULT CALLBACK prompt_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             break;
         int x = (int)std::lround((short)LOWORD(lp) / g_scale);
         int y = (int)std::lround((short)HIWORD(lp) / g_scale);
-        int ok_l = st->alert ? 168 : 206;
-        int ok_r = st->alert ? 252 : 290;
+        int ok_l = st->alert ? kPromptAlertOkL : kPromptOkL;
+        int ok_r = st->alert ? kPromptAlertOkR : kPromptOkR;
         bool ok_click = st->pressed_ok && prompt_point_in(x, y, ok_l, 98, ok_r, 128);
         bool cancel_click = !st->alert && st->pressed_cancel &&
-                            prompt_point_in(x, y, 300, 98, 384, 128);
+                            prompt_point_in(x, y, kPromptCancelL, 98, kPromptCancelR, 128);
         st->pressed_ok = st->pressed_cancel = false;
         if (GetCapture() == hwnd)
             ReleaseCapture();
@@ -1102,12 +1122,12 @@ static PresetActionResult action_save_preset(HWND hwnd)
     return ok ? PresetActionResult::Done : PresetActionResult::Failed;
 }
 
-static PresetActionResult action_save_prompt(HWND hwnd)
+static PresetActionResult action_save_named(HWND hwnd, const std::string& initial)
 {
     if (g_profile.empty())
         return PresetActionResult::Cancelled;
     std::string raw;
-    if (!prompt_text(hwnd, "Save preset", "Preset name:", g_profile.c_str(), &raw))
+    if (!prompt_text(hwnd, "Save preset", "Preset name:", initial.c_str(), &raw))
         return PresetActionResult::Cancelled;
     std::string name;
     const char* err = "Invalid preset name";
@@ -1149,6 +1169,11 @@ static PresetActionResult action_save_prompt(HWND hwnd)
     set_status(buf);
     InvalidateRect(hwnd, nullptr, FALSE);
     return PresetActionResult::Done;
+}
+
+static PresetActionResult action_save_prompt(HWND hwnd)
+{
+    return action_save_named(hwnd, g_profile);
 }
 
 static PresetActionResult action_save_as(HWND hwnd)
@@ -1196,15 +1221,15 @@ static PresetActionResult action_save_as(HWND hwnd)
     return PresetActionResult::Done;
 }
 
-static PresetActionResult action_rename_preset(HWND hwnd)
+static PresetActionResult action_rename_named(HWND hwnd, const std::string& target)
 {
-    if (g_profile == "Default") {
+    if (target == "Default") {
         set_status("Default preset cannot be renamed");
         InvalidateRect(hwnd, nullptr, FALSE);
         return PresetActionResult::Failed;
     }
     std::string raw;
-    if (!prompt_text(hwnd, "Rename preset", "New preset name:", g_profile.c_str(), &raw))
+    if (!prompt_text(hwnd, "Rename preset", "New preset name:", target.c_str(), &raw))
         return PresetActionResult::Cancelled;
     std::string name;
     const char* err = "Invalid preset name";
@@ -1213,7 +1238,7 @@ static PresetActionResult action_rename_preset(HWND hwnd)
         InvalidateRect(hwnd, nullptr, FALSE);
         return PresetActionResult::Failed;
     }
-    if (name == g_profile)
+    if (name == target)
         return PresetActionResult::Cancelled;
     if (_stricmp(name.c_str(), "Default") == 0 || profile_exists(name)) {
         set_status("Preset already exists");
@@ -1221,15 +1246,17 @@ static PresetActionResult action_rename_preset(HWND hwnd)
         return PresetActionResult::Failed;
     }
     wchar_t old_path[MAX_PATH], new_path[MAX_PATH];
-    if (!profile_path_for(g_profile, old_path) || !profile_path_for(name, new_path) ||
+    if (!profile_path_for(target, old_path) || !profile_path_for(name, new_path) ||
         !MoveFileExW(old_path, new_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         set_status("Could not rename preset");
         InvalidateRect(hwnd, nullptr, FALSE);
         return PresetActionResult::Failed;
     }
-    g_profile = name;
+    if (_stricmp(g_profile.c_str(), target.c_str()) == 0) {
+        g_profile = name;
+        save_active_profile_name();
+    }
     scan_profile_dir();
-    save_active_profile_name();
     char buf[200];
     snprintf(buf, sizeof(buf), "Preset renamed: %s", name.c_str());
     set_status(buf);
@@ -1237,14 +1264,18 @@ static PresetActionResult action_rename_preset(HWND hwnd)
     return PresetActionResult::Done;
 }
 
-static PresetActionResult action_delete_preset(HWND hwnd)
+static PresetActionResult action_rename_preset(HWND hwnd)
 {
-    if (g_profile == "Default") {
+    return action_rename_named(hwnd, g_profile);
+}
+
+static PresetActionResult action_delete_named(HWND hwnd, const std::string& del)
+{
+    if (del == "Default") {
         set_status("Default preset cannot be deleted");
         InvalidateRect(hwnd, nullptr, FALSE);
         return PresetActionResult::Failed;
     }
-    std::string del = g_profile;
     char q[320];
     snprintf(q, sizeof(q), "Delete preset \"%s\"?", del.c_str());
     if (!prompt_confirm(hwnd, "Delete preset", q, "Delete"))
@@ -1256,28 +1287,36 @@ static PresetActionResult action_delete_preset(HWND hwnd)
         InvalidateRect(hwnd, nullptr, FALSE);
         return PresetActionResult::Failed;
     }
+    bool was_active = _stricmp(g_profile.c_str(), del.c_str()) == 0;
     scan_profile_dir();
-    g_profile = profile_exists("Default") ? "Default"
-               : (g_profiles.empty() ? "Default" : g_profiles[0]);
-    g_unsaved = false;
-    LightEqConfig cfg;
-    bool was_enabled = g_cfg.enabled;
-    if (load_profile_file(g_profile, &cfg)) {
-        g_cfg = cfg;
-        g_cfg.enabled = was_enabled;
-    } else {
-        g_cfg = default_lighteq_config();
-        g_cfg.enabled = was_enabled;
+    if (was_active) {
+        g_profile = profile_exists("Default") ? "Default"
+                   : (g_profiles.empty() ? "Default" : g_profiles[0]);
+        g_unsaved = false;
+        LightEqConfig cfg;
+        bool was_enabled = g_cfg.enabled;
+        if (load_profile_file(g_profile, &cfg)) {
+            g_cfg = cfg;
+            g_cfg.enabled = was_enabled;
+        } else {
+            g_cfg = default_lighteq_config();
+            g_cfg.enabled = was_enabled;
+        }
+        KillTimer(hwnd, TIMER_SAVE);
+        g_save_pending = false;
+        save_active_profile_name();
+        write_engine_config();
     }
-    KillTimer(hwnd, TIMER_SAVE);
-    g_save_pending = false;
-    save_active_profile_name();
-    write_engine_config();
     char buf[200];
     snprintf(buf, sizeof(buf), "Preset deleted: %s", del.c_str());
     set_status(buf);
     InvalidateRect(hwnd, nullptr, FALSE);
     return PresetActionResult::Done;
+}
+
+static PresetActionResult action_delete_preset(HWND hwnd)
+{
+    return action_delete_named(hwnd, g_profile);
 }
 
 static void handle_profile_cmd(HWND hwnd, int cmd)
@@ -1298,6 +1337,72 @@ static void handle_profile_cmd(HWND hwnd, int cmd)
     }
 }
 
+static int show_anchored_popup_menu(HWND hwnd, HMENU menu, int l, int t, int r, int b)
+{
+    if (!menu)
+        return 0;
+    POINT top_left = { px((float)l), px((float)t) };
+    POINT bottom_left = { px((float)l), px((float)b) };
+    ClientToScreen(hwnd, &top_left);
+    ClientToScreen(hwnd, &bottom_left);
+
+    int item_h = GetSystemMetrics(SM_CYMENU);
+    if (item_h <= 0)
+        item_h = 20;
+    int count = GetMenuItemCount(menu);
+    if (count < 1)
+        count = 1;
+    int menu_w = px((float)(r - l));
+    int menu_h = item_h * count + 8;
+    NONCLIENTMETRICSW ncm{};
+    ncm.cbSize = sizeof(ncm);
+    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0)) {
+        HFONT font = CreateFontIndirectW(&ncm.lfMenuFont);
+        if (font) {
+            HDC dc = GetDC(hwnd);
+            HGDIOBJ old = SelectObject(dc, font);
+            int text_w = 0;
+            for (int i = 0; i < count; i++) {
+                wchar_t buf[256] = {};
+                if (GetMenuStringW(menu, i, buf, 256, MF_BYPOSITION) > 0) {
+                    SIZE sz{};
+                    if (GetTextExtentPoint32W(dc, buf, lstrlenW(buf), &sz) && sz.cx > text_w)
+                        text_w = sz.cx;
+                }
+            }
+            SelectObject(dc, old);
+            DeleteObject(font);
+            ReleaseDC(hwnd, dc);
+            if (text_w > 0)
+                menu_w = text_w + GetSystemMetrics(SM_CXMENUCHECK) + 32;
+        }
+    }
+
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    RECT work = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+    HMONITOR monitor = MonitorFromPoint(bottom_left, MONITOR_DEFAULTTONEAREST);
+    if (monitor && GetMonitorInfoW(monitor, &mi))
+        work = mi.rcWork;
+
+    int gap = px(8.0f);
+    POINT pt = { bottom_left.x, bottom_left.y + gap };
+    if (pt.x + menu_w > work.right)
+        pt.x = work.right - menu_w;
+    if (pt.x < work.left)
+        pt.x = work.left;
+    if (pt.y + menu_h > work.bottom) {
+        pt.y = top_left.y - gap - menu_h;
+        if (pt.y < work.top)
+            pt.y = work.top;
+    }
+    SetForegroundWindow(hwnd);
+    int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                                    pt.x, pt.y, hwnd, nullptr);
+    PostMessageA(hwnd, WM_NULL, 0, 0);
+    return cmd;
+}
+
 static void show_profile_menu(HWND hwnd)
 {
     HMENU menu = CreatePopupMenu();
@@ -1312,7 +1417,7 @@ static void show_profile_menu(HWND hwnd)
     HMENU hist_menu = CreatePopupMenu();
     if (hist_menu) {
         if (g_history_files.empty()) {
-            AppendMenuA(hist_menu, MF_STRING | MF_GRAYED, 0, "(no history)");
+            AppendMenuA(hist_menu, MF_STRING | MF_GRAYED, 0, "(no snapshots)");
         } else {
             std::vector<PresetHistoryEntry> entries = build_preset_history(g_profile, g_history_files);
             for (int i = 0; i < (int)entries.size(); i++) {
@@ -1320,7 +1425,7 @@ static void show_profile_menu(HWND hwnd)
                 AppendMenuW(hist_menu, MF_STRING, HISTORY_ID_BASE + i, wlabel.c_str());
             }
         }
-        AppendMenuA(menu, MF_POPUP, (UINT_PTR)hist_menu, "History");
+        AppendMenuA(menu, MF_POPUP, (UINT_PTR)hist_menu, "Snapshots");
     }
     AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuA(menu, MF_STRING, PROFILE_ID_SAVE, "Save preset");
@@ -1329,15 +1434,8 @@ static void show_profile_menu(HWND hwnd)
     AppendMenuA(menu, MF_STRING | ro, PROFILE_ID_RENAME, "Rename preset...");
     AppendMenuA(menu, MF_STRING | ro, PROFILE_ID_DELETE, "Delete preset");
 
-    POINT pt;
-    pt.x = px((float)kProfileL);
-    pt.y = px((float)(kProfileB + 2));
-    ClientToScreen(hwnd, &pt);
-    SetForegroundWindow(hwnd);
-    int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                                    pt.x, pt.y, hwnd, nullptr);
+    int cmd = show_anchored_popup_menu(hwnd, menu, kProfileL, kProfileT, profile_r(), kProfileB);
     DestroyMenu(menu);
-    PostMessageA(hwnd, WM_NULL, 0, 0);
     handle_profile_cmd(hwnd, cmd);
 }
 
@@ -1851,15 +1949,9 @@ static void show_mic_format_menu(HWND hwnd)
             flags |= MF_CHECKED;
         AppendMenuA(menu, flags, FORMAT_ID_BASE + (int)i, label.c_str());
     }
-    POINT pt;
-    pt.x = px((float)kMicFmtFieldL);
-    pt.y = px((float)(kMicFmtFieldB + 2));
-    ClientToScreen(hwnd, &pt);
-    SetForegroundWindow(hwnd);
-    int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                                    pt.x, pt.y, hwnd, nullptr);
+    int cmd = show_anchored_popup_menu(hwnd, menu, kMicFmtFieldL, kMicFmtFieldT,
+                                       kMicFmtFieldR, kMicFmtFieldB);
     DestroyMenu(menu);
-    PostMessageA(hwnd, WM_NULL, 0, 0);
     if (cmd >= FORMAT_ID_BASE && cmd < FORMAT_ID_BASE + (int)g_mic_formats.size())
         set_mic_format_by_index(hwnd, cmd - FORMAT_ID_BASE);
 }
@@ -1948,15 +2040,9 @@ static void show_recorder_source_menu(HWND hwnd)
                 "Auto-level mic + stereo mix");
     AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuA(menu, MF_STRING | MF_GRAYED, 0, "Hotkey: Ctrl+Alt+R to start or stop recording");
-    POINT pt;
-    pt.x = px((float)(kRecSettingsR - 160));
-    pt.y = px((float)(kRecSettingsB + 4));
-    ClientToScreen(hwnd, &pt);
-    SetForegroundWindow(hwnd);
-    int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                                    pt.x, pt.y, hwnd, nullptr);
+    int cmd = show_anchored_popup_menu(hwnd, menu, kRecSettingsL, kRecSettingsT,
+                                       kRecSettingsR, kRecSettingsB);
     DestroyMenu(menu);
-    PostMessageA(hwnd, WM_NULL, 0, 0);
     if (cmd >= REC_SOURCE_ID_BASE && cmd <= REC_SOURCE_ID_BASE + RECORDER_SOURCE_BOTH) {
         select_recorder_source(hwnd, cmd - REC_SOURCE_ID_BASE);
     } else if (cmd == REC_APP_NONE) {
@@ -2448,15 +2534,8 @@ static void show_jack_role_menu(HWND hwnd, int pin_index)
     }
     int l = 0, t = 0, r = 0, b = 0;
     connector_jack_rect(pin_index, &l, &t, &r, &b);
-    POINT pt;
-    pt.x = px((float)l);
-    pt.y = px((float)(b + 2));
-    ClientToScreen(hwnd, &pt);
-    SetForegroundWindow(hwnd);
-    int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                                    pt.x, pt.y, hwnd, nullptr);
+    int cmd = show_anchored_popup_menu(hwnd, menu, l, t, r, b);
     DestroyMenu(menu);
-    PostMessageA(hwnd, WM_NULL, 0, 0);
     if (cmd >= JACK_ROLE_ID_BASE && cmd < JACK_ROLE_ID_BASE + 8) {
         unsigned role = (unsigned)(cmd - JACK_ROLE_ID_BASE);
         if (rtk_retask_jack(widget, role)) {
@@ -2571,6 +2650,7 @@ static RecordingsHost recordings_host()
     host.scale = &g_scale;
     host.font = &g_font;
     host.small_font = &g_small_font;
+    host.small_bold_font = &g_small_bold_font;
     host.header_font = &g_header_font;
     host.fill_round = fill_round;
     host.draw_text = draw_text;
@@ -2901,9 +2981,9 @@ static void draw_settings_button(HDC dc)
                     : g_settings_hover ? g_theme.control_hover : g_theme.control;
     fill_round(dc, (float)kSettingsL, (float)kSettingsT, (float)kSettingsR, (float)kSettingsB, 4,
                fill, &g_theme.control_border);
-    draw_text(dc, "More", kSettingsL, kSettingsT, kSettingsR - kSettingsL,
+    draw_text(dc, "Settings", kSettingsL, kSettingsT, kSettingsR - kSettingsL,
               kSettingsB - kSettingsT, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-              g_font, g_theme.text);
+              g_button_font, g_theme.text);
 }
 
 static void draw_mixer_button(HDC dc)
@@ -2913,7 +2993,7 @@ static void draw_mixer_button(HDC dc)
     fill_round(dc, (float)kMixerL, (float)kMixerT, (float)kMixerR, (float)kMixerB, 4,
                fill, &g_theme.control_border);
     draw_text(dc, "Mixer", kMixerL, kMixerT, kMixerR - kMixerL, kMixerB - kMixerT,
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_button_font, g_theme.text);
 }
 
 static const LightEqMeterShared* mixer_meter()
@@ -2965,10 +3045,10 @@ static void draw_bypass_button(HDC dc)
     bool enabled = g_cfg.enabled;
     COLORREF fill, border, text;
     if (enabled) {
-        fill = g_bypass_pressed && g_bypass_hover ? shade_color(g_theme.green, 0.82f)
-               : g_bypass_hover ? shade_color(g_theme.green, 1.10f) : g_theme.green;
-        border = shade_color(g_theme.green, 0.78f);
-        text = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+        fill = g_bypass_pressed && g_bypass_hover ? shade_color(g_theme.accent, 0.82f)
+               : g_bypass_hover ? shade_color(g_theme.accent, 1.10f) : g_theme.accent;
+        border = shade_color(g_theme.accent, 0.78f);
+        text = g_theme.on_accent;
     } else {
         fill = g_bypass_pressed && g_bypass_hover ? g_theme.control_pressed
                : g_bypass_hover ? g_theme.control_hover : g_theme.control;
@@ -2997,22 +3077,15 @@ static void draw_profile_button(HDC dc)
 {
     COLORREF fill = g_profile_pressed && g_profile_hover ? g_theme.control_pressed
                     : g_profile_hover ? g_theme.control_hover : g_theme.control;
-    fill_round(dc, (float)kProfileL, (float)kProfileT, (float)kProfileR, (float)kProfileB, 4,
+    const int pr = profile_r();
+    fill_round(dc, (float)kProfileL, (float)kProfileT, (float)pr, (float)kProfileB, 4,
                fill, &g_theme.control_border);
     std::string label = g_profile + (g_unsaved ? " *" : "");
-    draw_text(dc, label, kProfileL + 10, kProfileT, kProfileR - kProfileL - 34,
+    draw_text(dc, label, kProfileL + 10, kProfileT, pr - kProfileL - 34,
               kProfileB - kProfileT, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
               g_font, g_theme.text);
 
-    int cx = px((float)(kProfileR - 16));
-    int cy = px((float)((kProfileT + kProfileB) / 2));
-    HPEN pen = CreatePen(PS_SOLID, 1, g_theme.text2);
-    HPEN old = (HPEN)SelectObject(dc, pen);
-    MoveToEx(dc, cx - px(4), cy - px(2), nullptr);
-    LineTo(dc, cx, cy + px(2));
-    LineTo(dc, cx + px(4), cy - px(2));
-    SelectObject(dc, old);
-    DeleteObject(pen);
+    draw_chevron(dc, pr - 16, (kProfileT + kProfileB) / 2, false);
 }
 
 static COLORREF shade_color(COLORREF c, float f)
@@ -3035,19 +3108,20 @@ static void draw_action_button(HDC dc, int l, int t, int r, int b, const char* t
     fill_round(dc, (float)l, (float)t, (float)r, (float)b, 4, fill, &border);
     COLORREF text_color = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
     draw_text(dc, text, l, t, r - l, b - t, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-              g_font, text_color);
+              g_button_font, text_color);
 }
 
 static void draw_save_button(HDC dc)
 {
     if (!g_unsaved)
         return;
-    COLORREF base = g_theme.green;
+    COLORREF base = g_theme.accent;
     COLORREF fill = g_save_pressed && g_save_hover ? shade_color(base, 0.82f)
                     : g_save_hover ? shade_color(base, 1.10f) : base;
+    COLORREF border = shade_color(base, 0.78f);
     fill_round(dc, (float)kSaveL, (float)kSaveT, (float)kSaveR, (float)kSaveB, 4,
-               fill, &g_theme.green);
-    COLORREF icon = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+               fill, &border);
+    COLORREF icon = g_theme.on_accent;
     float cx = (float)(kSaveL + kSaveR) * 0.5f;
     float cy = (float)(kSaveT + kSaveB) * 0.5f;
     float x = cx - 7.0f, y = cy - 7.0f;
@@ -3073,12 +3147,11 @@ static void draw_ignore_button(HDC dc)
 {
     if (!g_unsaved)
         return;
-    COLORREF base = g_theme.red;
-    COLORREF fill = g_ignore_pressed && g_ignore_hover ? shade_color(base, 0.82f)
-                    : g_ignore_hover ? shade_color(base, 1.10f) : base;
+    COLORREF fill = g_ignore_pressed && g_ignore_hover ? g_theme.control_pressed
+                    : g_ignore_hover ? g_theme.control_hover : g_theme.control;
     fill_round(dc, (float)kIgnoreL, (float)kIgnoreT, (float)kIgnoreR, (float)kIgnoreB, 4,
-               fill, &g_theme.red);
-    COLORREF icon = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+               fill, &g_theme.control_border);
+    COLORREF icon = g_theme.text;
     float cx = (float)(kIgnoreL + kIgnoreR) * 0.5f;
     float cy = (float)(kIgnoreT + kIgnoreB) * 0.5f;
     Gdiplus::Graphics g(dc);
@@ -3101,7 +3174,7 @@ static void paint_prompt_button(HDC dc, int l, int t, int r, int b, const char* 
                     : hover ? g_theme.control_hover : g_theme.control;
     fill_round(dc, (float)l, (float)t, (float)r, (float)b, 4, fill, &g_theme.control_border);
     draw_text(dc, text, l, t, r - l, b - t, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-              g_font, g_theme.text);
+              g_button_font, g_theme.text);
 }
 
 static void paint_prompt(HDC dc, PromptState* st)
@@ -3111,27 +3184,30 @@ static void paint_prompt(HDC dc, PromptState* st)
     if (!st)
         return;
     if (st->input) {
-        draw_text(dc, st->label, 26, 22, 358, 18, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-                  g_small_font, g_theme.text2);
-        fill_round(dc, 26, 46, 384, 80, 4, g_theme.control, &g_theme.control_border);
+        draw_text(dc, st->label, kPromptContentX, 22, kPromptContentW, 18,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+        fill_round(dc, kPromptContentX, 46, kPromptContentX + kPromptContentW, 80, 4,
+                   g_theme.control, &g_theme.control_border);
     } else {
-        RECT calc = { 0, 0, px(358), 0 };
+        RECT calc = { 0, 0, px((float)kPromptContentW), 0 };
         HFONT old = (HFONT)SelectObject(dc, g_font);
         DrawTextA(dc, st->label, -1, &calc, DT_CENTER | DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
         SelectObject(dc, old);
         int th = (int)std::lround((calc.bottom - calc.top) / g_scale);
         if (th < 18)
             th = 18;
-        int y = 16 + (76 - th) / 2;
-        draw_text(dc, st->label, 26, y, 358, th + 4, DT_CENTER | DT_WORDBREAK,
-                  g_font, g_theme.text);
+        int y = 22 + (70 - th) / 2;
+        draw_text(dc, st->label, kPromptContentX, y, kPromptContentW, th,
+                  DT_CENTER | DT_WORDBREAK, g_font, g_theme.text);
     }
     if (st->alert) {
-        paint_prompt_button(dc, 168, 98, 252, 128, st->ok_text, st->hover_ok, st->pressed_ok);
+        paint_prompt_button(dc, kPromptAlertOkL, 98, kPromptAlertOkR, 128, st->ok_text,
+                            st->hover_ok, st->pressed_ok);
     } else {
-        paint_prompt_button(dc, 206, 98, 290, 128, st->ok_text, st->hover_ok, st->pressed_ok);
-        paint_prompt_button(dc, 300, 98, 384, 128, st->cancel_text, st->hover_cancel,
-                            st->pressed_cancel);
+        paint_prompt_button(dc, kPromptOkL, 98, kPromptOkR, 128, st->ok_text,
+                            st->hover_ok, st->pressed_ok);
+        paint_prompt_button(dc, kPromptCancelL, 98, kPromptCancelR, 128, st->cancel_text,
+                            st->hover_cancel, st->pressed_cancel);
     }
 }
 
@@ -3294,10 +3370,10 @@ static void draw_meter(HDC dc)
         clip_border = shade_color(g_theme.red, 0.78f);
         clip_text = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
     } else if (g_clip_guard) {
-        clip_fill = g_clip_pressed ? shade_color(g_theme.green, 0.82f)
-                    : g_clip_hover ? shade_color(g_theme.green, 1.10f) : g_theme.green;
-        clip_border = shade_color(g_theme.green, 0.78f);
-        clip_text = g_dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+        clip_fill = g_clip_pressed ? shade_color(g_theme.accent, 0.82f)
+                    : g_clip_hover ? shade_color(g_theme.accent, 1.10f) : g_theme.accent;
+        clip_border = shade_color(g_theme.accent, 0.78f);
+        clip_text = g_theme.on_accent;
     } else {
         clip_fill = g_clip_pressed ? g_theme.control_pressed
                     : g_clip_hover ? g_theme.control_hover : g_theme.control;
@@ -3373,29 +3449,27 @@ static void draw_plain_button(HDC dc, int l, int t, int r, int b, const char* te
                        : hover ? g_theme.control_hover : g_theme.control);
     fill_round(dc, (float)l, (float)t, (float)r, (float)b, 4, fill, &g_theme.control_border);
     draw_text(dc, text, l, t, r - l, b - t, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-              g_font, disabled ? g_theme.text2 : g_theme.text);
+              g_button_font, disabled ? g_theme.text2 : g_theme.text);
 }
 
 static void draw_chevron(HDC dc, int cx, int cy, bool up)
 {
-    int d = up ? 2 : -2;
-    int dy1 = px((float)(cy + d * 2));
-    int dy2 = px((float)(cy - d * 2));
-    HPEN pen = CreatePen(PS_SOLID, 1, g_theme.text2);
-    HPEN old = (HPEN)SelectObject(dc, pen);
-    MoveToEx(dc, px((float)(cx - 4)), dy1, nullptr);
-    LineTo(dc, px((float)cx), dy2);
-    LineTo(dc, px((float)(cx + 4)), dy1);
-    SelectObject(dc, old);
-    DeleteObject(pen);
+    // Segoe Fluent Icons / MDL2 Assets chevron, antialiased by DirectWrite.
+    const char* glyph = up ? "\xEE\x9C\x8E" : "\xEE\x9C\x8D";
+    draw_text(dc, glyph, cx - 8, cy - 8, 16, 16,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_icon_font, g_theme.text2);
 }
 
-static void paint_page_header(HDC dc, const char* title)
+static void paint_page_header(HDC dc, const char* title, const char* subtitle = nullptr)
 {
-    draw_card_rect(dc, kCardX, kHeaderCardY, kCardW, kHeaderCardH);
-    draw_text(dc, title, kCardX + 16, 16, kBackL - (kCardX + 16) - 8, 32,
+    // Same header geometry as Presets/Recordings: card 6..70, title 8..42,
+    // subtitle 42..58, Back button centered at 23..53.
+    draw_card_rect(dc, kCardX, kHeaderCardY, kCardW, 64);
+    draw_text(dc, title, kCardX + 16, 8, kBackL - (kCardX + 16) - 8, 34,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_header_font, g_theme.text);
-    draw_text(dc, g_status, kCardX + 16, 47, kBackL - (kCardX + 16) - 8, 14,
+    const char* second_line = (g_status && g_status[0]) ? g_status
+                                  : (subtitle ? subtitle : "");
+    draw_text(dc, second_line, kCardX + 16, 42, kBackL - (kCardX + 16) - 8, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
 
     COLORREF back_fill = g_back_pressed && g_back_hover ? g_theme.control_pressed
@@ -3403,12 +3477,12 @@ static void paint_page_header(HDC dc, const char* title)
     fill_round(dc, (float)kBackL, (float)kBackT, (float)kBackR, (float)kBackB, 4,
                back_fill, &g_theme.control_border);
     draw_text(dc, "Back", kBackL, kBackT, kBackR - kBackL, kBackB - kBackT,
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_button_font, g_theme.text);
 }
 
 static void paint_settings(HDC dc)
 {
-    paint_page_header(dc, "More");
+    paint_page_header(dc, "Settings", "App preferences, updates and diagnostics.");
 
     // Audio driver info card with shortcuts to the Realtek pages.
     draw_card_rect(dc, kCardX, kDriverCardY, kCardW, kDriverCardH);
@@ -3502,11 +3576,10 @@ static void paint_settings(HDC dc)
                       g_update_btn_hover, g_update_btn_pressed, checking);
 
     draw_card_rect(dc, kCardX, kDiagCardY, kCardW, kDiagCardH);
-    draw_text(dc, "Diagnostics", 44, kDiagCardY + 33, 118, 22,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
-    draw_text(dc, "Copy a system report to paste into bug reports.", 168, kDiagCardY + 33, 586, 22,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font,
-              g_theme.text2);
+    draw_text(dc, "Diagnostics", 44, kDiagCardY + 20, 300, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    draw_text(dc, "Copy a system report to paste into bug reports.", 44, kDiagCardY + 37, 690, 22,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font, g_theme.text);
     draw_plain_button(dc, kDiagBtnL, kDiagBtnT, kDiagBtnR, kDiagBtnB, "Copy report",
                       g_diag_btn_hover, g_diag_btn_pressed, false);
 }
@@ -3786,7 +3859,7 @@ static void draw_header_panel(HDC dc)
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
         draw_text(dc, enabled ? "Active" : "Bypassed", kCardX + kTitleCardW - 100, 12, 84, 15,
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font,
-                  enabled ? g_theme.green : g_theme.text2);
+                  enabled ? g_theme.accent : g_theme.text2);
     }
 
     const float l = (float)(kCardX + 16);
@@ -3842,8 +3915,8 @@ static void paint_recorder_module(HDC dc)
     draw_text(dc, "Recorder", 44, kRecCardY + 20, 100, 20,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
     if (recording) {
-        draw_text(dc, paused ? "PAUSED" : "REC", 132, kRecCardY + 20, 100, 20,
-                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font,
+        draw_text(dc, paused ? "PAUSED" : "REC", kRecTimerX, kRecTimerY - 20, kRecTimerW, 18,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_small_bold_font,
                   paused ? g_theme.yellow : g_theme.red);
     }
     std::string src_label = recorder_source_name(g_rec_source);
@@ -3997,6 +4070,17 @@ static void paint_all(HDC dc)
 
 // ---- Windows theme, accent color and DPI ------------------------------------
 
+static COLORREF blend_color(COLORREF base, COLORREF tint, float amount)
+{
+    auto mix = [amount](int a, int b) {
+        int v = (int)std::lround(a * (1.0f - amount) + b * amount);
+        return v < 0 ? 0 : (v > 255 ? 255 : v);
+    };
+    return RGB(mix(GetRValue(base), GetRValue(tint)),
+               mix(GetGValue(base), GetGValue(tint)),
+               mix(GetBValue(base), GetBValue(tint)));
+}
+
 static void load_theme()
 {
     DWORD light = 1, size = sizeof(light);
@@ -4031,6 +4115,12 @@ static void load_theme()
         const BYTE* c = palette + (g_dark ? 1 : 4) * 4;
         g_theme.accent = RGB(c[0], c[1], c[2]);
     }
+
+    // Meter/status colors keep their green -> amber -> red meaning while picking up
+    // the current Windows accent, so they stay in the same palette as the rest of the UI.
+    g_theme.green = blend_color(g_theme.green, g_theme.accent, 0.20f);
+    g_theme.yellow = blend_color(g_theme.yellow, g_theme.accent, 0.20f);
+    g_theme.red = blend_color(g_theme.red, g_theme.accent, 0.20f);
 }
 
 // Title bar matching the window. Loaded at run time; ignored on older Windows.
@@ -4128,6 +4218,8 @@ static void create_gdi_objects()
     g_small_bold_font = make_font(11, FW_SEMIBOLD, L"Segoe UI Variable Small", L"Segoe UI");
     g_title_font = make_font(14, FW_SEMIBOLD, L"Segoe UI Variable Text", L"Segoe UI");
     g_header_font = make_font(26, FW_SEMIBOLD, L"Segoe UI Variable Display", L"Segoe UI");
+    g_button_font = make_font(13, FW_SEMIBOLD, L"Segoe UI Variable Text", L"Segoe UI");
+    g_icon_font = make_font(12, FW_NORMAL, L"Segoe Fluent Icons", L"Segoe MDL2 Assets");
 }
 
 static void destroy_gdi_objects()
@@ -4137,7 +4229,9 @@ static void destroy_gdi_objects()
     if (g_small_bold_font) DeleteObject(g_small_bold_font);
     if (g_title_font) DeleteObject(g_title_font);
     if (g_header_font) DeleteObject(g_header_font);
-    g_font = g_small_font = g_small_bold_font = g_title_font = g_header_font = nullptr;
+    if (g_button_font) DeleteObject(g_button_font);
+    if (g_icon_font) DeleteObject(g_icon_font);
+    g_font = g_small_font = g_small_bold_font = g_title_font = g_header_font = g_button_font = g_icon_font = nullptr;
 }
 
 static void update_hover(HWND hwnd, int x, int y)
@@ -4569,7 +4663,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             bool over = point_in_profile(x, y);
             if (over != g_profile_hover) {
                 g_profile_hover = over;
-                invalidate_logical(hwnd, kProfileL - 2, kProfileT - 2, kProfileR + 2, kProfileB + 2);
+                invalidate_logical(hwnd, kProfileL - 2, kProfileT - 2, profile_r() + 2, kProfileB + 2);
             }
         } else if (g_mixer_pressed) {
             bool over = point_in_mixer(x, y);
@@ -5276,6 +5370,8 @@ static void bind_presets_host()
     host.small_bold_font = &g_small_bold_font;
     host.title_font = &g_title_font;
     host.header_font = &g_header_font;
+    host.icon_font = &g_icon_font;
+    host.button_font = &g_button_font;
     host.icon_big = &g_icon_big;
     host.icon_small = &g_icon_small;
     host.profiles = &g_profiles;
@@ -5298,9 +5394,9 @@ static void bind_presets_host()
     host.log = log_line;
     host.write_engine_config = write_engine_config;
     host.save_prompt = action_save_prompt;
-    host.save_as = action_save_as;
     host.rename_preset = action_rename_preset;
     host.delete_preset = action_delete_preset;
+    host.delete_named = action_delete_named;
     host.wide_to_utf8 = wide_to_utf8;
     host.utf8_to_wide = utf8_to_wide;
     presets_set_host(host);

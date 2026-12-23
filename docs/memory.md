@@ -2,6 +2,110 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-23 - presets Close + Snapshots rename, star rows, vertical centering, mixer subtitle
+
+- `presets_window.cpp`: header now `Snapshots`/`Back` (512..624) plus explicit `Close` (632..696, `preset_close_hit`) in both views; user-visible "History" renamed to standard `Snapshots` (title, button, footer, status, profile menu in `eq_gui.cpp`); default-preset and snapshot rows use star U+E734 (was document/clock); snapshots view restyled (group headers as tinted strips with accent bar, entry-only count in title, star in accent on hover).
+- `ui_text.cpp`: vertically centered text (`DT_VCENTER`: buttons, feedback, hints) nudged down ~10% of font size (1-3 px) in the DirectWrite draw so Segoe glyphs sit optically centered; fixes History/Back and Recordings Close appearing high.
+- `mixer_window.cpp`: header subtitle moved below the title, left-aligned, like the other windows (was right-aligned on the title line).
+- Follow-up: presets header buttons (`Snapshots`/`Back` + `Close`) lowered to y=23..53 so they sit centered in the 6..70 header card (`preset_close_hit` + test updated).
+- Correction: Presets/Snapshots `Close` button removed again (single nav button restored at 592..696, y=23..53; `preset_close_hit` + its test removed) and the `ui_text_draw` vertical nudge reverted — it made button texts sit slightly low in every window.
+- Mixer header matches Presets proportions: card 58->72 tall (`kHeaderH`, screen size ≈ other windows after the 0.8738 canvas scale), title y+4 h=34 / subtitle y+44, header buttons centered at y=26..58, apps card y=90.
+- Mixer canvas now centered in the client (`layout_off_x/y` in `px`/`py`/`logical_x`/`logical_y`/`setup`): the uniformly scaled 960x824 canvas left a ~41px empty strip at right, shifting all content left. App rows taller/airier: rowH 66, pitch 76, 5 visible, internals/hit zones moved accordingly. Verified by capture (symmetric margins) and hover pixel check on Mixer Close.
+- Preset selector stretches when Save/Ignore are hidden (no unsaved edits): Mixer (`mixer_profile_r()`, to Close-8) and main window (`profile_r()`, to Settings-8); draw, hit test, popup anchor and hover invalidation all use the effective right edge.
+- Save/Ignore appearance animations (fade trial, then push trial) were both removed at user request; buttons appear instantly at their fixed rects in main + Mixer, selector stretch remains binary.
+- Mixer initial placement now centers on the main window like Presets/Recordings (work-area fallback when main is in the tray, clamped to the work area); verified center delta (0,0) vs main.
+- Scrollable-list gutter standardized at 12 px content-to-scrollbar (Presets columns 296 wide, Snapshots 652, Recordings scrollbar x=528; Mixer horizontal track already 22 px below rows); volume/EQ sliders exempt. Page headers (Settings/Microphone/Connectors) unified to the Presets geometry (card 6..70, title 8..42, subtitle 42..58, Back 23..53) with sub-page content shifted +6; More renamed to Settings (button, header with subtitle, tray item).
+- Rules updated (`AGENTS.md`, `skills/lightapo-ui/SKILL.md`).
+- Verified: BUILD_OK, `test_engine`/`test_com` exit 0; PrintWindow captures of Presets, Snapshots, Mixer and Recordings inspected; presets `Close` click verified to close the window. UI-only delivery: `build\LightAPO.exe` left open, no install. Not committed/released.
+
+## 2026-12-23 - UI-only workflow and UI skill
+
+- Rules (`AGENTS.md`, workspace `AGENTS.md`, `skills/lightapo-engineering/SKILL.md`): UI/style-only changes build + test and launch `build\LightAPO.exe` for inspection without setup/driver/COM reinstall; full `release-local.ps1` only for real logic/runtime changes, releases or explicit requests.
+- Added `skills/lightapo-ui/SKILL.md` consolidating all UI/style feedback and the visual verification workflow (PrintWindow captures of every window).
+- No code changes; no install needed.
+
+## 2026-12-23 - recorder status above timer
+
+- `eq_gui.cpp`: REC/PAUSED status moved from beside the Recorder label to a centered line above the recording timer (`kRecTimerX`, `kRecTimerY-20`), using small semibold status font.
+- Verified: BUILD_OK, `test_engine` and `test_com` exit 0. Not committed/released.
+
+## 2026-12-23 - limiter rows vertical centering
+
+- `mixer_window.cpp`: Limiter section rows now share explicit vertical centers (Ceiling +64, Lookahead +104, Release +146, Gain reduction +188) so labels, buttons and slider tracks align horizontally.
+- Verified: BUILD_OK, `test_engine` and `test_com` exit 0. Not committed/released.
+
+## 2026-12-23 - recorder layout order and 13 px button font
+
+- `eq_gui.cpp`: recorder buttons ordered Record, timer, Pause; right columns swapped so Recordings is on top and Source below. Button font raised to 13 px semibold.
+- `mixer_window.cpp`: button font raised to 13 px semibold to match.
+- Rules updated in `AGENTS.md` and skill.
+- Verified: BUILD_OK, `test_engine` and `test_com` exit 0. Not committed/released.
+
+## 2026-12-23 - recordings window restyle
+
+- `recordings_window.cpp/.h`, `recordings_window_logic.h`, tests: Recent recordings now uses the same header card + content card layout as Presets (card title/subtitle, card Close, flat list rows with separators, 8 px scrollbar gutter, status/footer line in accent), row Copy/Play hit rects updated (Copy 368..424, Play 432..508).
+- `mixer_window.cpp`: fonts use `client_px` (DPI only, not `kLayoutScale`) so the smaller mixer keeps full-size typography; body font 14 px to match main.
+- `eq_gui.cpp`: More > Diagnostics card reflowed to the same label/body hierarchy as Updates; `presets_window.cpp` history footer hint adjusted.
+- Visually inspected main, More, Microphone, Connectors, Presets, inline history, Mixer and Recordings.
+- Verified: BUILD_OK, `test_engine` and `test_com` exit 0. Not committed/released.
+
+## 2026-12-23 - mixer size and remaining button fonts
+
+- `eq_gui.cpp`: More, Mixer and page Back buttons now also use `g_button_font` (missed earlier); all main buttons unified.
+- `mixer_window.cpp`: canvas scaled to 880x720 (`kLayoutScale` 0.8738) so its close button is clearly away from main's close button.
+- Visually inspected main, presets, inline history and mixer via window capture; updated rules/memory.
+- Verified: BUILD_OK, `test_engine` and `test_com` exit 0. Not committed/released.
+
+## 2026-12-23 - unified button typography, mixer size, delete hover
+
+- `eq_gui.cpp`: added `g_button_font` (12 px semibold Segoe UI Variable Text, same as mixer Close); all main/prompt/plain/action buttons and preset Delete use it. Exposed via `PresetsHost::button_font`.
+- `presets_window.cpp`: row Delete text button paints with accent fill + on_accent text on hover/press, neutral disabled.
+- `mixer_window.cpp`: author layout on 960x824 canvas but scale by `kLayoutScale` (0.9612) into a 928x792 client, with `client_px` for actual window frame; fonts/drawing/hit tests all scale consistently.
+- Rules updated in `AGENTS.md` and skill.
+- Verified: BUILD_OK, `test_engine` and `test_com` exit 0. Not committed/released.
+
+## 2026-12-23 - presets header buttons and delete text button
+
+- `presets_window.cpp`: `Back` and `History` header buttons now use the shared `plain_button` style (text-only, centered) like `Source`/`Recordings`; removed custom icon header button helper. Preset row Delete is now a text button ("Delete") instead of an icon; disabled on Default.
+- Rules updated in `AGENTS.md` and skill.
+- Verified: BUILD_OK, `test_engine` and `test_com` exit 0. Not committed/released.
+
+## 2026-12-23 - prompt centering and preset flow cleanup
+
+- `eq_gui.cpp`: prompt dialog content/buttons now centered (`x=26,w=368`; two-button group centered at 121..299; alert OK at 168..252; message vertically centered); edit field aligned to the same inner width.
+- `presets_window.cpp/.h`, `presets_logic.h`, tests: preset rows keep only the Delete icon (user presets; Save/Rename removed from rows; host save_named/rename_named removed). Selecting a preset or history snapshot closes Presets and returns to main, where Save/Discard live. Header Back/History labels centered; inline history + top-right Back maintained.
+- Rules updated in `AGENTS.md` and skill for centered prompts and preset flow.
+- Verified: BUILD_OK, `test_engine` and `test_com` exit 0. Not committed/released.
+
+## 2026-12-23 - presets row actions and history header back
+
+- `presets_window.cpp`, `eq_gui.cpp`, `presets_window.h`, tests: Save/Rename/Delete moved into each preset row as native icon actions (user rows all enabled; Default row rename/delete disabled and save only when active). Added `save_named`/`rename_named`/`delete_named` host callbacks so row actions target that preset. Removed Close button and bottom action bar; History/Back is a header button top-right (Back only in inline history view). User preset rows use star icon, default rows document icon. List shows 9 rows.
+- Verified: BUILD_OK, `test_engine` and `test_com` exit 0. Not committed/released.
+
+## 2026-12-23 - inline presets history view
+
+- `presets_window.cpp`, `presets_logic.h`: removed the separate history window. `History` switches the Presets window to an inline full-width history view (same header/cards, grouped by preset) with a `Back` button; selecting an edit loads it and returns to the two-column preset view. User presets use edit icon, defaults use star icon, history entries use clock icon.
+- Verified: BUILD_OK, `test_engine` and `test_com` exit 0. Not committed/released.
+
+## 2026-12-23 - presets window restyle
+
+- `presets_window.cpp`, `presets_logic.h/.cpp`, `presets_window.h`, `eq_gui.cpp`, tests: Presets window now uses the same header/content card layout and list rows as the main pages (flat rows, separators, hover/selected states, native Fluent icons via `PresetsHost::icon_font`). Actions are icon+text buttons; `Save as...` removed because `Save` already opens the name prompt (same preset or new). Save uses accent, Rename/Delete/History neutral. History window restyled to match. Delete/overwrite keep their confirmation prompts.
+- Verified: BUILD_OK, `test_engine` and `test_com` exit 0. Not committed/released.
+
+## 2026-12-23 - accent-derived meters, mixer volume consistency and chrome
+
+- `eq_gui.cpp` `load_theme()`: meter palette (`Theme::green/yellow/red`) is now the semantic green/amber/red blended 20% with the current Windows accent, so meters/peak meters follow the theme while keeping green -> amber -> red meaning.
+- Mixer (`mixer_window.cpp`, `mixer_logic.h`): per-app volume shows 0..100% like the Windows volume mixer; fader travel maps 1:1 to the Windows volume scalar (25% position = 25%); wheel steps 5 percentage points; Save uses accent, Ignore neutral, Mute/Solo/limiter toggles accent, native Fluent chevron on the preset button. Test updated for scalar mapping.
+- Rules updated in `AGENTS.md` and `skills\lightapo-engineering\SKILL.md` for accent-derived meter colors.
+- Verified: BUILD_OK, `test_engine` and `test_com` exit 0. Not committed/released.
+
+## 2026-12-23 - system-accent buttons, native chevrons, anchored popups, presets columns/history window
+
+- UI (`src/gui/eq_gui.cpp`, `src/gui/recordings_window.cpp`): positive/active buttons now use `g_theme.accent`/`on_accent` (Save, Record, Play, CLIP guard, Bypass/global on-off, Active tag); discard/negative uses neutral controls (Ignore/discard). Native chevrons via `g_icon_font` (Segoe Fluent Icons, fallback Segoe MDL2 Assets; U+E70D/U+E70E), replacing hand-drawn GDI chevrons. All in-window popup menus share `show_anchored_popup_menu()` anchored under their control, clamped/flipped inside monitor work area.
+- Presets (`src/gui/presets_window.cpp/.h`, `presets_logic.*`, tests): two columns (Your presets left, Default presets right) with independent scrollbars; History moved to a `History...` button that opens a separate `LightAPO - Preset history` window listing snapshots from all preset history folders; clicking a snapshot loads it as unsaved. Window widened to 728 logical px with 8 px gutters.
+- Rules: added strict colors/theme, typography/icons and popup-placement rules to `AGENTS.md` and `skills\lightapo-engineering\SKILL.md`.
+- Verified: BUILD_OK, `test_engine` and `test_com` exit 0; `release-local.ps1` installed locally with matching hash (v1.2.29). Not committed/released.
+
 ## 2026-12-23 - v1.2.29 release
 
 - Release `v1.2.29` from `main`: recorder with per-application capture (WASAPI process loopback, `Stereo mix` / `Microphone` / `Stereo mix + Microphone` base plus optional `Application audio` selector; app replaces stereo mix, combined with a microphone source gives app + mic), global `Ctrl+Alt+R` start/stop hotkey, and automatic clipboard copy + Windows notification when a recording stops (GUI, tray or hotkey). Details in the entry below.
