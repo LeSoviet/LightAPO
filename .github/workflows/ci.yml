@@ -23,3 +23,14 @@ jobs:
         working-directory: build
         shell: cmd
         run: .\test_com.exe
+      - name: Run uninstaller helper tests
+        shell: powershell
+        run: .\src\tests\test_uninstaller.ps1
+      - name: Install, uninstall and check that nothing is left
+        shell: powershell
+        run: |
+          Set-Service Audiosrv -StartupType Automatic
+          Start-Service Audiosrv
+          # Here this folder belongs to the runner user; Windows gives it to SYSTEM and Setup checks it.
+          icacls "$env:SystemRoot\Logs" /setowner "*S-1-5-32-544"
+          .\src\tests\test_setup.ps1
