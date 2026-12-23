@@ -1107,7 +1107,7 @@ bool rtk_get_jack_pins(std::vector<RtkJackPin>* pins)
                 continue;
             unsigned role = override_role(cj.widget);
             if (role > 7)
-                role = cj.def_device <= 7 ? cj.def_device : role_from_hda_device(cj.def_device);
+                role = role_from_hda_device(cj.def_device);
             if (role > 7)
                 continue;
             RtkJackPin pin;

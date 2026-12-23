@@ -2,6 +2,11 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-22 - use of the connectors without PinConfigOverrideVerbs
+
+- Branch `fix/connector-use`. `src/gui/rtk_audio.cpp`: the number that the driver gives for each jack is the "default device" of the High Definition Audio standard, not the role that the app uses. The rear line output (0) appeared as "Line in" and the digital output (4) as "Speakers".
+- Verified by reading the raw values of an ALC1220 board: 0 for the rear output, 10 for both microphones, 2 for the front headphones, 4 for the digital output. Not verified: the value after changing the use of a connector.
+
 ## 2026-12-22 - v1.2.27, safer setup
 
 - `src/setup/setup.cpp` and `scripts/build.bat`: setup loads DLLs only from System32, never from the folder it runs in (usually Downloads). It removes links without following them.
