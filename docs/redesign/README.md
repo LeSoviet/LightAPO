@@ -8,7 +8,7 @@ LightAPO sigue siendo un ecualizador, con el aspecto y la forma de uso de un pro
 |---|---|
 | [plan.md](plan.md) | Decisiones, etapas, estimación, riesgos y verificación |
 | [research.md](research.md) | Referencias, mediciones y enlaces |
-| [palettes.md](palettes.md) | Colores exactos de los seis temas |
+| [palettes.md](palettes.md) | Colores exactos de los siete temas |
 | [sketches](sketches/) | Bocetos por pantalla |
 | [summary-for-daniel.md](summary-for-daniel.md) | Resumen en inglés para el autor |
 | [Skill lightapo-redesign](../../skills/lightapo-redesign/SKILL.md) | Reglas para programarlo |

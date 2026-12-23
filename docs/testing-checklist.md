@@ -35,7 +35,7 @@ Use Hyper-V or VMware with snapshots; repeat for Windows 10 and the latest Windo
    - An MPO change made from LightAPO is reverted.
    - Audio continues to work normally after reboot.
 5. **Display and locale**
-   - 100%, 125%, 150%, 200% DPI; the six themes.
+   - 100%, 125%, 150%, 200% DPI; the seven themes.
    - User with spaces/Unicode in the name; locale with decimal comma (comma or point accepted in config/UI).
 6. **Sound**
    - The three modes change the sound, and a preset made in an older version sounds the same as before.

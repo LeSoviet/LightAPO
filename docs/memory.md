@@ -6,8 +6,10 @@ Short internal handoff between models, chats and sessions. Newest entry first. A
 
 - Branch `redesign/12-settings`, on top of `11-docs`. Settings follows the usual order of other apps: General, Appearance, Equalizer, Recording, Microphone, Connectors, Help.
 - Appearance was hard to understand. Each theme now shows the main window in small and one line about it; the colors are in a card named after the theme in use, with what each row changes. The accent of Windows is one more color instead of a switch.
+- Added the theme Studio Black (same shape as Studio Gray, which was called Studio) and the accent Orange. New themes and accents go at the end of their `enum`, because the number is saved; `kThemeOrder` is the order on screen.
 - `redesign/11-docs` was installed on a real computer: the new audio component works there, with peak and LUFS from real sound.
-- Verified: UI tests, the six themes and 125, 150 and 200 %.
+- Known: the app opens with the saved preset, so changes without Save are lost when it closes, and so is the mode. It was already like that in 1.2.26.
+- Verified: UI tests, the seven themes and 125, 150 and 200 %.
 
 ## 2026-12-22 - redesign: README, pictures and documents
 

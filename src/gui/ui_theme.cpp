@@ -2,9 +2,9 @@
 
 #include <cmath>
 
-const char* const kThemeNames[THEME_COUNT] = { "Dark", "Light", "Retro 98", "Blue 2001", "Studio", "Paper" };
+const char* const kThemeNames[THEME_COUNT] = { "Dark", "Light", "Retro 98", "Blue 2001", "Studio Gray", "Paper", "Studio Black" };
 const char* const kToneNames[TONE_COUNT] = { "Gray", "Plum", "Blue gray", "Black" };
-const char* const kAccentNames[ACCENT_COUNT] = { "Violet", "Blue", "Teal", "Rose", "Amber" };
+const char* const kAccentNames[ACCENT_COUNT] = { "Violet", "Blue", "Teal", "Rose", "Amber", "Orange" };
 
 static constexpr COLORREF hex(unsigned v)
 {
@@ -47,7 +47,7 @@ static const Palette kPalettes[THEME_COUNT] = {
       0x0b1c4c, 0x12367c, 0xeef5ff, 0xb3cbf5, 0x26498f, 0x8fe85a,
       0x5fd63a, 0x151515, 0x2f7a4a, 0xffc928, 0xff7a55, 0xc02c14, 0xffffff, 0x0a50d4, 0xffffff,
       5, 3, false, true, 0xffffff, 0xc4cfe6, 0x06122f, 0x2a4d92, L"Tahoma" },
-    // Studio
+    // Studio Gray
     { 0xa4a4a4, 0xc2c2c2, 0xc2c2c2, 0xd8d8d8, 0xd8d8d8, 0x848484, 0x4c4c4c, 0x121212, 0x303030,
       0x853600, 0xffad33, 0x1a1000,
       0x262626, 0x262626, 0xf4f4f4, 0xb9b9b9, 0x3d3d3d, 0x5cd0f2,
@@ -59,6 +59,12 @@ static const Palette kPalettes[THEME_COUNT] = {
       0xffffff, 0xffffff, 0x111111, 0x565a58, 0xdfe2e1, 0xcf3a00,
       0x111111, 0xffffff, 0xa9aeac, 0xcf3a00, 0xc4001d, 0xc4001d, 0xffffff, 0x111111, 0xffffff,
       3, 2, false, false, 0, 0, 0, 0, nullptr },
+    // Studio Black
+    { 0x0c0c0c, 0x1c1c1c, 0x1c1c1c, 0x2b2b2b, 0x2b2b2b, 0x303030, 0x858585, 0xf2f2f2, 0xbcbcbc,
+      0xffad33, 0xffad33, 0x1a1000,
+      0x050505, 0x050505, 0xf4f4f4, 0xa6a6a6, 0x232323, 0x5cd0f2,
+      0x74d957, 0x151515, 0x3f6e35, 0xf5d848, 0xff6a55, 0xff7d6a, 0x151515, 0x000000, 0xf2f2f2,
+      2, 1, true, false, 0, 0, 0, 0, nullptr },
 };
 
 struct Tone {
@@ -72,8 +78,8 @@ static const Tone kTones[TONE_COUNT] = {
     { 0x000000, 0x121212, 0x202020, 0x2e2e2e, 0x7d7d7d, 0xc4c4c4, 0x000000, 0xa0a0a0, 0x1f1f1f, 0x000000 },
 };
 
-static const unsigned kAccentsDark[ACCENT_COUNT] = { 0xdb9ee5, 0x7fb8ff, 0x5fd6c4, 0xff9db5, 0xf2bd5c };
-static const unsigned kAccentsLight[ACCENT_COUNT] = { 0x8b3a9c, 0x1f5fb8, 0x0f6e67, 0xb4325a, 0x8a5000 };
+static const unsigned kAccentsDark[ACCENT_COUNT] = { 0xdb9ee5, 0x7fb8ff, 0x5fd6c4, 0xff9db5, 0xf2bd5c, 0xeda27c };
+static const unsigned kAccentsLight[ACCENT_COUNT] = { 0x8b3a9c, 0x1f5fb8, 0x0f6e67, 0xb4325a, 0x8a5000, 0xa3481c };
 
 COLORREF mix_color(COLORREF a, COLORREF b, double amount)
 {

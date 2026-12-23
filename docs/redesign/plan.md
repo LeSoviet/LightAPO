@@ -149,5 +149,5 @@ El peor caso supone rehacer partes tras probarlas: sobre todo las etapas 4, 5 y 
 
 ## Qué falta decidir
 
-- La opinión de Daniel sobre el diseño, el orden y los nombres de los temas: Retro 98, Blue 2001, Studio y Paper.
+- La opinión de Daniel sobre el diseño, el orden y los nombres de los temas: Studio Gray, Studio Black, Retro 98, Blue 2001 y Paper.
 - El correo que recibirá los reportes. Hasta entonces, Send report no aparece.

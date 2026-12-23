@@ -260,11 +260,13 @@ static class Program
         Click("mixer");
         Mode("advanced");
         Click("revert");
-        using var themes = new Bitmap(area.Width * 3 / 2 + 32, area.Height + 16);
+        int[] order = { 0, 1, 4, 6, 2, 3, 5 }; // as in Settings
+        using var themes = new Bitmap(area.Width * 2 + 48, area.Height + 16);
         using var canvas = Graphics.FromImage(themes);
         canvas.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-        for (int theme = 5; theme >= 0; theme--)
+        for (int i = order.Length - 1; i >= 0; i--)
         {
+            int theme = order[i];
             OpenPage("appearance");
             Click("theme-" + theme);
             Until(() => State("theme-" + theme) == ToggleState.On);
@@ -272,7 +274,7 @@ static class Program
             Until(() => window.FindFirstChild("preset") != null);
             Quiet();
             using var shot = Shot();
-            canvas.DrawImage(shot, theme % 3 * (area.Width / 2 + 16), theme / 3 * (area.Height / 2 + 16), area.Width / 2, area.Height / 2);
+            canvas.DrawImage(shot, i % 4 * (area.Width / 2 + 16), i / 4 * (area.Height / 2 + 16), area.Width / 2, area.Height / 2);
         }
         themes.Save(Path.Combine(folder, "themes.png"), ImageFormat.Png);
         OpenPage("connectors");
@@ -953,7 +955,7 @@ static class Program
         Until(() => window.FindFirstChild("settings") != null);
         OpenPage("appearance");
         Check(Until(() => Box("What happened") == null), "the text boxes leave with their page");
-        for (int theme = 5; theme >= 0; theme--)
+        for (int theme = 6; theme >= 0; theme--)
         {
             Click("theme-" + theme);
             Check(Until(() => State("theme-" + theme) == ToggleState.On), "theme " + theme + " is chosen");
@@ -991,15 +993,15 @@ static class Program
             Click("mixer");
             OpenPage("appearance");
         }
-        foreach (string color in new[] { "accent-1", "background-3", "accent-5" })
+        foreach (string color in new[] { "accent-5", "background-3", "accent-6" })
         {
             if (window.FindFirstChild(color) == null) // Windows without an accent color
                 continue;
             Click(color);
             Check(Until(() => State(color) == ToggleState.On), color + " is chosen");
+            Shot(Path.Combine(shots, $"appearance-{color}.png")).Dispose();
         }
-        Shot(Path.Combine(shots, "appearance-colors.png")).Dispose();
-        Check(State("accent-1") == ToggleState.Off, "only one color is chosen");
+        Check(window.FindFirstChild("accent-6") == null || State("accent-5") == ToggleState.Off, "only one color is chosen");
         Click("accent-0");
         Click("background-0");
         Check(Until(() => State("accent-0") == ToggleState.On && State("background-0") == ToggleState.On), "Dark gets its colors back");

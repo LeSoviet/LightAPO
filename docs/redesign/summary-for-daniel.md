@@ -17,7 +17,7 @@ LightAPO stays an equalizer. It only borrows the look and the habits of music pr
 - **More becomes Settings**, with seven sections and tooltips.
 - **Microphone and connectors** work with any driver, and show Realtek options only on Realtek hardware.
 - **Diagnostics:** Copy produces a ready-to-paste GitHub issue. Send report opens a draft in the user's mail program; the app holds no credentials.
-- **Six themes**, made of colors only: Dark, Light, Retro 98, Blue 2001, Studio and Paper. The two classic ones are inspired by their time and copy no logos or artwork.
+- **Seven themes**, made of colors only: Dark, Light, Studio Gray, Studio Black, Retro 98, Blue 2001 and Paper. The two classic ones are inspired by their time and copy no logos or artwork.
 
 More pictures: [equalizer modes](sketches/2-equalizer-modes.png), [Settings](sketches/3-settings.png), [microphone and connectors](sketches/4-microphone-connectors.png), [themes](sketches/5-themes.png), [dark tones](sketches/6-dark-tones.png). Values and devices in the pictures are examples.
 

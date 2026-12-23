@@ -55,7 +55,7 @@ An equalizer for everything your PC plays, with a mixer, a limiter, a loudness m
 - With a Realtek driver: change the use of a connector, front panel options, noise suppression and echo cancellation.
 
 ### Windows integration
-- Six themes: Dark (with a choice of accent and background), Light, Retro 98, Blue 2001, Studio and Paper.
+- Seven themes: Dark and Light (with a choice of colors), Studio Gray, Studio Black, Retro 98, Blue 2001 and Paper.
 - Works with the keyboard and with screen readers, and follows the scale of each screen.
 - Tray icon with a menu for the equalizer, presets, recorder and mixer.
 - Checks for updates at most once a day, and never downloads them by itself.
@@ -100,7 +100,7 @@ Windows 11 APO note: LightAPO is a legacy `IAudioSystemEffects` APO. It handles 
 | <img src="docs/screenshots/mixer.png" alt="Mixer open under the equalizer"> | <img src="docs/screenshots/connectors.png" alt="Connectors page in Settings"> |
 
 <p align="center">
-  <img src="docs/screenshots/themes.png" alt="The six themes: Dark, Light, Retro 98, Blue 2001, Studio and Paper">
+  <img src="docs/screenshots/themes.png" alt="The seven themes: Dark, Light, Studio Gray, Studio Black, Retro 98, Blue 2001 and Paper">
 </p>
 
 The apps, connectors and sound of these pictures are examples.
