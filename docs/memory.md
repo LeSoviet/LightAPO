@@ -8,6 +8,7 @@ Short internal handoff between models, chats and sessions. Newest entry first. A
 - Maximize disabled again (`WS_MAXIMIZEBOX` removed from the main window style, kept the fit/center relayout logic).
 - Popup menus (preset selector, mic format, connector roles, recorder Source) now anchor to `g_content_origin` so they open under their buttons when panels shift the content; committed as `cab7e08` on the PR branch.
 - Side panel output dB text now matches the main meter: same smoothing (attack 0.5 / release 0.965) and numeric text refreshed every 4th tick from `num_l/num_r/num_red` copies (bars stay fast); `7cbb84a`.
+- Left panel blink on open fixed: the child window is created without `WS_VISIBLE` and shown (`side_panel_show()`) after `relayout_side_panel` positions it, so it never paints at the provisional size/scale; `fe1231a`.
 - Header preset button and the Recorder card Recordings button show the active (accent + on_accent) state while the right panel preset/recordings view is open, matching Mixer/DSP toggles; new `draw_side_toggle_button` helper in `eq_gui.cpp`.
 - Verified: `scripts\build.bat` BUILD_OK, `test_engine` exit 0, `test_com` exit 0; installed locally (hashes match) and `LightAPO.exe` left open. Not released, not committed.
 
