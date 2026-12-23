@@ -6,6 +6,7 @@ Short internal handoff between models, chats and sessions. Newest entry first. A
 
 - Right panel (`src/gui/right_panel.cpp`) `text()` now uses `ui_text_draw` (DirectWrite) like the main window and side panel, with the GDI fallback; that was why Collapse/Action buttons and other right panel text rendered in a different font. Include `ui_text.h` added.
 - Maximize disabled again (`WS_MAXIMIZEBOX` removed from the main window style, kept the fit/center relayout logic).
+- Popup menus (preset selector, mic format, connector roles, recorder Source) now anchor to `g_content_origin` so they open under their buttons when panels shift the content; committed as `cab7e08` on the PR branch.
 - Header preset button and the Recorder card Recordings button show the active (accent + on_accent) state while the right panel preset/recordings view is open, matching Mixer/DSP toggles; new `draw_side_toggle_button` helper in `eq_gui.cpp`.
 - Verified: `scripts\build.bat` BUILD_OK, `test_engine` exit 0, `test_com` exit 0; installed locally (hashes match) and `LightAPO.exe` left open. Not released, not committed.
 
