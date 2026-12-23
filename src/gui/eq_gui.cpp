@@ -4203,6 +4203,15 @@ static void hit_test_and_begin_drag(HWND hwnd, int x, int y)
     }
 }
 
+// Hidden or minimized, nothing is drawn: Auto clip and the tray icon only need a slow check.
+// Auto clip ignores clips older than 250 ms, so the slow interval must stay below that.
+static void set_ui_timers(HWND hwnd, bool visible)
+{
+    const UINT ms = visible ? 33 : 200;
+    SetTimer(hwnd, TIMER_METER, ms, nullptr);
+    SetTimer(hwnd, TIMER_RECORDER, ms, nullptr);
+}
+
 static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (g_msg_taskbar_created && msg == g_msg_taskbar_created) {
@@ -4223,8 +4232,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_main_hwnd = hwnd;
         open_meter_shared();
         add_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
-        SetTimer(hwnd, TIMER_METER, 33, nullptr);
-        SetTimer(hwnd, TIMER_RECORDER, 33, nullptr);
+        set_ui_timers(hwnd, false);
         SetTimer(hwnd, TIMER_UPDATE_START, 4500, nullptr);
         SetTimer(hwnd, TIMER_UPDATE_POLL, 1800000, nullptr);
         SetTimer(hwnd, TIMER_CONFIG_WATCH, 500, nullptr);
@@ -4244,11 +4252,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetForegroundWindow(hwnd);
         return 0;
 
-    case WM_SYSCOMMAND:
-        if ((wp & 0xFFF0) == SC_MINIMIZE) {
-            ShowWindow(hwnd, SW_HIDE);
-            return 0;
-        }
+    case WM_SHOWWINDOW:
+        set_ui_timers(hwnd, wp && !IsIconic(hwnd));
+        break;
+
+    case WM_SIZE:
+        set_ui_timers(hwnd, wp != SIZE_MINIMIZED && IsWindowVisible(hwnd));
         break;
 
     case WM_TRAY_CALLBACK:
