@@ -6,7 +6,7 @@ Comprobación hecha con un script sobre todas las combinaciones de tema, fondo y
 
 ## Los seis temas
 
-| Uso | Dark (Neutral) | Light | Retro 98 | Blue 2001 | Studio | Paper |
+| Uso | Dark (Gray) | Light | Retro 98 | Blue 2001 | Studio | Paper |
 |---|---|---|---|---|---|---|
 | Fondo de la ventana | `#202020` | `#ECEAF0` | `#262634` | `#CFDCF5` | `#A4A4A4` | `#D6D9D8` |
 | Paneles | `#2B2B2B` | `#FBFAFC` | `#4A4A62` a `#35354A` | `#FFFFFF` a `#EEECDF` | `#C2C2C2` | `#F3F4F3` |
@@ -31,7 +31,7 @@ Comprobación hecha con un script sobre todas las combinaciones de tema, fondo y
 
 ## Fondos de Dark
 
-| Uso | Neutral | Plum | Slate | Black |
+| Uso | Gray | Plum | Blue gray | Black |
 |---|---|---|---|---|
 | Fondo de la ventana | `#202020` | `#1D1824` | `#171C24` | `#000000` |
 | Paneles | `#2B2B2B` | `#282131` | `#212833` | `#121212` |

@@ -95,6 +95,7 @@ Algunas etapas se juntaron porque tocaban lo mismo. Cada rama va sobre la anteri
 | `redesign/09-diagnostics` | 12 |
 | `redesign/10-windows` | 14. Presets y Recordings quedaron como páginas de la ventana, no como ventanas aparte |
 | `redesign/11-docs` | README, imágenes y documentos |
+| `redesign/12-settings` | Orden de Settings y página Appearance, tras la primera prueba |
 
 ## Estimación
 

@@ -64,7 +64,7 @@ static class Program
     static ToggleState State(string id) => Find(id).Patterns.Toggle.Pattern.ToggleState.Value;
     static void Press(int key) => Native.PostMessage(hwnd, 0x100, key, 1);
     static bool OnPage(string title) => Until(() => Find("title").Name == title);
-    static readonly string[] Pages = { "microphone", "connectors", "equalizer", "recording", "appearance", "general", "help" };
+    static readonly string[] Pages = { "general", "appearance", "equalizer", "recording", "microphone", "connectors", "help" };
 
     static bool OpenPage(string page)
     {
@@ -958,6 +958,7 @@ static class Program
             Click("theme-" + theme);
             Check(Until(() => State("theme-" + theme) == ToggleState.On), "theme " + theme + " is chosen");
             Check(Until(() => (window.FindFirstChild("accent-0") != null) == (theme < 2)), "it shows colors only if they can change");
+            Check((window.FindFirstChild("background-0") != null) == (theme == 0), "only Dark has backgrounds");
             if (!tour)
                 continue;
             foreach (string page in Pages)
@@ -990,6 +991,18 @@ static class Program
             Click("mixer");
             OpenPage("appearance");
         }
+        foreach (string color in new[] { "accent-1", "background-3", "accent-5" })
+        {
+            if (window.FindFirstChild(color) == null) // Windows without an accent color
+                continue;
+            Click(color);
+            Check(Until(() => State(color) == ToggleState.On), color + " is chosen");
+        }
+        Shot(Path.Combine(shots, "appearance-colors.png")).Dispose();
+        Check(State("accent-1") == ToggleState.Off, "only one color is chosen");
+        Click("accent-0");
+        Click("background-0");
+        Check(Until(() => State("accent-0") == ToggleState.On && State("background-0") == ToggleState.On), "Dark gets its colors back");
         Press(0x1B);
         Check(Until(() => window.FindFirstChild("preamp") != null), "Esc goes back to the main page");
 

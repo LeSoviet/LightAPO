@@ -12,12 +12,12 @@ static const int kRowH = 44;
 
 struct NavItem { int page; const char* key; const char* name; };
 static const NavItem kNav[] = {
-    { PAGE_MICROPHONE, "microphone", "Microphone" },
-    { PAGE_CONNECTORS, "connectors", "Connectors" },
+    { PAGE_GENERAL, "general", "General" },
+    { PAGE_APPEARANCE, "appearance", "Appearance" },
     { PAGE_EQUALIZER, "equalizer", "Equalizer" },
     { PAGE_RECORDING, "recording", "Recording" },
-    { PAGE_APPEARANCE, "appearance", "Appearance" },
-    { PAGE_GENERAL, "general", "General" },
+    { PAGE_MICROPHONE, "microphone", "Microphone" },
+    { PAGE_CONNECTORS, "connectors", "Connectors" },
     { PAGE_HELP, "help", "Help" },
 };
 
@@ -472,77 +472,121 @@ static void recording(Ui& ui)
 
 // ---- Appearance ----
 
+static const char* const kThemeHints[THEME_COUNT] = {
+    "The look of LightAPO", "White panels, dark text", "Like a music player of the late 90s",
+    "Like a media player of the early 2000s", "Gray, like music production software", "Black ink on white"
+};
+
+// The main window in small, with the colors of the theme.
 static void theme_preview(HDC dc, const Theme& t, float l, float top)
 {
-    const float w = 262, h = 102;
-    fill_round(dc, l, top, l + w, top + h, 0, t.bg);
-    fill_round(dc, l, top, l + w, top + 12, 0, t.title);
-    fill_round(dc, l + 9, top + 20, l + 211, top + 71, 0, t.disp, &t.mark);
-    fill_round(dc, l + 9, top + 76, l + 211, top + 95, 0, t.card, &t.mark);
-    fill_round(dc, l + 218, top + 20, l + 253, top + 95, 0, t.card, &t.mark);
-    fill_round(dc, l + 15, top + 81, l + 40, top + 90, 0, t.fill);
-    fill_round(dc, l + 224, top + 46, l + 232, top + 91, 0, t.green);
-    fill_round(dc, l + 236, top + 52, l + 244, top + 91, 0, t.green);
+    const float round = t.radius > 2 ? 2.0f : 0.0f;
+    const auto box = [&](float x0, float y0, float x1, float y1, COLORREF fill, const COLORREF* border = nullptr) {
+        fill_round(dc, l + x0, top + y0, l + x1, top + y1, round, fill, border);
+    };
+    fill_round(dc, l, top, l + 262, top + 130, 0, t.bg);
+    fill_round(dc, l, top, l + 262, top + 9, 0, t.title);
+    // Top bar: preset, modes, Settings, On.
+    box(6, 14, 54, 24, t.control, &t.mark);
+    box(11, 18, 34, 20, t.text);
+    box(84, 14, 160, 24, t.control, &t.mark);
+    box(109, 15, 135, 23, t.fill);
+    box(196, 14, 226, 24, t.control, &t.mark);
+    box(230, 14, 256, 24, t.green);
+    // Curve.
+    box(6, 29, 211, 91, t.disp, &t.mark);
+    for (int x = 47; x < 211; x += 41)
+        fill_round(dc, l + x, top + 30, l + x + 1, top + 90, 0, t.grid);
     std::vector<float> curve;
+    const auto height = [](float x) { return 61 - 17 * std::sin(x * 9.4f - 0.6f) * (0.5f + 0.5f * x); };
     for (int i = 0; i <= 64; i++) {
-        const float x = i / 64.0f;
-        curve.push_back(l + 11 + x * 198);
-        curve.push_back(top + 46 - 9 * std::sin(x * 9.4f - 0.6f) * (0.5f + 0.5f * x) - 3 * x);
+        curve.push_back(l + 8 + i / 64.0f * 201);
+        curve.push_back(top + height(i / 64.0f));
     }
     draw_curve(dc, curve, 2.0f, t.curve);
+    for (float x : { 0.23f, 0.565f, 0.9f })
+        fill_circle(dc, l + 8 + x * 201, top + height(x), 4, t.disp, &t.curve);
+    // Recorder and mixer.
+    box(6, 95, 211, 113, t.card, &t.card_border);
+    fill_circle(dc, l + 17, top + 104, 4, t.rec);
+    box(28, 102, 58, 106, t.text);
+    box(150, 99, 162, 109, t.fill);
+    box(168, 99, 204, 109, t.control, &t.mark);
+    box(6, 117, 211, 125, t.card, &t.card_border);
+    // Master.
+    box(216, 29, 256, 125, t.card, &t.card_border);
+    box(224, 35, 235, 101, t.disp, &t.mark);
+    box(238, 35, 249, 101, t.disp, &t.mark);
+    box(225, 48, 234, 60, t.peak);
+    box(239, 53, 248, 64, t.peak);
+    box(225, 60, 234, 100, t.green);
+    box(239, 64, 248, 100, t.green);
+    box(222, 107, 251, 119, t.disp, &t.mark);
 }
 
 static void appearance(Ui& ui)
 {
     const ThemeChoice now = theme_choice();
-    const int right = kX + kW - 16;
-    int y = section(ui, kX, 60, kW, "Theme", 312);
+    int y = section(ui, kX, 60, kW, "Theme", 388);
     for (int i = 0; i < THEME_COUNT; i++) {
-        const int l = kX + 16 + i % 3 * 287, t = y + 3 + i / 3 * 156;
-        Control c = make_button(format_text("theme-%d", i), std::string("Theme: ") + kThemeNames[i], l, t, 278, 148, [i] { set_theme(i); }, Look::Choice);
+        const int l = kX + 16 + i % 3 * 287, t = y + 3 + i / 3 * 194;
+        Control c = make_button(format_text("theme-%d", i), std::string("Theme: ") + kThemeNames[i] + ". " + kThemeHints[i], l, t, 278, 186,
+                                [i] { set_theme(i); }, Look::Choice);
         c.on = now.theme == i;
         ui.put(c);
-        if (ui.shows(l, t, l + 278, t + 148)) {
+        if (ui.shows(l, t, l + 278, t + 186)) {
             ThemeChoice preview = now;
             preview.theme = i;
             theme_preview(ui.dc, make_theme(preview), l + 8.0f, t + 8.0f);
         }
-        ui.text(kThemeNames[i], l + 10, t + 119, 200, 20, 13, true, g_theme.text);
+        ui.text(kThemeNames[i], l + 10, t + 143, 180, 20, 13, true, g_theme.text);
+        ui.text(kThemeHints[i], l + 10, t + 162, 258, 16, 11, false, g_theme.text2);
+        if (c.on)
+            ui.text("In use", l + 188, t + 143, 80, 20, 11, true, g_theme.text, DT_RIGHT);
     }
 
-    y = section_end(y, 312);
-    const bool accents = now.theme == THEME_DARK || now.theme == THEME_LIGHT;
-    ui.card(kX, y, kW, accents ? 160 : 60);
-    if (!accents) {
-        ui.text(std::string(kThemeNames[now.theme]) + " has its own colors. Dark and Light let you choose them.", kX + 16, y, kW - 32, 60, 13, false, g_theme.text2);
+    const bool dark = now.theme == THEME_DARK, colors = dark || now.theme == THEME_LIGHT;
+    y = section(ui, kX, section_end(y, 388), kW, std::string("Colors of ") + kThemeNames[now.theme], dark ? 124 : colors ? 60 : 32);
+    if (!colors) {
+        ui.text("This theme keeps its own colors. Dark and Light let you choose them.", kX + 16, y, kW - 32, 32, 13, false, g_theme.text2);
         return;
     }
-    const auto swatches = [&](int top, const char* title, const char* key, int count, const char* const* names, int chosen, bool enabled,
-                              std::function<COLORREF(int)> color, std::function<void(int)> pick) {
-        ui.text(title, kX + 16, top, 200, 36, 14, true, enabled ? g_theme.text : g_theme.text2);
+    const auto swatches = [&](int top, const char* title, const char* hint, const char* key, int count, const char* const* names, int chosen,
+                              std::function<ThemeChoice(int)> sample, std::function<void(int)> pick) {
+        ui.text(title, kX + 16, top + 10, 230, 18, 13, false, g_theme.text);
+        ui.text(hint, kX + 16, top + 28, 230, 16, 11, false, g_theme.text2);
         for (int i = 0; i < count; i++) {
-            const int l = right - (count - i) * 104 + 8;
-            Control c = make_button(format_text("%s-%d", key, i), std::string(title) + ": " + names[i], l, top, 96, 36, [pick, i] { pick(i); }, Look::Choice);
+            const int l = kX + 252 + i * 104;
+            const bool windows = i == ACCENT_WINDOWS;
+            Control c = make_button(format_text("%s-%d", key, i), std::string(title) + ": " + (windows ? "Windows" : names[i]), l, top, 96, 56,
+                                    [pick, i] { pick(i); }, Look::Choice);
             c.on = i == chosen;
-            c.enabled = enabled;
+            if (windows)
+                c.tip = "The accent color of Windows";
             ui.put(c);
-            if (ui.dc)
-                fill_round(ui.dc, l + 10.0f, top + 10.0f, l + 26.0f, top + 26.0f, 4, color(i), &g_theme.mark);
-            ui.text(names[i], l + 33, top, 60, 36, 13, false, enabled ? g_theme.text : g_theme.text2);
+            if (ui.shows(l, top, l + 96, top + 56)) {
+                const Theme t = make_theme(sample(i));
+                const bool back = names == kToneNames;
+                fill_round(ui.dc, l + 8.0f, top + 8.0f, l + 88.0f, top + 32.0f, 3, back ? t.bg : t.accent, &g_theme.mark);
+                if (back)
+                    fill_round(ui.dc, l + 48.0f, top + 9.0f, l + 87.0f, top + 31.0f, 2, t.card);
+            }
+            ui.text(windows ? "Windows" : names[i], l, top + 34, 96, 18, 12, c.on, g_theme.text, DT_CENTER);
         }
     };
-    const auto sample = [now](int tone, int accent) {
-        ThemeChoice c = now;
-        c.use_windows_accent = false;
-        c.tone = tone;
-        c.accent = accent;
-        return make_theme(c);
-    };
-    swatches(y + 16, "Accent", "accent", ACCENT_COUNT, kAccentNames, now.use_windows_accent ? -1 : now.accent, true,
-             [&](int i) { return sample(now.tone, i).accent; }, [](int i) { set_theme_colors(-1, i); });
-    swatches(y + 64, "Background", "background", TONE_COUNT, kToneNames, now.theme == THEME_DARK ? now.tone : -1, now.theme == THEME_DARK,
-             [&](int i) { ThemeChoice c = now; c.theme = THEME_DARK; c.tone = i; return make_theme(c).bg; }, [](int i) { set_theme_colors(i, -1); });
-    setting_switch(ui, y + 108, SETTING_WINDOWS_ACCENT, "windows-accent", "Use the Windows accent color");
+    swatches(y + 3, "Main color", "Buttons, knobs and the curve", "accent", ACCENT_COUNT + (now.has_windows_accent ? 1 : 0), kAccentNames,
+             now.use_windows_accent ? ACCENT_WINDOWS : now.accent, [now](int i) {
+                 ThemeChoice c = now;
+                 c.use_windows_accent = i == ACCENT_WINDOWS;
+                 c.accent = i;
+                 return c;
+             }, [](int i) { set_theme_colors(-1, i); });
+    if (dark)
+        swatches(y + 67, "Background", "The window and its panels", "background", TONE_COUNT, kToneNames, now.tone, [now](int i) {
+            ThemeChoice c = now;
+            c.tone = i;
+            return c;
+        }, [](int i) { set_theme_colors(i, -1); });
 }
 
 // ---- General ----

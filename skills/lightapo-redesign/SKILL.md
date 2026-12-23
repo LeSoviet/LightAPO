@@ -9,7 +9,7 @@ Read `AGENTS.md` and `skills\lightapo-engineering\SKILL.md` first. This guide on
 
 ## Before You Start
 
-- The redesign is programmed in the branches `redesign/01-themes` to `redesign/11-docs`. Each one is on top of the one before it: review and merge them in that order. A fix goes in the branch where the problem started, and then up through the others.
+- The redesign is programmed in the branches `redesign/01-themes` to `redesign/12-settings`. Each one is on top of the one before it: review and merge them in that order. A fix goes in the branch where the problem started, and then up through the others.
 - The app stays an equalizer. No tracks, timeline or projects.
 
 ## Layout
@@ -19,6 +19,7 @@ Read `AGENTS.md` and `skills\lightapo-engineering\SKILL.md` first. This guide on
 - Opening the mixer shrinks the curve. Nothing else moves or changes size.
 - Preamp and Auto clip stay at the bottom of the Master column.
 - Auto clip is dimmed while the limiter is on, with the tooltip "Limiter is already on". The app already ignores Auto clip in that case.
+- Settings goes from general to particular: General, Appearance, Equalizer, Recording, Microphone, Connectors, Help. It opens in General.
 - Labels are short and in English. Secondary information goes in a tooltip, not on the page. A control must be understandable without its tooltip.
 
 ## Equalizer Modes
@@ -46,6 +47,7 @@ Read `AGENTS.md` and `skills\lightapo-engineering\SKILL.md` first. This guide on
 
 ## Themes
 
+- The Appearance page shows each theme as the main window in small, with one line that says what it looks like. Say next to each color what it changes.
 - A theme is a table of colors plus a corner radius, a font and flat or raised surfaces. No images.
 - Take the values from `docs\redesign\palettes.md`. Never write a color in drawing code.
 - Contrast: 4.5:1 for text, 3:1 for marks, borders and curves.

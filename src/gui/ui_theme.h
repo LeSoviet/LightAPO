@@ -31,13 +31,14 @@ struct Theme {
 
 enum ThemeId { THEME_DARK, THEME_LIGHT, THEME_RETRO, THEME_BLUE, THEME_STUDIO, THEME_PAPER, THEME_COUNT };
 enum ThemeTone { TONE_NEUTRAL, TONE_PLUM, TONE_SLATE, TONE_BLACK, TONE_COUNT };
-enum ThemeAccent { ACCENT_VIOLET, ACCENT_BLUE, ACCENT_TEAL, ACCENT_ROSE, ACCENT_AMBER, ACCENT_COUNT };
+enum ThemeAccent { ACCENT_VIOLET, ACCENT_BLUE, ACCENT_TEAL, ACCENT_ROSE, ACCENT_AMBER, ACCENT_COUNT, ACCENT_WINDOWS = ACCENT_COUNT };
 
 struct ThemeChoice {
     int theme = THEME_DARK;
     int tone = TONE_NEUTRAL;       // Dark only
     int accent = ACCENT_VIOLET;    // Dark and Light only
     bool use_windows_accent = false;
+    bool has_windows_accent = false;
     COLORREF windows_accent = 0;
 };
 

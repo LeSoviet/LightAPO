@@ -971,7 +971,6 @@ bool read_setting(int setting)
     case SETTING_UPDATES: return g_update_auto;
     case SETTING_MPO: return mpo_disabled();
     case SETTING_SPECTRUM: return g_spectrum;
-    case SETTING_WINDOWS_ACCENT: return reg_get_dword(L"ThemeWindowsAccent", 0) != 0;
     }
     return false;
 }
@@ -1012,10 +1011,6 @@ void toggle_setting(int setting)
         break;
     case SETTING_SPECTRUM:
         flip(&g_spectrum, L"Spectrum");
-        break;
-    case SETTING_WINDOWS_ACCENT:
-        reg_set_dword(L"ThemeWindowsAccent", read_setting(setting) ? 0 : 1);
-        theme_changed();
         break;
     case SETTING_MPO: {
         const bool target = !mpo_disabled();
@@ -1802,18 +1797,17 @@ ThemeChoice theme_choice()
     c.accent = (int)reg_get_dword(L"ThemeAccent", ACCENT_VIOLET);
     if (c.theme < 0 || c.theme >= THEME_COUNT)
         c.theme = THEME_DARK;
-    if (reg_get_dword(L"ThemeWindowsAccent", 0)) {
-        // Windows uses "Light 2" on dark and "Dark 1" on light.
-        BYTE palette[32];
-        DWORD bytes = sizeof(palette);
-        if (RegGetValueW(HKEY_CURRENT_USER,
-                         L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
-                         L"AccentPalette", RRF_RT_REG_BINARY, nullptr, palette, &bytes) == ERROR_SUCCESS &&
-            bytes == sizeof(palette)) {
-            const BYTE* p = palette + (c.theme == THEME_LIGHT ? 4 : 1) * 4;
-            c.use_windows_accent = true;
-            c.windows_accent = RGB(p[0], p[1], p[2]);
-        }
+    // Windows uses "Light 2" on dark and "Dark 1" on light.
+    BYTE palette[32];
+    DWORD bytes = sizeof(palette);
+    if (RegGetValueW(HKEY_CURRENT_USER,
+                     L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
+                     L"AccentPalette", RRF_RT_REG_BINARY, nullptr, palette, &bytes) == ERROR_SUCCESS &&
+        bytes == sizeof(palette)) {
+        const BYTE* p = palette + (c.theme == THEME_LIGHT ? 4 : 1) * 4;
+        c.has_windows_accent = true;
+        c.windows_accent = RGB(p[0], p[1], p[2]);
+        c.use_windows_accent = reg_get_dword(L"ThemeWindowsAccent", 0) != 0;
     }
     return c;
 }
@@ -1863,8 +1857,9 @@ void set_theme_colors(int tone, int accent)
     if (tone >= 0)
         reg_set_dword(L"ThemeTone", (DWORD)tone);
     if (accent >= 0) {
-        reg_set_dword(L"ThemeAccent", (DWORD)accent);
-        reg_set_dword(L"ThemeWindowsAccent", 0);
+        if (accent < ACCENT_COUNT)
+            reg_set_dword(L"ThemeAccent", (DWORD)accent);
+        reg_set_dword(L"ThemeWindowsAccent", accent == ACCENT_WINDOWS ? 1 : 0);
     }
     theme_changed();
 }
@@ -2719,7 +2714,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_SETTINGCHANGE:
     case WM_DWMCOLORIZATIONCOLORCHANGED:
-        if (read_setting(SETTING_WINDOWS_ACCENT))
+        if (theme_choice().use_windows_accent)
             theme_changed();
         return 0;
 

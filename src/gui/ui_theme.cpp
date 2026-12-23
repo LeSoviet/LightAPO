@@ -3,7 +3,7 @@
 #include <cmath>
 
 const char* const kThemeNames[THEME_COUNT] = { "Dark", "Light", "Retro 98", "Blue 2001", "Studio", "Paper" };
-const char* const kToneNames[TONE_COUNT] = { "Neutral", "Plum", "Slate", "Black" };
+const char* const kToneNames[TONE_COUNT] = { "Gray", "Plum", "Blue gray", "Black" };
 const char* const kAccentNames[ACCENT_COUNT] = { "Violet", "Blue", "Teal", "Rose", "Amber" };
 
 static constexpr COLORREF hex(unsigned v)
