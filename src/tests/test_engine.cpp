@@ -15,6 +15,7 @@
 #include "diagnostics_logic.h"
 #include "flat_fallback.h"
 #include "tray_logic.h"
+#include "hit_test.h"
 #include "app_version.h"
 #include "recordings_window_logic.h"
 
@@ -1014,6 +1015,15 @@ static void run_flat_fallback_checks()
           "flat fallback retries after the loopback fails", 0.0);
 }
 
+static void run_row_hit_checks()
+{
+    check(row_index_at(159, 160, 56, 8) == -1, "a point just above a list is not its first row", 0);
+    check(row_index_at(105, 160, 56, 8) == -1, "a point one row above a list is outside", 0);
+    check(row_index_at(160, 160, 56, 8) == 0, "the first pixel of a list is the first row", 0);
+    check(row_index_at(607, 160, 56, 8) == 7, "the last pixel of a list is the last row", 0);
+    check(row_index_at(608, 160, 56, 8) == -1, "a point below a list is outside", 0);
+}
+
 int main(int argc, char** argv)
 {
     run_checks();
@@ -1024,6 +1034,7 @@ int main(int argc, char** argv)
     run_tray_checks();
     run_recordings_checks();
     run_flat_fallback_checks();
+    run_row_hit_checks();
     if (g_failures) {
         fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;
