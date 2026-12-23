@@ -770,8 +770,16 @@ static bool save_atomic(const LightEqConfig& cfg)
         wcscat_s(tmp_path, L".tmp");
     if (!save_lighteq_config(tmp_path, cfg))
         return false;
-    return MoveFileExW(tmp_path, final_path,
-                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    // The audio engine or an antivirus may be reading the file right now, so try for a moment.
+    for (int i = 0; i < 20; i++) {
+        if (MoveFileExW(tmp_path, final_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            return true;
+        const DWORD error = GetLastError();
+        if (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION)
+            return false;
+        Sleep(10);
+    }
+    return false;
 }
 
 struct PromptState {
@@ -5113,6 +5121,18 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 invalidate_logical(hwnd, kCardX, kRecCardY, kCardX + kCardW,
                                    kRecCardY + kRecCardH + 2);
             return 0;
+        }
+        return 0;
+
+    case WM_ENDSESSION:
+        // Windows ends the process after this message, without WM_DESTROY.
+        if (wp) {
+            if (g_save_pending) {
+                KillTimer(hwnd, TIMER_SAVE);
+                write_engine_config();
+                g_save_pending = false;
+            }
+            recorder_stop();
         }
         return 0;
 
