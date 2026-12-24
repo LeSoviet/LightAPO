@@ -2,6 +2,11 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-24 - v1.2.34 release
+
+- Released `v1.2.34` from `main`: Mixer app list uses a vertical scrollbar on the right with 12 px gutter; rows narrowed to keep alignment.
+- Verified: `release-local.ps1` BUILD_OK + test_engine exit 0, test_com exit 0, installed LightAPO.exe hash matches build, title/uninstall 1.2.34.
+
 ## 2026-12-24 - Mixer vertical app-list scrollbar
 
 - Mixer app list scrollbar is now vertical on the right side of the Applications card (`src/gui/mixer_window.cpp`: 8 px track at x=924..932, y=130..510, 12 px gutter from rows ending at 912). Rows narrowed from 904 to 884 and volume/pan sliders/values shifted left to keep the gutter. Drag/track clicks map vertical y to scroll offset; wheel still scrolls the list.
