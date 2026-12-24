@@ -2,6 +2,11 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-24 - Mixer vertical app-list scrollbar
+
+- Mixer app list scrollbar is now vertical on the right side of the Applications card (`src/gui/mixer_window.cpp`: 8 px track at x=924..932, y=130..510, 12 px gutter from rows ending at 912). Rows narrowed from 904 to 884 and volume/pan sliders/values shifted left to keep the gutter. Drag/track clicks map vertical y to scroll offset; wheel still scrolls the list.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine.exe`/`test_com.exe` exit 0, PrintWindow capture with 6 sessions (temporary test tone) showed vertical thumb, wheel scrolled to the 6th app, track click scrolled back to top; test session killed and working state restored, build `LightAPO.exe` relaunched and left open.
+
 ## 2026-12-23 - v1.2.33 release
 
 - Released `v1.2.33` from `main`: recordings play through Media Foundation + waveOut without any video window (replaces MCI `mpegvideo`), and unsaved working state (`working.txt`) is restored on startup while staying marked unsaved against the active preset.

@@ -56,7 +56,7 @@ description: Mandatory LightAPO UI/style rules and the UI-only build, visual ver
 
 ## Spacing, popups and prompts
 
-- Spacing scale 4/8/12/16 logical px; card padding 12-16; >= 8 px between controls/buttons; scrollable lists (Presets columns, Snapshots, Recordings, Mixer app list) keep a standardized **12 px** between content and scrollbar (Mixer track already sits 22 px below the last row) — this ruled gutter applies only to list scrollbars, never to volume/EQ sliders; never crowd card edges.
+- Spacing scale 4/8/12/16 logical px; card padding 12-16; >= 8 px between controls/buttons; scrollable lists (Presets columns, Snapshots, Recordings, Mixer app list) use vertical scrollbars and keep a standardized **12 px** between content and scrollbar (Mixer rows end at 912, bar at 924..932) — this ruled gutter applies only to list scrollbars, never to volume/EQ sliders; never crowd card edges.
 - Interaction direction: wheel up increases value / scrolls up; down decreases / scrolls down; drag up/right increases; scrollbars move down/right with offset. Never invert.
 - Popup menus: shared `show_anchored_popup_menu()` using `px()` + `ClientToScreen()`, anchored under trigger with 8 px gap, flip above if needed, clamp to monitor work area; never cursor/unrelated positions.
 - Prompt dialogs (`420x150`): inner content `x=26,w=368`, message centered horizontally and vertically, button group centered (`121..205` / `215..299`; single alert OK `168..252`), edit aligned to `26..394`. Confirm before destructive overwrite/delete.

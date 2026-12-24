@@ -55,17 +55,21 @@ static const int kAppsW = 928;
 static const int kAppsH = 446;
 static const int kRowsX = 28;
 static const int kRowsY = 130;
-static const int kRowW = 904;
+// 12 px gutter between row end (28+884=912) and the vertical scrollbar.
+static const int kRowW = 884;
 static const int kRowH = 66;
 static const int kRowPitch = 76;
 static const int kVisible = 5;
 static const int kSliderLabelX = 220;
 static const int kSliderL = 285;
-static const int kSliderR = 820;
-static const int kSliderW = 535;
-static const int kValueX = 840;
+static const int kSliderR = 800;
+static const int kSliderW = 515;
+static const int kValueX = 820;
 static const int kValueW = 80;
-static const int kScrollY = 522;
+static const int kScrollX = kAppsX + kAppsW - 12 - 8;
+static const int kScrollW = 8;
+static const int kScrollTop = kRowsY;
+static const int kScrollH = kVisible * kRowPitch;
 static const int kBottomY = 548;
 static const int kBottomH = 260;
 static const int kMasterCardX = 16;
@@ -709,12 +713,12 @@ static void paint_background(HDC dc, const RECT& client)
         text(dc, L"No app is using the default output. Play something to see it here.",
              kAppsX, kAppsY + 40, kAppsW, kAppsH - 52, DT_CENTER, g_win.font, t.text2);
     if (max_scroll() > 0) {
-        const float w = (float)(kAppsW - 24);
-        const float thumb = w * kVisible / count;
-        const float x = kAppsX + 12 + (w - thumb) * g_win.scroll / max_scroll();
-        box(dc, (float)(kAppsX + 12), (float)kScrollY, (float)(kAppsX + kAppsW - 12),
-            (float)(kScrollY + 6), 3, t.track);
-        box(dc, x, (float)kScrollY, x + thumb, (float)(kScrollY + 6), 3, t.text2);
+        const float x = (float)kScrollX, w = (float)kScrollW;
+        const float top = (float)kScrollTop, h = (float)kScrollH;
+        const float thumb = std::max(28.0f, h * kVisible / (float)count);
+        const float y = top + (h - thumb) * g_win.scroll / max_scroll();
+        box(dc, x, top, x + w, top + h, w * 0.5f, t.track);
+        box(dc, x, y, x + w, y + thumb, w * 0.5f, t.text2);
     }
 
     // Master output card.
@@ -910,7 +914,8 @@ static Hit hit_test(int x, int y)
             h.control = kPan;
         return h;
     }
-    if (max_scroll() > 0 && inside(x, y, kAppsX + 12, kScrollY - 6, kAppsW - 24, 18)) {
+    if (max_scroll() > 0 &&
+        inside(x, y, kScrollX - 4, kScrollTop, kScrollW + 8, kScrollH)) {
         h.control = kScroll;
         h.index = 0;
         return h;
@@ -955,10 +960,22 @@ static float slider_pos(int x, int left, int width)
     return std::max(0.0f, std::min(1.0f, (float)(x - left) / (float)width));
 }
 
-static void scroll_to(int x)
+static void scroll_to(int y)
 {
-    const double k = (x - (kAppsX + 12)) / (double)(kAppsW - 24);
-    g_win.scroll = (int)std::lround(k * max_scroll());
+    const int range = max_scroll();
+    if (range <= 0)
+        return;
+    const int count = (int)sessions().tracks().size();
+    const int thumb = (int)std::lround(
+        std::min((float)kScrollH, std::max(28.0f, kScrollH * kVisible / (float)count)));
+    const int travel = kScrollH - thumb;
+    if (travel <= 0) {
+        g_win.scroll = 0;
+        return;
+    }
+    int pos = y - kScrollTop - thumb / 2;
+    pos = std::max(0, std::min(pos, travel));
+    g_win.scroll = (int)std::lround((double)pos * range / travel);
 }
 
 // Index of the dragged app now, or -1 if it closed.
@@ -973,7 +990,6 @@ static int dragged_index()
 
 static void drag_move(int x, int y, bool fine)
 {
-    (void)y;
     (void)fine;
     switch (g_win.drag.control) {
     case kFader: {
@@ -1001,7 +1017,7 @@ static void drag_move(int x, int y, bool fine)
         mark_mixer_unsaved();
         break;
     case kScroll:
-        scroll_to(x);
+        scroll_to(y);
         break;
     case kCeiling: {
         const double t = slider_pos(x, kCeilingSliderL, kCeilingSliderW);
