@@ -747,6 +747,7 @@ static void draw_chevron(HDC dc, int cx, int cy, bool up);
 static void apply_title_bar(HWND hwnd);
 static COLORREF shade_color(COLORREF c, float f);
 static bool write_engine_config();
+static bool save_working_state();
 static void open_mixer(HWND hwnd);
 static RecordingsHost recordings_host();
 static void maybe_auto_update_check(HWND hwnd);
@@ -1179,11 +1180,8 @@ static void refresh_dirty(HWND hwnd)
         InvalidateRect(hwnd, nullptr, FALSE);
 }
 
-static void capture_dirty_baseline(const PresetMixerState* loaded_mixer)
+static void merge_baseline_mixer(const PresetMixerState* loaded_mixer)
 {
-    g_base_cfg = g_cfg;
-    g_base_cfg.preamp_db = g_manual_preamp_db;
-    g_base_clip = g_clip_guard;
     PresetMixerState live;
     mixer_capture_preset(&live);
     if (loaded_mixer && loaded_mixer->present) {
@@ -1207,6 +1205,29 @@ static void capture_dirty_baseline(const PresetMixerState* loaded_mixer)
     } else {
         g_base_mixer = live;
     }
+}
+
+static void capture_dirty_baseline(const PresetMixerState* loaded_mixer)
+{
+    g_base_cfg = g_cfg;
+    g_base_cfg.preamp_db = g_manual_preamp_db;
+    g_base_clip = g_clip_guard;
+    merge_baseline_mixer(loaded_mixer);
+    g_unsaved = false;
+}
+
+// Startup baseline: compare the restored working state against the saved preset.
+static void capture_profile_baseline(const LightEqConfig& prof)
+{
+    g_base_cfg = prof;
+    if (!prof.limiter_present) {
+        g_base_cfg.limiter_enabled = g_cfg.limiter_enabled;
+        g_base_cfg.limiter_ceiling_db = g_cfg.limiter_ceiling_db;
+        g_base_cfg.limiter_release_ms = g_cfg.limiter_release_ms;
+        g_base_cfg.limiter_lookahead_ms = g_cfg.limiter_lookahead_ms;
+    }
+    g_base_clip = prof.clip_present ? prof.auto_clip : g_clip_guard;
+    merge_baseline_mixer(&prof.mixer);
     g_unsaved = false;
 }
 
@@ -2742,6 +2763,7 @@ static void toggle_clip_guard(HWND hwnd)
     }
     // Auto clip belongs to the EQ, so every preset scope saves it.
     refresh_dirty(hwnd);
+    save_working_state();
     set_status(g_clip_guard ? "Auto clip enabled" : "Auto clip disabled");
     InvalidateRect(hwnd, nullptr, FALSE);
 }
@@ -2943,6 +2965,34 @@ static void remember_config_stamp()
     }
 }
 
+// Full working state (including bypassed settings, auto clip and mixer) so
+// unsaved edits survive closing and reopening the app.
+static bool save_working_state()
+{
+    LightEqConfig out = g_cfg;
+    out.preamp_db = g_manual_preamp_db;
+    out.auto_clip = g_clip_guard;
+    out.clip_present = true;
+    PresetMixerState mixer;
+    mixer_capture_preset(&mixer);
+    CreateDirectoryW(lighteq_data_dir(), nullptr);
+    const wchar_t* final_path = lighteq_working_path();
+    wchar_t tmp_path[MAX_PATH];
+    wcscpy_s(tmp_path, final_path);
+    wcscat_s(tmp_path, L".tmp");
+    if (!save_preset_config(tmp_path, out, kPresetScopeFull, mixer))
+        return false;
+    for (int i = 0; i < 20; i++) {
+        if (MoveFileExW(tmp_path, final_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            return true;
+        const DWORD error = GetLastError();
+        if (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION)
+            return false;
+        Sleep(10);
+    }
+    return false;
+}
+
 static bool write_engine_config()
 {
     LightEqConfig out = g_cfg;
@@ -2961,6 +3011,7 @@ static bool write_engine_config()
     bool ok = save_atomic(out);
     if (ok)
         remember_config_stamp();
+    save_working_state();
     return ok;
 }
 
@@ -2981,6 +3032,7 @@ static void check_external_config_change(HWND hwnd)
     g_manual_preamp_db = g_cfg.preamp_db;
     capture_dirty_baseline(nullptr);
     remember_config_stamp();
+    save_working_state();
     log_line("config reloaded from disk");
     update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
     InvalidateRect(hwnd, nullptr, FALSE);
@@ -3193,11 +3245,11 @@ static bool mixer_set_limiter(const MixerLimiter& l)
 
 static void mixer_mark_unsaved()
 {
-    if (g_preset_scope < kPresetScopeMixer)
-        return;
     refresh_dirty(g_main_hwnd);
-    if (g_main_hwnd)
+    if (g_main_hwnd) {
+        schedule_save(g_main_hwnd);
         InvalidateRect(g_main_hwnd, nullptr, FALSE);
+    }
 }
 
 static void open_mixer(HWND hwnd)
@@ -5713,16 +5765,26 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     bind_presets_host();
     init_profiles();
     LightEqConfig saved_cfg = {};
-    bool have_cfg = load_lighteq_config(lighteq_config_path(), &saved_cfg);
+    bool have_cfg = load_lighteq_config(lighteq_config_path(), &saved_cfg) && !saved_cfg.bands.empty();
+    LightEqConfig working_cfg = {};
+    bool have_working = load_lighteq_config(lighteq_working_path(), &working_cfg) &&
+                        !working_cfg.bands.empty();
+    LightEqConfig prof_cfg = {};
+    bool have_profile = load_profile_file(g_profile, &prof_cfg) && !prof_cfg.bands.empty();
     bool enabled = have_cfg ? saved_cfg.enabled : true;
-    LightEqConfig prof_cfg;
-    if (load_profile_file(g_profile, &prof_cfg)) {
+    if (have_working) {
+        // Restore the unsaved working state from the last session.
+        g_cfg = working_cfg;
+        if (working_cfg.clip_present)
+            apply_auto_clip(working_cfg.auto_clip);
+    } else if (have_cfg) {
+        g_cfg = saved_cfg;
+        g_cfg.enabled = enabled;
+    } else if (have_profile) {
         g_cfg = prof_cfg;
         g_cfg.enabled = enabled;
         if (prof_cfg.clip_present)
             apply_auto_clip(prof_cfg.auto_clip);
-    } else if (have_cfg) {
-        g_cfg = saved_cfg;
     } else {
         g_cfg = default_lighteq_config();
         g_cfg.enabled = enabled;
@@ -5732,13 +5794,20 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
         g_cfg.enabled = enabled;
     }
     g_manual_preamp_db = g_cfg.preamp_db;
+    mixer_init();
+    if (have_working && working_cfg.mixer.present)
+        mixer_apply_preset(working_cfg.mixer);
+    else if (have_profile && prof_cfg.mixer.present)
+        mixer_apply_preset(prof_cfg.mixer);
     write_engine_config();
     log_line("started LightAPO v" LIGHTAPO_VERSION_ANSI " profile=%s enabled=%d",
              g_profile.c_str(), g_cfg.enabled ? 1 : 0);
-    mixer_init();
-    if (g_cfg.mixer.present)
-        mixer_apply_preset(g_cfg.mixer);
-    capture_dirty_baseline(&g_cfg.mixer);
+    if (have_profile) {
+        capture_profile_baseline(prof_cfg);
+        refresh_dirty(nullptr);
+    } else {
+        capture_dirty_baseline(nullptr);
+    }
 
     enable_dpi_awareness();
     Gdiplus::GdiplusStartupInput gdiplus_input;

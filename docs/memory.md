@@ -2,6 +2,21 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-23 - unsaved working state survives restart
+
+- Startup (`src/gui/eq_gui.cpp`) always replaced the live config with the active preset file, losing unsaved edits on close/reopen. Added `%ProgramData%\LightAPO\working.txt` (`lighteq_working_path()` in `src/common/config_format.*`), written atomically by `save_working_state()` on every config/working change (EQ/limiter/bypass/mixer/auto clip/startup): full live state including manual preamp, auto clip and mixer section (even while bypassed). Mixer edits now schedule a save regardless of preset scope; external config reload and auto clip toggle also persist.
+- WinMain restores `working.txt` as live state when present (migrating otherwise from config.txt/profile), applies its mixer, then builds the dirty baseline from the saved preset (`capture_profile_baseline`, limiter/clip/mixer absence fallbacks) and calls `refresh_dirty` so unsaved edits reopen with `*` and Save/Ignore. `config.txt` still drives the APO and keeps its format.
+- Verified with isolated ProgramData smoke: edited preamp from 0 to -15 via window message, `working.txt` and `config.txt` updated, killed and relaunched, -15 restored while preset file stayed 0, screenshot shows `Test *` + Save/Ignore. Build BUILD_OK, test_engine/test_com exit 0.
+- Files: `src/common/config_format.*`, `src/gui/eq_gui.cpp`, `docs/memory.md`.
+- Not committed; installed exe updated with same build and opened.
+
+## 2026-12-23 - Media Foundation playback for recordings (no video window)
+
+- Replaced MCI `mpegvideo` playback (which opened a black video window for MP4; hiding it before play was ignored and hiding after play blinked) with `src/gui/recording_player.{h,cpp}`: worker thread uses Media Foundation `IMFSourceReader` (audio stream only, output PCM 16-bit stereo 44.1 kHz) and `waveOut` event-driven buffers; stop sets a flag, resets waveOut and joins. `recordings_window.cpp` now calls `recording_player_start/stop/is_playing`; `scripts/build.bat` includes the new file.
+- Verified with standalone harness on MP3 and MP4 files: start succeeds (~80 ms), plays in real time, finishes at end or stops cleanly, zero MCI windows created. Build BUILD_OK, test_engine/test_com exit 0.
+- Files: `src/gui/recording_player.*`, `src/gui/recordings_window.cpp`, `scripts/build.bat`, `AGENTS.md`, `skills/lightapo-engineering/SKILL.md`, `docs/memory.md`.
+- Not committed; installed exe updated with the same build (no APO/driver reinstall needed).
+
 ## 2026-12-23 - v1.2.32 release
 
 - Released `v1.2.32` from `main`: event-driven 50 ms WASAPI loopback capture (Apply EQ crackle fix); MP3/MP4 output (MP4 = AAC + H.264 black frame for X/Twitter) and Recorder setup window replacing Source popup (source triple switch, Application audio selector, auto-level default off, Apply EQ, output format; embedded with `Open windows inside the main window`, Settings row styling, source mapping fixed); dropdown toggle fix (no reopen on dismiss click); main Recorder centered Record/timer/Pause; Setup label without ellipsis; README Features rewritten for current app.

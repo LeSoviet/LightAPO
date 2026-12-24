@@ -70,6 +70,12 @@ const wchar_t* lighteq_config_path()
     return path.c_str();
 }
 
+const wchar_t* lighteq_working_path()
+{
+    static const std::wstring path = data_dir_ref() + L"\\working.txt";
+    return path.c_str();
+}
+
 const wchar_t* lighteq_meter_path()
 {
     static const std::wstring path = data_dir_ref() + L"\\meter.bin";
