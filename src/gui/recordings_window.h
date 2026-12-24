@@ -6,7 +6,7 @@
 
 #include "ui_theme.h"
 
-// Recent recordings window: saved MP3 recordings with per-row Copy and Play/Stop.
+// Recent recordings window: saved MP3/MP4 recordings with per-row Copy and Play/Stop.
 
 struct RecordingsHost {
     HICON icon_big = nullptr;

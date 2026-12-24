@@ -4,7 +4,7 @@
 <h1 align="center">LightAPO</h1>
 <p align="center">
   <strong>Native Windows audio toolkit in one lightweight Win32 app.</strong><br>
-  31-band graphic EQ, presets, per-app mixer, output limiter, flat MP3 recorder and Realtek controls.
+  31-band graphic EQ, scoped presets with snapshots, per-app mixer, output limiter, auto clip guard, MP3/MP4 recorder and Realtek controls.
 </p>
 <p align="center">
   <a href="https://github.com/LightSuite/LightAPO/releases/latest"><img src="https://img.shields.io/github/v/release/LightSuite/LightAPO?style=for-the-badge&logo=github&label=release&color=2ea44f" alt="Latest release"></a>
@@ -25,7 +25,7 @@
   <a href="#building">Building</a>
 </p>
 
-Native Windows audio toolkit for sound control: 31-band graphic EQ, presets, per-app mixer, output limiter, flat MP3 recorder and Realtek controls in one lightweight Win32 app.
+Native Windows audio toolkit for sound control: 31-band graphic EQ, scoped presets with snapshots, per-app mixer, output limiter, auto clip guard, MP3/MP4 recorder and Realtek controls in one lightweight Win32 app.
 
 ## Demo
 
@@ -35,30 +35,41 @@ Native Windows audio toolkit for sound control: 31-band graphic EQ, presets, per
 
 ## Features
 
-### EQ and output
-- 31-band graphic EQ with preamp and low-shelf bass control.
-- Live peak meter, power-icon bypass and automatic clip guard.
-- Built-in and custom full-profile presets (EQ, preamp, bass shelf and limiter/normalizer settings) with snapshot history.
+### EQ, presets and snapshots
+- 31-band graphic EQ with preamp, low-shelf bass gain/frequency, power-icon bypass, live L/R peak meter with Max and limiter gain-reduction readout.
+- Automatic clip guard (`CLIP`, on by default): turns down the preamp when playback clips without overwriting your manual preamp setting; it pauses while the limiter is active and turning it off restores your manual preamp.
+- Presets can store EQ + auto clip, the mixer (per-app volume, pan, mute and master output) and the limiter. `Settings > Preset contents` chooses what Save writes: `EQ | EQ + Mixer | EQ + Mixer + Limiter`. Loading a preset applies everything it contains.
+- Built-in and custom presets with a two-column Presets window (your presets and default presets), user preset delete and a Snapshots view; selecting a preset or snapshot closes Presets and returns to main.
+- Save/Discard icons appear only when something differs from the saved preset, and disappear again when you return to the saved value (EQ, clip, mixer and limiter).
+- Bundled default presets ship with auto clip on and limiter off.
 
-### Mixer
-- Per-app volume, pan, mute and solo on the default output.
-- Master soft limiter (off by default): ceiling, 1.5/3/6 ms lookahead and automatic or manual release.
+### Mixer and limiter
+- Per-app volume (0–100%), pan, mute and solo on the default output; solo temporarily mutes other apps and restores them on exit, even after a crash.
+- Master Windows output volume and soft limiter (off by default): ceiling, 1.5/3/6 ms lookahead and automatic or manual release.
+- Mixer has its own preset selector and shares Save/Discard with main; master and per-app values can be saved in presets (solo is never stored). Output dBFS readout matches the main peak meter.
 
 ### Recorder
-- Sources: stereo mix, microphone, stereo mix + microphone, plus an optional Application audio selector: the chosen application replaces the stereo mix (app alone, or app + microphone when a microphone source is active). Needs Windows 11 / build 20348+.
-- Flat stereo capture taken before the EQ, with pause/resume and MP3 output to `Music\LightAPO Recordings`.
-- Auto-level or manual microphone/stereo levels, L/R meter and a recent recordings window with play/stop and copy to clipboard.
-- Global hotkey `Ctrl+Alt+R` starts and stops recording; each finished recording is saved, copied to the clipboard (paste with `Ctrl+V`) and announced with a Windows notification.
+- `Recorder setup` window (opened from the Recorder `Setup` button; embedded in main when `Open windows inside the main window` is on):
+  - Source triple switch: `Stereo mix | Microphone | Stereo mix + Microphone`.
+  - `Application audio` selector: the chosen app replaces the stereo mix (app alone, or app + microphone). Requires Windows 11.
+  - `Auto-level mic + stereo mix` switch (off by default) or manual Mic/Stereo level sliders.
+  - `Apply EQ`: off records the original audio before the EQ (flat, default); on records the equalized output of the default device.
+  - `Output format`: MP3 (default, plays everywhere) or MP4 (audio with a static black video frame, ready to share on X/Twitter and also plays on Discord and WhatsApp).
+- Recorder card: Record/Pause, timer, REC/PAUSED status, manual level sliders and L/R input meter.
+- Recordings saved to `Music\LightAPO Recordings`; Recent recordings window lists MP3 and MP4 files with Copy to clipboard and Play/Stop.
+- Pause/Resume continues the same file; finished recordings are copied to the clipboard and announced with a Windows notification (`Ctrl+V` to paste).
+- Global hotkey `Ctrl+Alt+R` starts and stops recording.
 
 ### Realtek
 - Microphone volume, mute, boost, noise suppression, echo cancellation and format.
 - Front-panel popup, jack retasking and recording-device mode. Requires a compatible Realtek driver.
 
-### Desktop integration
-- Light and dark Windows 11-style UI, per-monitor DPI aware.
-- Tray icon and menu for EQ, presets, recorder, limiter, mixer, settings and updates; left-clicking the tray icon shows EQ state and the active preset in a notification.
-- Settings: start with Windows, start minimized, always on top, remember window position and MPO toggle.
-- More page: update check (GitHub Releases, at most once per day) and diagnostics report.
+### Settings and desktop integration
+- Windows 11-style light/dark theme following the Windows accent, per-monitor DPI aware.
+- Settings page: audio driver info with Microphone/Connectors shortcuts; switches for front-panel popup, MPO, startup, minimize to tray, always on top, start minimized, remember position, automatic update checks and `Open windows inside the main window`; `Preset contents` scope switch; merged `Updates & diagnostics` card with `Check now`/`Update now` and `Copy report`.
+- Presets, Recordings, Mixer and Recorder setup open as separate windows or embedded children inside the main window (`Open windows inside the main window`).
+- Update check uses GitHub Releases at most once a day and opens the release page; diagnostics copies a system report with user paths redacted.
+- Tray icon and menu for EQ, Auto clip, presets, recorder (Record/Stop, Pause/Resume, auto-level, source, recent recordings), limiter, mixer, settings and quit; left-clicking the tray icon shows EQ state and the active preset in a notification.
 
 ## Download
 
@@ -81,7 +92,7 @@ Download `LightAPO-Setup.exe` from [Releases](https://github.com/LightSuite/Ligh
 | Area | Support |
 | --- | --- |
 | Operating system | Windows 10 22H2 and Windows 11, x64 only (ARM64 is not supported) |
-| Windows N/KN | Install the Media Feature Pack for Media Foundation MP3 recording |
+| Windows N/KN | Install the Media Feature Pack for Media Foundation MP3/MP4 recording |
 | Audio path | Shared-mode only; exclusive-mode and ASIO streams bypass the APO (Microsoft-documented behavior) |
 | Recorder | WASAPI loopback is shared-mode only and cannot capture DRM-protected content |
 | New audio endpoints | Headsets, USB, Bluetooth or HDMI/DisplayPort outputs connected after installation need Setup re-run (or manual repair) to attach the APO |

@@ -44,7 +44,8 @@ description: Work safely on LightAPO's APO DSP, Win32 GUI, recorder pipeline, Re
 
 - Capture worker: `record_thread` in `src/gui/audio_recorder.cpp`; polling loop sleeps 10 ms, publishes visualizer peaks every 33 ms.
 - Source modes: `RECORDER_SOURCE_MIC`, `RECORDER_SOURCE_STEREO`, `RECORDER_SOURCE_BOTH`.
-- Stereo uses `FlatTap` (`flat.bin`) when active; only falls back to loopback when unavailable.
+- Stereo uses `FlatTap` (`flat.bin`) when active; only falls back to loopback when unavailable. `Apply EQ` explicitly records the default-output post-EQ loopback (event-driven, 50 ms buffer) instead of the flat tap.
+- Recorder output is MP3 by default or MP4 (AAC + H.264 black frame) via the `Output` toggle; both use the Media Foundation SinkWriter audio path.
 - Manual gains: `recorder_set_manual_gains(mic_db, stereo_db)`; moving either slider calls it and disables auto-level.
 - Auto-level: reference is stereo envelope; mic only, clamped 0.2..8.0 gain, fast down/slow up, instantaneous RMS limiter.
 - Stop saves MP3 automatically; tray stop additionally copies the file to clipboard and sends a native `Shell_NotifyIcon` notification.

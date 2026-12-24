@@ -36,6 +36,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "diagnostics.h"
 #include "tray.h"
 #include "recordings_window.h"
+#include "recorder_setup_window.h"
 #include "ui_text.h"
 
 #ifdef _MSC_VER
@@ -223,15 +224,15 @@ static const int kConnRecH = 44;
 // Recorder module layout (main page, below peak meter).
 static const int kRecCardY = 600;
 static const int kRecCardH = 208;
-static const int kRecButtonL = 300;
+static const int kRecButtonL = 272;
 static const int kRecButtonT = 628;
-static const int kRecButtonR = 430;
+static const int kRecButtonR = 402;
 static const int kRecButtonB = 672;
-static const int kRecPauseL = 586;
+static const int kRecPauseL = 558;
 static const int kRecPauseT = 628;
-static const int kRecPauseR = 716;
+static const int kRecPauseR = 688;
 static const int kRecPauseB = 672;
-static const int kRecTimerX = 438;
+static const int kRecTimerX = 410;
 static const int kRecTimerY = 628;
 static const int kRecTimerW = 140;
 static const int kRecTimerH = 44;
@@ -243,21 +244,17 @@ static const int kRecListBtnL = 800;
 static const int kRecListBtnT = 618;
 static const int kRecListBtnR = 916;
 static const int kRecListBtnB = 648;
-static const int kRecEqL = 456;
-static const int kRecEqT = 674;
-static const int kRecEqR = 560;
-static const int kRecEqB = 696;
 static const int kRecMicL = 44;
 static const int kRecMicR = 452;
 static const int kRecStereoL = 508;
 static const int kRecStereoR = 916;
-static const int kRecSliderLabelY = 704;
-static const int kRecSliderTrackY = 733;
-static const int kRecSliderHitT = 717;
-static const int kRecSliderHitB = 749;
+static const int kRecSliderLabelY = 690;
+static const int kRecSliderTrackY = 722;
+static const int kRecSliderHitT = 704;
+static const int kRecSliderHitB = 738;
 static const int kRecMeterBarL = 64;
-static const int kRecMeterBarY1 = 754;
-static const int kRecMeterBarY2 = 770;
+static const int kRecMeterBarY1 = 744;
+static const int kRecMeterBarY2 = 762;
 static const int kRecMeterBarW = 760;
 static const int kRecMeterBarH = 6;
 
@@ -349,6 +346,7 @@ static ULONGLONG g_clip_last_reduce = 0;
 static int g_rec_source = RECORDER_SOURCE_STEREO;
 static bool g_rec_auto_level = false;
 static bool g_rec_stereo_eq = false;
+static bool g_rec_output_mp4 = false;
 static float g_rec_mic_db = 0.0f;
 static float g_rec_stereo_db = 0.0f;
 static bool g_rec_ui_active = false;
@@ -417,8 +415,7 @@ enum RecorderControl {
     REC_CTL_PAUSE = 3,
     REC_CTL_LIST = 4,
     REC_CTL_MIC_SLIDER = 5,
-    REC_CTL_STEREO_SLIDER = 6,
-    REC_CTL_EQ = 7
+    REC_CTL_STEREO_SLIDER = 6
 };
 
 static int g_mic_hover = MIC_CTL_NONE;
@@ -708,9 +705,6 @@ static int recorder_control_at(int x, int y)
     if (!recorder_is_recording() &&
         point_in(x, y, kRecSettingsL, kRecSettingsT, kRecSettingsR, kRecSettingsB))
         return REC_CTL_SETTINGS;
-    if (!recorder_is_recording() &&
-        point_in(x, y, kRecEqL, kRecEqT, kRecEqR, kRecEqB))
-        return REC_CTL_EQ;
     if (point_in(x, y, kRecListBtnL, kRecListBtnT, kRecListBtnR, kRecListBtnB))
         return REC_CTL_LIST;
     if (point_in(x, y, kRecMicL - 8, kRecSliderHitT, kRecMicR + 8, kRecSliderHitB))
@@ -1465,9 +1459,14 @@ static void handle_profile_cmd(HWND hwnd, int cmd)
     }
 }
 
+static ULONGLONG g_popup_closed_tick = 0;
+
 static int show_anchored_popup_menu(HWND hwnd, HMENU menu, int l, int t, int r, int b)
 {
     if (!menu)
+        return 0;
+    // The click that dismisses an open menu must not immediately reopen it.
+    if (g_popup_closed_tick != 0 && GetTickCount64() - g_popup_closed_tick < 250)
         return 0;
     POINT top_left = { px((float)l), px((float)t) };
     POINT bottom_left = { px((float)l), px((float)b) };
@@ -1527,6 +1526,7 @@ static int show_anchored_popup_menu(HWND hwnd, HMENU menu, int l, int t, int r, 
     SetForegroundWindow(hwnd);
     int cmd = (int)TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
                                     pt.x, pt.y, hwnd, nullptr);
+    g_popup_closed_tick = GetTickCount64();
     PostMessageA(hwnd, WM_NULL, 0, 0);
     return cmd;
 }
@@ -1753,6 +1753,7 @@ static void load_settings()
                             wide_to_utf8(reg_get_string(L"RecorderAppName")));
     g_rec_auto_level = reg_get_dword(L"RecorderAutoLevel", 0) != 0;
     g_rec_stereo_eq = reg_get_dword(L"RecorderStereoEq", 0) != 0;
+    g_rec_output_mp4 = reg_get_dword(L"RecorderMp4", 0) != 0;
     g_clip_guard = reg_get_dword(L"AutoClip", 1) != 0;
     int mic_tenths = (int)reg_get_dword(L"RecorderMicDb", 0);
     int stereo_tenths = (int)reg_get_dword(L"RecorderStereoDb", 0);
@@ -2138,69 +2139,16 @@ static void select_recorder_app(HWND hwnd, const std::string& exe, const std::st
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
-static void show_recorder_source_menu(HWND hwnd)
+static void toggle_recorder_auto_level(HWND hwnd)
 {
     if (recorder_is_recording())
         return;
-    HMENU menu = CreatePopupMenu();
-    if (!menu)
-        return;
-    const struct { int source; const char* label; } items[] = {
-        { RECORDER_SOURCE_STEREO, "Stereo mix" },
-        { RECORDER_SOURCE_MIC, "Microphone" },
-        { RECORDER_SOURCE_BOTH, "Stereo mix + Microphone" }
-    };
-    for (int i = 0; i < 3; i++) {
-        UINT flags = MF_STRING | (g_rec_source == items[i].source ? MF_CHECKED : 0);
-        AppendMenuA(menu, flags, REC_SOURCE_ID_BASE + items[i].source, items[i].label);
-    }
-    std::vector<RecorderAppInfo> apps;
-    recorder_list_apps(&apps);
-    const std::string current_exe = recorder_app_exe();
-    HMENU app_menu = CreatePopupMenu();
-    if (app_menu) {
-        AppendMenuA(app_menu, MF_STRING | (current_exe.empty() ? MF_CHECKED : 0), REC_APP_NONE,
-                    "None (use the source above)");
-        if (!apps.empty())
-            AppendMenuA(app_menu, MF_SEPARATOR, 0, nullptr);
-        for (size_t i = 0; i < apps.size(); i++) {
-            UINT flags = MF_STRING;
-            if (!current_exe.empty() && apps[i].exe == current_exe)
-                flags |= MF_CHECKED;
-            AppendMenuA(app_menu, flags, REC_APP_ID_BASE + (int)i, apps[i].name.c_str());
-        }
-        if (apps.empty())
-            AppendMenuA(app_menu, MF_STRING | MF_GRAYED, 0, "No applications playing audio");
-        std::string app_label = "Application audio";
-        if (!current_exe.empty()) {
-            const std::string app = recorder_app_name();
-            app_label = "Application audio: " + (app.empty() ? std::string("selected") : app);
-        }
-        AppendMenuA(menu, MF_POPUP, (UINT_PTR)app_menu, app_label.c_str());
-    }
-    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuA(menu, MF_STRING | (g_rec_auto_level ? MF_CHECKED : 0), REC_AUTO_ID,
-                "Auto-level mic + stereo mix");
-    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuA(menu, MF_STRING | MF_GRAYED, 0, "Hotkey: Ctrl+Alt+R to start or stop recording");
-    int cmd = show_anchored_popup_menu(hwnd, menu, kRecSettingsL, kRecSettingsT,
-                                       kRecSettingsR, kRecSettingsB);
-    DestroyMenu(menu);
-    if (cmd >= REC_SOURCE_ID_BASE && cmd <= REC_SOURCE_ID_BASE + RECORDER_SOURCE_BOTH) {
-        select_recorder_source(hwnd, cmd - REC_SOURCE_ID_BASE);
-    } else if (cmd == REC_APP_NONE) {
-        select_recorder_app(hwnd, std::string(), std::string());
-    } else if (cmd >= REC_APP_ID_BASE && cmd < REC_APP_ID_BASE + (int)apps.size()) {
-        const RecorderAppInfo& app = apps[(size_t)(cmd - REC_APP_ID_BASE)];
-        select_recorder_app(hwnd, app.exe, app.name);
-    } else if (cmd == REC_AUTO_ID) {
-        g_rec_auto_level = !g_rec_auto_level;
-        reg_set_dword(L"RecorderAutoLevel", g_rec_auto_level ? 1 : 0);
-        recorder_set_auto_level(g_rec_auto_level);
-        set_status(g_rec_auto_level ? "Auto-level enabled for mic + stereo mix"
-                                    : "Auto-level disabled - manual levels");
-        InvalidateRect(hwnd, nullptr, FALSE);
-    }
+    g_rec_auto_level = !g_rec_auto_level;
+    reg_set_dword(L"RecorderAutoLevel", g_rec_auto_level ? 1 : 0);
+    recorder_set_auto_level(g_rec_auto_level);
+    set_status(g_rec_auto_level ? "Auto-level enabled for mic + stereo mix"
+                                : "Auto-level disabled - manual levels");
+    InvalidateRect(hwnd, nullptr, FALSE);
 }
 
 static void show_native_notification(HWND hwnd, const char* title, const char* body)
@@ -2452,7 +2400,7 @@ static DiagnosticsSnapshot collect_diagnostics_snapshot()
 
 static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify)
 {
-    set_status("Saving MP3 recording...");
+    set_status("Saving recording...");
     InvalidateRect(hwnd, nullptr, FALSE);
     UpdateWindow(hwnd);
     SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_WAIT));
@@ -2500,7 +2448,7 @@ static void toggle_recording(HWND hwnd)
         g_rec_meter_l = 0.0f;
         g_rec_meter_r = 0.0f;
         recorder_set_manual_gains(g_rec_mic_db, g_rec_stereo_db);
-        if (!recorder_start(g_rec_source, g_rec_auto_level, g_rec_stereo_eq)) {
+        if (!recorder_start(g_rec_source, g_rec_auto_level, g_rec_stereo_eq, g_rec_output_mp4)) {
             const std::string err = recorder_last_error();
             log_line("recorder start failed: %s",
                      err.empty() ? "unknown error" : err.c_str());
@@ -2525,6 +2473,49 @@ static void toggle_recorder_stereo_eq(HWND hwnd)
     set_status(g_rec_stereo_eq ? "Stereo mix recordings include the EQ"
                                : "Stereo mix recordings are flat");
     InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void toggle_recorder_output(HWND hwnd)
+{
+    if (recorder_is_recording())
+        return;
+    g_rec_output_mp4 = !g_rec_output_mp4;
+    reg_set_dword(L"RecorderMp4", g_rec_output_mp4 ? 1 : 0);
+    set_status(g_rec_output_mp4 ? "Recording output: MP4" : "Recording output: MP3");
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+static void open_recorder_setup(HWND hwnd)
+{
+    RecorderSetupHost host;
+    host.icon_big = g_icon_big;
+    host.icon_small = g_icon_small;
+    host.theme = &g_theme;
+    host.scale = &g_scale;
+    host.font = &g_font;
+    host.small_font = &g_small_font;
+    host.small_bold_font = &g_small_bold_font;
+    host.header_font = &g_header_font;
+    host.button_font = &g_button_font;
+    host.icon_font = &g_icon_font;
+    host.fill_round = fill_round;
+    host.draw_text = draw_text;
+    host.draw_plain_button = draw_plain_button;
+    host.style_title_bar = apply_title_bar;
+    host.get_source = []() -> int { return g_rec_source; };
+    host.set_source = [](int source) { select_recorder_source(g_main_hwnd, source); };
+    host.get_auto_level = []() -> bool { return g_rec_auto_level; };
+    host.toggle_auto_level = []() { toggle_recorder_auto_level(g_main_hwnd); };
+    host.get_stereo_eq = []() -> bool { return g_rec_stereo_eq; };
+    host.toggle_stereo_eq = []() { toggle_recorder_stereo_eq(g_main_hwnd); };
+    host.get_output_mp4 = []() -> bool { return g_rec_output_mp4; };
+    host.toggle_output_mp4 = []() { toggle_recorder_output(g_main_hwnd); };
+    host.set_app = [](const std::string& exe, const std::string& name) {
+        select_recorder_app(g_main_hwnd, exe, name);
+    };
+    host.status = []() -> const char* { return g_status; };
+    host.embedded_windows = g_embedded_windows;
+    open_recorder_setup_window(hwnd, host);
 }
 
 static void toggle_recording_pause(HWND hwnd)
@@ -4138,18 +4129,18 @@ static void paint_recorder_module(HDC dc)
     std::string src_label = recorder_source_name(g_rec_source);
     if (g_rec_source == RECORDER_SOURCE_BOTH && recorder_app_exe().empty())
         src_label += g_rec_auto_level ? " (auto-level)" : " (manual)";
-    draw_text(dc, src_label, 44, kRecCardY + 38, 240, 16,
+    draw_text(dc, src_label, 44, kRecCardY + 38, 220, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_small_font, g_theme.text2);
     std::string last = recorder_last_file();
     size_t slash = last.find_last_of("\\/");
     if (slash != std::string::npos)
         last = last.substr(slash + 1);
     last = last.empty() ? "No recordings yet" : "Saved: " + last;
-    draw_text(dc, last, 44, kRecCardY + 54, 240, 16,
+    draw_text(dc, last, 44, kRecCardY + 54, 220, 16,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
               g_small_font, g_theme.text2);
 
-    draw_plain_button(dc, kRecSettingsL, kRecSettingsT, kRecSettingsR, kRecSettingsB, "Source",
+    draw_plain_button(dc, kRecSettingsL, kRecSettingsT, kRecSettingsR, kRecSettingsB, "Setup",
                       g_rec_hover == REC_CTL_SETTINGS, g_rec_pressed == REC_CTL_SETTINGS, recording);
     draw_plain_button(dc, kRecListBtnL, kRecListBtnT, kRecListBtnR, kRecListBtnB, "Recordings",
                       g_rec_hover == REC_CTL_LIST, g_rec_pressed == REC_CTL_LIST, false);
@@ -4168,14 +4159,6 @@ static void paint_recorder_module(HDC dc)
     snprintf(timer, sizeof(timer), "%02d:%02d:%02d", total / 3600, (total / 60) % 60, total % 60);
     draw_text(dc, timer, kRecTimerX, kRecTimerY, kRecTimerW, kRecTimerH,
               DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_header_font, g_theme.text);
-
-    if (g_rec_stereo_eq)
-        draw_action_button(dc, kRecEqL, kRecEqT, kRecEqR, kRecEqB, "Apply EQ",
-                           g_theme.accent, g_rec_hover == REC_CTL_EQ,
-                           g_rec_pressed == REC_CTL_EQ);
-    else
-        draw_plain_button(dc, kRecEqL, kRecEqT, kRecEqR, kRecEqB, "Apply EQ",
-                          g_rec_hover == REC_CTL_EQ, g_rec_pressed == REC_CTL_EQ, recording);
 
     // Manual source volumes (moving either slider switches auto-level off).
     struct RecSlider { int l, r, ctl; const char* label; float db; };
@@ -4233,7 +4216,7 @@ static void paint_recorder_module(HDC dc)
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_small_font,
                   live_peak >= 1.0f ? g_theme.red : g_theme.text);
     }
-    int scale_y = kRecCardY + 186;
+    int scale_y = kRecCardY + 180;
     for (int i = 0; i < 5; i++) {
         int cx = kRecMeterBarL + (kRecMeterBarW * i) / 4;
         draw_text(dc, kMeterTicks[i], cx - 30, scale_y, 60, 14,
@@ -4252,6 +4235,9 @@ static HWND embedded_child_hwnd()
     if (h && IsWindow(h))
         return h;
     h = mixer_window_hwnd();
+    if (h && IsWindow(h))
+        return h;
+    h = recorder_setup_window_hwnd();
     if (h && IsWindow(h))
         return h;
     return nullptr;
@@ -4656,7 +4642,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (recorder_is_recording())
                 show_native_notification(hwnd, "Recording started",
                                          std::string(recorder_source_name(g_rec_source) +
-                                                     "\nCtrl+Alt+R stops and copies the MP3.").c_str());
+                                                     "\nCtrl+Alt+R stops and copies the file.").c_str());
         }
         return 0;
 
@@ -5238,9 +5224,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 else if (ctl == REC_CTL_PAUSE)
                     toggle_recording_pause(hwnd);
                 else if (ctl == REC_CTL_SETTINGS)
-                    show_recorder_source_menu(hwnd);
-                else if (ctl == REC_CTL_EQ)
-                    toggle_recorder_stereo_eq(hwnd);
+                    open_recorder_setup(hwnd);
                 else if (ctl == REC_CTL_LIST)
                     open_recordings_window(hwnd, recordings_host());
             }
@@ -5374,6 +5358,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         load_theme();
         apply_title_bar(hwnd);
         mixer_set_theme(g_theme);
+        recorder_setup_refresh();
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
 

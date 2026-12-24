@@ -64,6 +64,9 @@ static std::wstring default_output_flat_path()
 static const int kOutRate = 44100;
 static const int kBars = 64;
 static const int kFramesPerChunk = 4410; // 100 ms at 44.1 kHz
+static const int kMp4Width = 320;
+static const int kMp4Height = 180;
+static const int kMp4Fps = 5;
 
 static std::atomic<bool> g_recording{false};
 static std::atomic<bool> g_stop{false};
@@ -141,19 +144,20 @@ static std::wstring utf8_to_wide(const std::string& s)
     return out;
 }
 
-static std::wstring make_recording_path(const std::wstring& folder)
+static std::wstring make_recording_path(const std::wstring& folder, bool mp4)
 {
     SYSTEMTIME st;
     GetLocalTime(&st);
+    const wchar_t* ext = mp4 ? L"mp4" : L"mp3";
     wchar_t base[MAX_PATH];
-    swprintf_s(base, MAX_PATH, L"%s\\LightAPO-%04u%02u%02u-%02u%02u%02u.mp3",
+    swprintf_s(base, MAX_PATH, L"%s\\LightAPO-%04u%02u%02u-%02u%02u%02u.%s",
                folder.c_str(), st.wYear, st.wMonth, st.wDay,
-               st.wHour, st.wMinute, st.wSecond);
+               st.wHour, st.wMinute, st.wSecond, ext);
     std::wstring path = base;
     for (int i = 2; GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES && i < 1000; i++) {
-        swprintf_s(base, MAX_PATH, L"%s\\LightAPO-%04u%02u%02u-%02u%02u%02u-%d.mp3",
+        swprintf_s(base, MAX_PATH, L"%s\\LightAPO-%04u%02u%02u-%02u%02u%02u-%d.%s",
                    folder.c_str(), st.wYear, st.wMonth, st.wDay,
-                   st.wHour, st.wMinute, st.wSecond, i);
+                   st.wHour, st.wMinute, st.wSecond, i, ext);
         path = base;
     }
     return path;
@@ -1031,13 +1035,42 @@ static std::string mf_init_error(const char* stage, HRESULT hr)
 {
     char buf[320];
     snprintf(buf, sizeof(buf),
-             "Could not initialize MP3 encoder: %s failed (HRESULT 0x%08lX). "
+             "Could not initialize audio encoder: %s failed (HRESULT 0x%08lX). "
              "On Windows N/KN, install the Media Feature Pack.",
              stage, (unsigned long)hr);
     return buf;
 }
 
-static void record_thread(int source, bool stereo_eq)
+static HRESULT write_video_frame(IMFSinkWriter* writer, DWORD stream, LONGLONG index)
+{
+    const UINT32 bytes = (UINT32)(kMp4Width * kMp4Height * 4);
+    IMFMediaBuffer* buffer = nullptr;
+    IMFSample* sample = nullptr;
+    HRESULT hr = MFCreateMemoryBuffer(bytes, &buffer);
+    BYTE* dst = nullptr;
+    if (SUCCEEDED(hr))
+        hr = buffer->Lock(&dst, nullptr, nullptr);
+    if (SUCCEEDED(hr)) {
+        std::memset(dst, 0, bytes); // black RGB32 frame
+        buffer->Unlock();
+        buffer->SetCurrentLength(bytes);
+    }
+    if (SUCCEEDED(hr))
+        hr = MFCreateSample(&sample);
+    if (SUCCEEDED(hr)) {
+        sample->AddBuffer(buffer);
+        sample->SetSampleTime(index * 10000000LL / kMp4Fps);
+        sample->SetSampleDuration(10000000LL / kMp4Fps);
+        hr = writer->WriteSample(stream, sample);
+    }
+    if (sample)
+        sample->Release();
+    if (buffer)
+        buffer->Release();
+    return hr;
+}
+
+static void record_thread(int source, bool stereo_eq, bool mp4)
 {
     std::string err;
     HRESULT com_hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -1051,8 +1084,11 @@ static void record_thread(int source, bool stereo_eq)
     IMFAttributes* attrs = nullptr;
     IMFMediaType* out_type = nullptr;
     IMFMediaType* in_type = nullptr;
+    IMFMediaType* video_out_type = nullptr;
+    IMFMediaType* video_in_type = nullptr;
     IMFSinkWriter* writer = nullptr;
-    DWORD stream = 0;
+    DWORD audio_stream = 0;
+    DWORD video_stream = 0;
     std::wstring out_path;
     bool started = false;
     bool ok = true;
@@ -1093,16 +1129,18 @@ static void record_thread(int source, bool stereo_eq)
 
     if (ok) {
         std::wstring folder = save_folder_wide();
-        out_path = make_recording_path(folder);
+        out_path = make_recording_path(folder, mp4);
         HRESULT hr = MFCreateAttributes(&attrs, 1);
         if (FAILED(hr))
             err = mf_init_error("creating encoder attributes", hr);
-        else if (FAILED(hr = attrs->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MP3)))
-            err = mf_init_error("setting MP3 container type", hr);
+        else if (FAILED(hr = attrs->SetGUID(MF_TRANSCODE_CONTAINERTYPE,
+                                            mp4 ? MFTranscodeContainerType_MPEG4
+                                                : MFTranscodeContainerType_MP3)))
+            err = mf_init_error("setting container type", hr);
         if (err.empty()) {
             hr = MFCreateSinkWriterFromURL(out_path.c_str(), nullptr, attrs, &writer);
             if (FAILED(hr))
-                err = mf_init_error("creating MP3 sink writer", hr);
+                err = mf_init_error("creating sink writer", hr);
         }
         if (err.empty()) {
             hr = MFCreateMediaType(&out_type);
@@ -1111,13 +1149,15 @@ static void record_thread(int source, bool stereo_eq)
         }
         if (err.empty()) {
             out_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
-            out_type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_MP3);
+            out_type->SetGUID(MF_MT_SUBTYPE, mp4 ? MFAudioFormat_AAC : MFAudioFormat_MP3);
             out_type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
             out_type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kOutRate);
             out_type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16000);
-            hr = writer->AddStream(out_type, &stream);
+            if (mp4)
+                out_type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+            hr = writer->AddStream(out_type, &audio_stream);
             if (FAILED(hr))
-                err = mf_init_error("adding MP3 stream", hr);
+                err = mf_init_error("adding audio stream", hr);
         }
         if (err.empty()) {
             hr = MFCreateMediaType(&in_type);
@@ -1132,14 +1172,53 @@ static void record_thread(int source, bool stereo_eq)
             in_type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
             in_type->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 4);
             in_type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, kOutRate * 4);
-            hr = writer->SetInputMediaType(stream, in_type, nullptr);
+            hr = writer->SetInputMediaType(audio_stream, in_type, nullptr);
             if (FAILED(hr))
                 err = mf_init_error("setting PCM input type", hr);
+        }
+        if (err.empty() && mp4) {
+            hr = MFCreateMediaType(&video_out_type);
+            if (FAILED(hr))
+                err = mf_init_error("creating video output type", hr);
+            else {
+                video_out_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+                video_out_type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
+                video_out_type->SetUINT32(MF_MT_AVG_BITRATE, 200000);
+                video_out_type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+                MFSetAttributeSize(video_out_type, MF_MT_FRAME_SIZE, kMp4Width, kMp4Height);
+                MFSetAttributeRatio(video_out_type, MF_MT_FRAME_RATE, kMp4Fps, 1);
+                MFSetAttributeRatio(video_out_type, MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+                hr = writer->AddStream(video_out_type, &video_stream);
+                if (FAILED(hr))
+                    err = mf_init_error("adding video stream", hr);
+            }
+        }
+        if (err.empty() && mp4) {
+            hr = MFCreateMediaType(&video_in_type);
+            if (FAILED(hr))
+                err = mf_init_error("creating video input type", hr);
+            else {
+                video_in_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+                video_in_type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+                video_in_type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+                video_in_type->SetUINT32(MF_MT_DEFAULT_STRIDE, (UINT32)(kMp4Width * 4));
+                MFSetAttributeSize(video_in_type, MF_MT_FRAME_SIZE, kMp4Width, kMp4Height);
+                MFSetAttributeRatio(video_in_type, MF_MT_FRAME_RATE, kMp4Fps, 1);
+                MFSetAttributeRatio(video_in_type, MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+                hr = writer->SetInputMediaType(video_stream, video_in_type, nullptr);
+                if (FAILED(hr))
+                    err = mf_init_error("setting video input type", hr);
+            }
         }
         if (err.empty()) {
             hr = writer->BeginWriting();
             if (FAILED(hr))
-                err = mf_init_error("starting MP3 encoder", hr);
+                err = mf_init_error("starting encoder", hr);
+        }
+        if (err.empty() && mp4) {
+            hr = write_video_frame(writer, video_stream, 0);
+            if (FAILED(hr))
+                err = mf_init_error("writing video frame", hr);
         }
         ok = err.empty();
     }
@@ -1160,6 +1239,7 @@ static void record_thread(int source, bool stereo_eq)
         std::vector<int16_t> pending;
         pending.reserve((size_t)kFramesPerChunk * 2 * 2);
         LONGLONG frames_written = 0;
+        LONGLONG video_frames = mp4 ? 1 : 0;
         ULONGLONG last_bar = GetTickCount64();
         float peak_l = 0.0f, peak_r = 0.0f;
         bool both_sources = use_mic && use_stereo;
@@ -1313,15 +1393,27 @@ static void record_thread(int source, bool stereo_eq)
             }
 
             while (pending.size() >= (size_t)kFramesPerChunk * 2) {
-                HRESULT hr = write_pcm_sample(writer, stream, pending.data(),
+                HRESULT hr = write_pcm_sample(writer, audio_stream, pending.data(),
                                               kFramesPerChunk, frames_written);
                 if (FAILED(hr)) {
                     write_failed = true;
-                    set_error("Could not write MP3 file");
+                    set_error("Could not write recording");
                     break;
                 }
                 frames_written += kFramesPerChunk;
                 pending.erase(pending.begin(), pending.begin() + (size_t)kFramesPerChunk * 2);
+                if (mp4) {
+                    while (video_frames * kOutRate < frames_written * kMp4Fps) {
+                        if (FAILED(write_video_frame(writer, video_stream, video_frames))) {
+                            write_failed = true;
+                            set_error("Could not write recording");
+                            break;
+                        }
+                        video_frames++;
+                    }
+                }
+                if (write_failed)
+                    break;
             }
             if (write_failed)
                 break;
@@ -1355,12 +1447,22 @@ static void record_thread(int source, bool stereo_eq)
 
         if (!pending.empty()) {
             UINT32 frames = (UINT32)(pending.size() / 2);
-            if (FAILED(write_pcm_sample(writer, stream, pending.data(), frames, frames_written)))
-                set_error("Could not write MP3 file");
+            if (FAILED(write_pcm_sample(writer, audio_stream, pending.data(), frames, frames_written)))
+                set_error("Could not write recording");
             frames_written += frames;
         }
+        if (mp4 && !write_failed) {
+            while (video_frames * kOutRate < frames_written * kMp4Fps) {
+                if (FAILED(write_video_frame(writer, video_stream, video_frames))) {
+                    write_failed = true;
+                    set_error("Could not write recording");
+                    break;
+                }
+                video_frames++;
+            }
+        }
         if (FAILED(writer->Finalize())) {
-            set_error_if_empty("Could not finalize MP3 file");
+            set_error_if_empty("Could not finalize recording");
         } else {
             std::lock_guard<std::mutex> lock(g_state_mutex);
             g_last_file = out_path; // keep any earlier write error; recorder_start clears it
@@ -1369,6 +1471,8 @@ static void record_thread(int source, bool stereo_eq)
         g_peak_r.store(0.0f);
     }
 
+    if (video_in_type) video_in_type->Release();
+    if (video_out_type) video_out_type->Release();
     if (in_type) in_type->Release();
     if (out_type) out_type->Release();
     if (writer) writer->Release();
@@ -1383,7 +1487,7 @@ static void record_thread(int source, bool stereo_eq)
     g_recording.store(false);
 }
 
-bool recorder_start(int source, bool auto_level, bool stereo_eq)
+bool recorder_start(int source, bool auto_level, bool stereo_eq, bool mp4)
 {
     if (g_recording.load())
         return false;
@@ -1406,7 +1510,7 @@ bool recorder_start(int source, bool auto_level, bool stereo_eq)
         set_error("Could not initialize recorder");
         return false;
     }
-    g_thread = std::thread(record_thread, source, stereo_eq);
+    g_thread = std::thread(record_thread, source, stereo_eq, mp4);
     DWORD wr = WaitForSingleObject(g_init_event, 5000);
     CloseHandle(g_init_event);
     g_init_event = nullptr;

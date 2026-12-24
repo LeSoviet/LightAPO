@@ -41,6 +41,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 - `src/gui/mixer_window.cpp/.h` - mixer window: one strip per app (volume, pan, mute, solo) and a master strip with the limiter controls.
 - `src/gui/mixer_sessions.cpp/.h` - Windows audio session backend on the default output. Solo mutes other apps and Windows remembers that mute, so apps muted by solo are saved in `HKCU\Software\LightAPO\MixerSoloMuted` before muting and restored on exit, or on the next start after a crash. Keep that order.
 - `src/gui/mixer_logic.h` - pan, fader and solo rules without Windows calls; covered by `test_engine`.
+- `src/gui/recorder_setup_window.cpp/.h` - Recorder setup window opened by the Recorder `Setup` button (source triple segmented switch, application audio selector, auto-level switch, Apply EQ switch, MP3/MP4 output format); embedded child of main when `EmbeddedWindows` is on.
 - `src/gui/audio_recorder.cpp/.h` - WASAPI microphone capture, flat pre-EQ tap for stereo mix, loopback fallback, resampling, mixing, pause/resume, auto-level/limiter and MP3 encoding.
 - `src/gui/rtk_audio.cpp/.h` - Realtek COM/Core Audio backend (popup toggle, mic controls, jack retasking, recording mode).
 - `src/setup/setup.cpp` - self-contained setup executable: embeds payload as RCDATA, extracts to temp, runs `install.ps1`, installs `Uninstall.exe` and uninstall registry entry, self-elevates via `ShellExecuteEx`.
@@ -50,8 +51,8 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 
 ## Recorder Invariants
 
-- Stereo recording must remain **flat**: use the APO pre-EQ ring buffer (`flat.bin`) when active; fall back to WASAPI loopback only if the tap is unavailable. A tap that does not advance may just mean silence: switch only while the loopback is audible and the tap is still, and return when the tap advances (`src/gui/flat_fallback.h`). Never record post-EQ output for stereo mix.
-- MP3 output: 44.1 kHz stereo, 128 kbps via Media Foundation SinkWriter, saved to `Music\LightAPO Recordings`.
+- Stereo recording is **flat** by default: use the APO pre-EQ ring buffer (`flat.bin`) when active; fall back to WASAPI loopback only if the tap is unavailable. A tap that does not advance may just mean silence: switch only while the loopback is audible and the tap is still, and return when the tap advances (`src/gui/flat_fallback.h`). Only when the user enables `Apply EQ` record the default output loopback post-EQ through the event-driven loopback capture.
+- Output: MP3 default or MP4 (`Output: MP3/MP4` toggle left of Record, registry `RecorderMp4`), saved to `Music\LightAPO Recordings`. MP3: 44.1 kHz stereo 128 kbps via Media Foundation SinkWriter. MP4: AAC 44.1 kHz stereo 128 kbps + H.264 320x180 black 5 fps video track (for X/Twitter compatibility). `Apply EQ` records stereo mix from the default output loopback post-EQ; off keeps the flat tap.
 - Pause must freeze the timer and discard captured audio while paused; Resume continues in the same file.
 - Auto-level only applies when source is Microphone + Stereo mix. Moving a manual Mic/Stereo slider turns auto-level off and applies manual gains immediately, including while recording.
 - Auto-level keeps stereo as reference and adjusts only the mic with fast attenuation, slow boost and an RMS limiter; do not raise max gain aggressively without re-testing quiet-microphone cases.

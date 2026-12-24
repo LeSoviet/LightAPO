@@ -24,7 +24,7 @@ bool recorder_list_apps(std::vector<RecorderAppInfo>* out);
 void recorder_set_app_target(const std::string& exe, const std::string& name);
 std::string recorder_app_exe();
 std::string recorder_app_name();
-bool recorder_start(int source, bool auto_level, bool stereo_eq = false);
+bool recorder_start(int source, bool auto_level, bool stereo_eq = false, bool mp4 = false);
 void recorder_stop();
 void recorder_set_auto_level(bool enabled);
 void recorder_set_manual_gains(float mic_db, float stereo_db);

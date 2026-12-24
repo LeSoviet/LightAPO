@@ -68,9 +68,11 @@ static void load_recordings_list()
     g_recwin.status.clear();
 
     std::wstring folder = recorder_save_folder_wide();
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW((folder + L"\\*.mp3").c_str(), &fd);
-    if (h != INVALID_HANDLE_VALUE) {
+    for (const wchar_t* pattern : { L"\\*.mp3", L"\\*.mp4" }) {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((folder + pattern).c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE)
+            continue;
         do {
             if (!recording_list_should_add((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0))
                 continue;
@@ -187,7 +189,7 @@ static int recwin_scroll_x()
     return g_recwin.embedded ? kRecEmbScrollX : kRecWinScrollX;
 }
 
-// System file icon for .mp3, loaded once and reused for every row.
+// System file icon for the recordings, loaded once and reused for every row.
 static HICON g_rec_file_icon = nullptr;
 
 static HICON recording_file_icon()
@@ -464,7 +466,7 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                 if (copy_file_to_clipboard(hwnd, e.path)) {
                     g_recwin.copied = copy_idx;
                     g_recwin.status = "Copied: " + e.name +
-                                      "  -  press Ctrl+V in Discord or WhatsApp";
+                                      "  -  press Ctrl+V to paste";
                 } else {
                     g_recwin.status = "Could not copy the recording to the clipboard";
                 }

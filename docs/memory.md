@@ -2,6 +2,32 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-23 - v1.2.32 release
+
+- Released `v1.2.32` from `main`: event-driven 50 ms WASAPI loopback capture (Apply EQ crackle fix); MP3/MP4 output (MP4 = AAC + H.264 black frame for X/Twitter) and Recorder setup window replacing Source popup (source triple switch, Application audio selector, auto-level default off, Apply EQ, output format; embedded with `Open windows inside the main window`, Settings row styling, source mapping fixed); dropdown toggle fix (no reopen on dismiss click); main Recorder centered Record/timer/Pause; Setup label without ellipsis; README Features rewritten for current app.
+- Verified: `release-local.ps1` build + `test_engine` exit 0, `test_com` exit 0, installed hashes match build, installed title/uninstall v1.2.32, release workflow publishes assets.
+
+## 2026-12-23 - README feature refresh
+
+- Rewrote `README.md` Features to match the current app in user-facing terms: scoped presets + snapshots + Save/Discard behavior, auto clip vs manual preamp, mixer preset state + limiter, Recorder setup window (Source triple switch, Application audio, Auto-level default off, Apply EQ, MP3/MP4 output), Recent recordings, Settings page (Preset contents scope, merged Updates & diagnostics, embedded windows) and tray. Kept Download/Compatibility/Building sections unchanged.
+
+## 2026-12-23 - Recorder setup window
+
+- Replaced the Recorder `Source` popup with a `Setup` button that opens `Recorder setup` (`src/gui/recorder_setup_window.cpp/.h`, title distinct from app Settings): source triple segmented switch (`Stereo mix | Microphone | Stereo mix + Microphone`), anchored Application audio selector, Auto-level switch, Apply EQ switch and MP3/MP4 Output format segmented selector; footer shows status/hint; controls disabled while recording; popup menu anchored under the app selector. Source mapping fixed to actual `RECORDER_SOURCE_*` values so Microphone-only works.
+- Dropdown toggle behavior fixed app-wide: `show_anchored_popup_menu` and Recorder setup app menu ignore reopening within 250 ms after a menu closes, so clicking the trigger again (or the dismiss click) closes the menu instead of reopening; setup app menu opens on mouse-up like other controls.
+- Window is top-level centered on main by default (560x476) and an embedded child (960x824 full-width layout) when Settings `EmbeddedWindows` is on; added to `embedded_child_hwnd()` so main suppresses paint/input while open and repaints on close; theme changes invalidate it.
+- Styling copies the Settings page: Source block like Preset contents (small label, body, hint + triple segmented switch with 30/30/40 segment widths so `Stereo mix + Microphone` has air; side-by-side when embedded, stacked full-width in the 560 window), then 50 px rows in one card (x28..win-28, label x44 +7 body, desc +27 small secondary, separators x44..win-40), switches at win-80, selector for Application audio, MP3/MP4 segmented control right-aligned on the Output format row; no oversized controls.
+- Main Recorder card restored roomy layout (text width 220, Record/timer/Pause centered in the 928 px card: 272..402 / 410..550 / 558..688 so the timer center is the card center x=480, same row center y=650; sliders/meters back to original spacing) with `Recordings` / `Setup` on the right; `Apply EQ`/`Output` moved into the window.
+- Files: `src/gui/recorder_setup_window.*`, `src/gui/eq_gui.cpp`, `scripts/build.bat`, `AGENTS.md`, `skills/lightapo-ui/SKILL.md`.
+- Verified: BUILD_OK, test_engine/test_com exit 0, PrintWindow captures of embedded Recorder setup (full width, 960x824) and main after embedded Close; not yet reinstalled locally (UI-only change; build exe opened).
+
+## 2026-12-23 - recorder MP4 output option
+
+- Recorder: `Apply EQ` and new `Output: MP3/MP4` button stacked left of Record (Apply EQ top, Output below; both disabled while recording, `RecorderMp4` registry default off, MP4 accent when on). MP3 remains default. Recorder text column widened to 200 px and Apply EQ/Output/Record/timer/Pause shifted right 60 px so the saved filename is not cramped.
+- MP4 path in `audio_recorder.cpp`: Media Foundation MPEG4 SinkWriter with AAC 44.1 kHz stereo 128 kbps + H.264 320x180 RGB32 black frames at 5 fps (video written on timeline from audio frames, tail < 0.2 s) so X/Twitter accepts the file; same PCM audio path and recording loop as MP3. Verified via standalone recorder harness: MP4 has h264+aac tracks, 27 KB for 1.4 s; MP3 still 128 kbps 44.1 stereo.
+- Recordings window lists `*.mp3` and `*.mp4`; MCI `mpegvideo` opens/plays MP4; copy status generic. README/AGENTS updated.
+- Not committed/released; installed build still v1.2.31 without this change until next install.
+
 ## 2026-12-23 - idempotent release workflow
 
 - `.github/workflows/release.yml`: publish step now checks `gh release list`; if the tag release already exists it runs `gh release upload ... --clobber`, otherwise `gh release create ... --title ... --generate-notes`. Fixes workflow failure when a release was created locally before the tag-triggered workflow ran (v1.2.30/v1.2.31). Release skill updated: tag push triggers the workflow; workflow assets replace local ones idempotently.
