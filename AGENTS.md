@@ -56,7 +56,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 - Pause must freeze the timer and discard captured audio while paused; Resume continues in the same file.
 - Auto-level only applies when source is Microphone + Stereo mix. Moving a manual Mic/Stereo slider turns auto-level off and applies manual gains immediately, including while recording.
 - Auto-level keeps stereo as reference and adjusts only the mic with fast attenuation, slow boost and an RMS limiter; do not raise max gain aggressively without re-testing quiet-microphone cases.
-- Recent recordings: per-row **Copy** then **Play/Stop**; Copy uses `CF_HDROP` with copy drop effect so `Ctrl+V` works in Explorer/Discord/WhatsApp. Playback uses MCI (`winmm.lib`), one file at a time.
+- Recent recordings: per-row **Copy** then **Play/Stop**; Copy uses `CF_HDROP` with copy drop effect so `Ctrl+V` works in Explorer/Discord/WhatsApp. Playback uses Media Foundation `IMFSourceReader` audio decoding into `waveOut` (`src/gui/recording_player.*`), one file at a time; never use MCI `mpegvideo`, which creates a visible video window for MP4.
 
 ## UI Rules
 

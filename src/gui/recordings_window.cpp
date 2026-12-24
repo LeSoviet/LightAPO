@@ -1,5 +1,4 @@
 #include <windows.h>
-#include <mmsystem.h>
 #include <shellapi.h>
 #include <shlobj.h>
 
@@ -11,6 +10,7 @@
 #include <vector>
 
 #include "audio_recorder.h"
+#include "recording_player.h"
 #include "recordings_window.h"
 #include "recordings_window_logic.h"
 
@@ -149,8 +149,7 @@ bool copy_file_to_clipboard(HWND owner, const std::wstring& path)
 static void stop_recording_playback()
 {
     if (g_rec_playing) {
-        mciSendStringW(L"stop recplay", nullptr, 0, nullptr);
-        mciSendStringW(L"close recplay", nullptr, 0, nullptr);
+        recording_player_stop();
         g_rec_playing = false;
         g_rec_playing_path.clear();
     }
@@ -159,16 +158,8 @@ static void stop_recording_playback()
 static bool start_recording_playback(const std::wstring& path)
 {
     stop_recording_playback();
-    std::wstring open = L"open \"" + path + L"\" type mpegvideo alias recplay";
-    if (mciSendStringW(open.c_str(), nullptr, 0, nullptr) != 0) {
-        std::wstring fallback = L"open \"" + path + L"\" alias recplay";
-        if (mciSendStringW(fallback.c_str(), nullptr, 0, nullptr) != 0)
-            return false;
-    }
-    if (mciSendStringW(L"play recplay", nullptr, 0, nullptr) != 0) {
-        mciSendStringW(L"close recplay", nullptr, 0, nullptr);
+    if (!recording_player_start(path))
         return false;
-    }
     g_rec_playing = true;
     g_rec_playing_path = path;
     return true;
@@ -485,10 +476,8 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         return 0;
     case WM_TIMER:
         if (wp == 1 && g_rec_playing) {
-            wchar_t mode[32] = {};
-            if (mciSendStringW(L"status recplay mode", mode, 32, nullptr) != 0 ||
-                _wcsicmp(mode, L"playing") != 0) {
-                mciSendStringW(L"close recplay", nullptr, 0, nullptr);
+            if (!recording_player_is_playing()) {
+                recording_player_stop();
                 g_rec_playing = false;
                 g_rec_playing_path.clear();
                 g_recwin.status = "Playback finished";
