@@ -2,6 +2,11 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-23 - v1.2.33 release
+
+- Released `v1.2.33` from `main`: recordings play through Media Foundation + waveOut without any video window (replaces MCI `mpegvideo`), and unsaved working state (`working.txt`) is restored on startup while staying marked unsaved against the active preset.
+- Verified: `release-local.ps1` BUILD_OK + test_engine exit 0, test_com exit 0, installed hash matches build, title/uninstall 1.2.33. Release assets published by the Release workflow on tag push.
+
 ## 2026-12-23 - unsaved working state survives restart
 
 - Startup (`src/gui/eq_gui.cpp`) always replaced the live config with the active preset file, losing unsaved edits on close/reopen. Added `%ProgramData%\LightAPO\working.txt` (`lighteq_working_path()` in `src/common/config_format.*`), written atomically by `save_working_state()` on every config/working change (EQ/limiter/bypass/mixer/auto clip/startup): full live state including manual preamp, auto clip and mixer section (even while bypassed). Mixer edits now schedule a save regardless of preset scope; external config reload and auto clip toggle also persist.
