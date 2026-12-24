@@ -2,6 +2,11 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-24 - local install flow check
+
+- Verified the full local install flow (setup -> shortcuts on Desktop and Start menu, HKLM Uninstall entry 1.2.34, endpoints configured, presets in ProgramData kept, installed LightAPO.exe hash matches build, app relaunched).
+- Note: invoking `release-local.ps1` elevated with a relative `-File` path silently does nothing (elevated process starts in System32); pass an absolute path.
+
 ## 2026-12-24 - v1.2.34 release
 
 - Released `v1.2.34` from `main`: Mixer app list uses a vertical scrollbar on the right with 12 px gutter; rows narrowed to keep alignment.
