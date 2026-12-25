@@ -53,8 +53,8 @@ description: Work safely on LightAPO's APO DSP, Win32 GUI, recorder pipeline, Re
 ### Installer / portable paths
 
 - `src/common/config_format.cpp` resolves `%ProgramData%\LightAPO` with legacy fallback; never hardcode `C:\...`.
-- `src/setup/setup.cpp` resolves Program Files/ProgramData from environment; setup embeds all public profiles + default config; version comes from `app_version.h`.
-- `scripts/install.ps1` migrates legacy data, sets ACLs, registers APO and endpoints; it is embedded in the setup executable via `setup.rc`.
+- `src/setup/setup.cpp` uses the custom themed installer UI (LightCleaner style, `ui_text.cpp`, `setup.manifest`). It resolves Program Files/ProgramData from environment; embeds all public profiles + default config; version comes from `app_version.h`. UI runs asInvoker; Install/Uninstall elevates with `--auto-install`/`--auto-uninstall` so the elevated process runs automatically and shows Done directly (never require a second click). Audio detection reads active `MMDevices\Audio\Render` endpoints (DeviceState=1) and friendly name/driver from Properties; the AUDIO OUTPUT card right-aligns the `OK`/`No output` status on the driver/hint line. Step 2 selects injection target; `--quiet`, `--remove-data`, `--extract`, `--wait-pid` remain supported. The app is launched unelevated only when the user clicks Finish on a successful Done page (closing Done with X does not launch; `--quiet`/unattended never launches).
+- `scripts/install.ps1` accepts `-Target all|selected`, `-TargetEndpoint <GUID>`, `-NoDesktop`, `-NoStartMenu`; migrates legacy data, sets ACLs, registers APO and endpoints, restores/detaches non-target LightAPO endpoints in selected mode, validates GUIDs, persists target in `HKLM\SOFTWARE\LightAPO\InjectionTarget[Guid]`, and is embedded via `setup.rc`. Uninstall removes that key.
 - When editing `install.ps1`/`uninstall.ps1`, rebuild because setup embeds the updated scripts.
 
 ## Verification Checklist

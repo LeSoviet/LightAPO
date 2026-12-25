@@ -69,22 +69,23 @@ Native Windows audio toolkit for sound control: 31-band graphic EQ, scoped prese
 - Settings page: audio driver info with Microphone/Connectors shortcuts; switches for front-panel popup, MPO, startup, minimize to tray, always on top, start minimized, remember position, automatic update checks and `Open windows inside the main window`; `Preset contents` scope switch; merged `Updates & diagnostics` card with `Check now`/`Update now` and `Copy report`.
 - Presets, Recordings, Mixer and Recorder setup open as separate windows or embedded children inside the main window (`Open windows inside the main window`).
 - Update check uses GitHub Releases at most once a day and opens the release page; diagnostics copies a system report with user paths redacted.
-- Tray icon and menu for EQ, Auto clip, presets, recorder (Record/Stop, Pause/Resume, auto-level, source, recent recordings), limiter, mixer, settings and quit; left-clicking the tray icon shows EQ state and the active preset in a notification.
+- Tray icon with a custom quick panel on left click: header with version/status, EQ On/Bypassed, preset previous/next, TONE sliders (preamp, bass gain, bass frequency), Auto clip, Record/Stop and Pause/Resume, and Discard changes with inline Yes/No confirmation, plus Open LightAPO and Refresh. Double-click opens the full window; right-click opens the tray menu (Show quick panel toggle, Open LightAPO, EQ, Auto clip, presets, recorder, limiter, mixer, settings, quit). Opening the quick panel never opens the main window; with Show quick panel off, left click does nothing.
 
 ## Download
 
-Download `LightAPO-Setup.exe` from [Releases](https://github.com/LightSuite/LightAPO/releases/latest) and run it. UAC is required; LightAPO opens automatically after installation.
+Download `LightAPO-Setup.exe` from [Releases](https://github.com/LightSuite/LightAPO/releases/latest) and run it. The custom Windows 11-style setup shows version/details, **detects active playback devices and their audio driver (OK or warning)**, lets you pick Desktop/Start Menu shortcuts and launch, then opens a second step to choose the **injection target**: **All playback devices** or **Selected output device** (the choice is persisted and preloaded on the next run). UAC is required on Install; the elevated process continues automatically and shows the result page. Clicking **Finish** opens LightAPO when Launch is checked; closing the result page without Finish does not launch it, and silent (`--quiet`) installs never launch the app.
 
-- Installs to `%ProgramFiles%\LightAPO` with desktop and Start menu shortcuts and an **Installed apps** entry.
+- Installs to `%ProgramFiles%\LightAPO` with the selected shortcuts and an **Installed apps** entry; the uninstaller uses the same custom UI with a remove-data confirmation.
 - Data is stored in `%ProgramData%\LightAPO`; legacy `%ProgramData%\LightEQ` is migrated automatically.
+- Headless automation is preserved: `LightAPO-Setup.exe --quiet`, `Uninstall.exe --uninstall --quiet [--remove-data]`, `--extract <dir>`.
 - The manual package `LightAPO-v*-win64.zip` contains the setup, binaries, scripts, resources, screenshots and source.
 
 ## Installation
 
 | Action | How |
 | --- | --- |
-| Install or upgrade | Run `LightAPO-Setup.exe` |
-| Manual install (elevated) | `.\scripts\install.ps1` |
+| Install or upgrade | Run `LightAPO-Setup.exe` and pick the injection target in step 2 |
+| Manual install (elevated) | `.\scripts\install.ps1 [-Target all\|selected -TargetEndpoint "<GUID>"] [-NoDesktop] [-NoStartMenu]` |
 | Uninstall | Settings > Apps, or `.\scripts\uninstall.ps1`. It asks whether to keep presets and settings (`-RemoveData` deletes them) |
 
 ## Compatibility and limitations
@@ -95,7 +96,7 @@ Download `LightAPO-Setup.exe` from [Releases](https://github.com/LightSuite/Ligh
 | Windows N/KN | Install the Media Feature Pack for Media Foundation MP3/MP4 recording |
 | Audio path | Shared-mode only; exclusive-mode and ASIO streams bypass the APO (Microsoft-documented behavior) |
 | Recorder | WASAPI loopback is shared-mode only and cannot capture DRM-protected content |
-| New audio endpoints | Headsets, USB, Bluetooth or HDMI/DisplayPort outputs connected after installation need Setup re-run (or manual repair) to attach the APO |
+| New audio endpoints | With **All playback devices**, headsets, USB, Bluetooth or HDMI/DisplayPort outputs connected after installation need Setup re-run (or manual repair) to attach the APO; with **Selected output device** only the chosen endpoint is configured and other LightAPO-managed endpoints are detached |
 | Realtek pages | Microphone and Connectors require a compatible Realtek driver and are unavailable on other audio hardware |
 | Permissions | Administrator rights are required for install, uninstall and the MPO toggle (reboot required); the app itself runs without elevation |
 
