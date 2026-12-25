@@ -14,6 +14,7 @@
 #include "preset_utils.h"
 #include "presets_logic.h"
 #include "presets_window.h"
+#include "ui_text.h"
 
 static const PresetsHost* g_host = nullptr;
 static std::vector<char> g_profile_user_flags;
@@ -912,10 +913,16 @@ static LRESULT CALLBACK presets_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             SetViewportOrgEx(mem, g_host->px((float)kPresetEmbedOffX),
                              g_host->px((float)kPresetEmbedOffY), nullptr);
         }
+        IntersectClipRect(mem, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right,
+                          ps.rcPaint.bottom);
+        ui_text_set_clip(&ps.rcPaint);
         paint_presets_window(mem);
+        ui_text_set_clip(nullptr);
         if (g_presets.embedded)
             SetViewportOrgEx(mem, 0, 0, nullptr);
-        BitBlt(hdc, 0, 0, client.right, client.bottom, mem, 0, 0, SRCCOPY);
+        BitBlt(hdc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right - ps.rcPaint.left,
+               ps.rcPaint.bottom - ps.rcPaint.top, mem, ps.rcPaint.left, ps.rcPaint.top,
+               SRCCOPY);
         SelectObject(mem, old);
         DeleteObject(bmp);
         DeleteDC(mem);

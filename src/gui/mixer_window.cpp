@@ -135,6 +135,9 @@ struct MixerWindow {
     bool stale = true;
     HBITMAP background = nullptr;
     SIZE background_size = {};
+    HDC mem_dc = nullptr; // cached paint surface (was created per paint)
+    HBITMAP mem_bmp = nullptr;
+    SIZE mem_size = {};
     std::vector<int> shown; // what the last frame of the level meters shows
 };
 
@@ -419,6 +422,32 @@ static void draw_hq_icon(HDC dc, HICON icon, float x, float y, float size)
 {
     if (!icon)
         return;
+    // Cache decoded pixels per HICON: background repaints (hover/drag/1 s
+    // refresh) previously re-ran GetIconInfo+GetDIBits+alpha scan+Bitmap
+    // construction for every visible row on every repaint.
+    struct IconCacheEntry {
+        Gdiplus::Bitmap* bitmap = nullptr; // owns pixels below
+        std::vector<BYTE> pixels;
+        bool no_alpha = false;
+        bool tried = false;
+    };
+    static std::map<HICON, IconCacheEntry> icon_cache;
+    auto cached_it = icon_cache.find(icon);
+    if (cached_it != icon_cache.end() && cached_it->second.tried) {
+        if (cached_it->second.no_alpha) {
+            DrawIconEx(dc, px(x), py(y), icon, spx(size), spx(size), 0, nullptr, DI_NORMAL);
+            return;
+        }
+        if (cached_it->second.bitmap) {
+            Gdiplus::Graphics g(dc);
+            setup(g);
+            g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+            g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+            g.SetCompositingMode(Gdiplus::CompositingModeSourceOver);
+            g.DrawImage(cached_it->second.bitmap, x, y, size, size);
+            return;
+        }
+    }
     ICONINFO ii = {};
     if (!GetIconInfo(icon, &ii) || !ii.hbmColor) {
         if (ii.hbmColor) DeleteObject(ii.hbmColor);
@@ -454,19 +483,31 @@ static void draw_hq_icon(HDC dc, HICON icon, float x, float y, float size)
         if (pixels[i] != 0) { has_alpha = true; break; }
     }
     if (!has_alpha) {
+        IconCacheEntry entry;
+        entry.tried = true;
+        entry.no_alpha = true;
+        icon_cache.emplace(icon, std::move(entry));
         DrawIconEx(dc, px(x), py(y), icon, spx(size), spx(size), 0, nullptr, DI_NORMAL);
         return;
     }
 
-    Gdiplus::Bitmap bmp(w, h, w * 4, PixelFormat32bppARGB, pixels.data());
-    if (bmp.GetLastStatus() != Gdiplus::Ok)
+    IconCacheEntry entry;
+    entry.tried = true;
+    entry.pixels = std::move(pixels);
+    entry.bitmap = new Gdiplus::Bitmap(w, h, w * 4, PixelFormat32bppARGB, entry.pixels.data());
+    if (entry.bitmap->GetLastStatus() != Gdiplus::Ok) {
+        delete entry.bitmap;
+        icon_cache.emplace(icon, std::move(entry));
         return;
+    }
+    Gdiplus::Bitmap* bmp = entry.bitmap;
+    icon_cache.emplace(icon, std::move(entry));
     Gdiplus::Graphics g(dc);
     setup(g);
     g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
     g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
     g.SetCompositingMode(Gdiplus::CompositingModeSourceOver);
-    g.DrawImage(&bmp, x, y, size, size);
+    g.DrawImage(bmp, x, y, size, size);
 }
 
 // Horizontal slider matching the main window's top sliders.
@@ -797,7 +838,25 @@ static void paint_levels(HDC dc)
     text(dc, g_win.out_db_text, kMasterCardX + 24, kBottomY + 36,
          220, 40, DT_LEFT, g_win.title_font, t.text);
     float volume = 0.0f;
-    if (sessions().master_volume(&volume)) {
+    {
+        // Cache the COM master-volume read (250 ms TTL): paint_levels runs
+        // on every level tick and this was a COM call per paint.
+        static float cached_volume = 0.0f;
+        static ULONGLONG cached_tick = 0;
+        static bool cached_ok = false;
+        const ULONGLONG now = GetTickCount64();
+        if (!cached_ok || now - cached_tick >= 250) {
+            float fresh = 0.0f;
+            if (sessions().master_volume(&fresh)) {
+                cached_volume = fresh;
+                cached_ok = true;
+                cached_tick = now;
+            }
+        }
+        if (cached_ok)
+            volume = cached_volume;
+    }
+    if (volume > 0.0f || sessions().master_volume(&volume)) {
         text(dc, std::to_wstring((int)std::lround(volume * 100.0f)) + L"%",
              kMasterCardX + 160, kBottomY + 86, 80, 22, DT_RIGHT, g_win.font, t.text);
         hslider(dc, kMasterSliderL, kMasterSliderY, kMasterSliderW, volume_to_fader(volume),
@@ -838,7 +897,7 @@ static void delete_background()
     g_win.stale = true;
 }
 
-static void paint(HDC hdc, const RECT& client)
+static void paint(HDC hdc, const RECT& client, const RECT* clip = nullptr)
 {
     const int w = client.right, h = client.bottom;
     if (w <= 0 || h <= 0)
@@ -849,21 +908,41 @@ static void paint(HDC hdc, const RECT& client)
         g_win.background = CreateCompatibleBitmap(hdc, w, h);
         g_win.background_size = { w, h };
     }
-    HDC back = CreateCompatibleDC(hdc), mem = CreateCompatibleDC(hdc);
-    HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
-    HGDIOBJ old_back = SelectObject(back, g_win.background), old_mem = SelectObject(mem, bmp);
+    if (!g_win.mem_dc || g_win.mem_size.cx != w || g_win.mem_size.cy != h) {
+        if (g_win.mem_dc) {
+            DeleteDC(g_win.mem_dc);
+            g_win.mem_dc = nullptr;
+        }
+        if (g_win.mem_bmp) {
+            DeleteObject(g_win.mem_bmp);
+            g_win.mem_bmp = nullptr;
+        }
+        g_win.mem_dc = CreateCompatibleDC(hdc);
+        g_win.mem_bmp = CreateCompatibleBitmap(hdc, w, h);
+        SelectObject(g_win.mem_dc, g_win.mem_bmp);
+        g_win.mem_size = { w, h };
+    }
+    HDC back = CreateCompatibleDC(hdc);
+    HDC mem = g_win.mem_dc;
+    HGDIOBJ old_back = SelectObject(back, g_win.background);
     if (g_win.stale) {
         paint_background(back, client);
         g_win.stale = false;
     }
     BitBlt(mem, 0, 0, w, h, back, 0, 0, SRCCOPY);
+    const int saved_dc = clip ? SaveDC(mem) : 0;
+    if (clip)
+        IntersectClipRect(mem, clip->left, clip->top, clip->right, clip->bottom);
     paint_levels(mem);
-    BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+    if (saved_dc)
+        RestoreDC(mem, saved_dc);
+    if (clip)
+        BitBlt(hdc, clip->left, clip->top, clip->right - clip->left, clip->bottom - clip->top,
+               mem, clip->left, clip->top, SRCCOPY);
+    else
+        BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
     SelectObject(back, old_back);
-    SelectObject(mem, old_mem);
-    DeleteObject(bmp);
     DeleteDC(back);
-    DeleteDC(mem);
 }
 
 // ---- Input ------------------------------------------------------------------
@@ -1240,19 +1319,27 @@ static LRESULT CALLBACK mixer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         HDC hdc = BeginPaint(hwnd, &ps);
         RECT client;
         GetClientRect(hwnd, &client);
-        paint(hdc, client);
+        ui_text_set_clip(&ps.rcPaint);
+        paint(hdc, client, &ps.rcPaint);
+        ui_text_set_clip(nullptr);
         EndPaint(hwnd, &ps);
         return 0;
     }
     case WM_TIMER:
         if (wp == kTimerLevels && !IsIconic(hwnd)) {
-            sessions().update_levels();
+            // NOTE: no per-session level polling here: level_l/level_r were
+            // write-only (computed at 33 ms, never read), so the whole
+            // tracks x sessions COM metering loop was dead work.
             read_output_levels();
             if (g_win.limiter_dirty && g_win.drag.control == kNone)
                 save_limiter();
             load_limiter();
-            if (levels_changed())
-                InvalidateRect(hwnd, nullptr, FALSE);
+            if (levels_changed()) {
+                // Only the master meter/GR area changes with levels.
+                RECT lr{ px((float)kMasterCardX), px((float)(kBottomY + 28)), px(832.0f),
+                         px((float)(kBottomY + 224)) };
+                InvalidateRect(hwnd, &lr, FALSE);
+            }
         } else if (wp == kTimerRefresh) {
             if (g_win.limiter_dirty)
                 save_limiter(); // also apply changes during a long drag
@@ -1331,6 +1418,14 @@ static LRESULT CALLBACK mixer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 DestroyIcon(i.second);
         g_win.icons.clear();
         delete_fonts();
+        if (g_win.mem_dc) {
+            DeleteDC(g_win.mem_dc);
+            g_win.mem_dc = nullptr;
+        }
+        if (g_win.mem_bmp) {
+            DeleteObject(g_win.mem_bmp);
+            g_win.mem_bmp = nullptr;
+        }
         delete_background();
         g_win.shown.clear();
         g_win.hwnd = nullptr;

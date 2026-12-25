@@ -2,6 +2,12 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-25 - LightLink bus in the GUI
+
+- Vendored `LightSuite` `lightlink.h`/`lightlink.c` (unchanged) as `src/gui/lightlink.h`/`lightlink.cpp` and added the cpp to the GUI exe target in `scripts/build.bat` only (APO DLL/setup/tests untouched).
+- `src/gui/eq_gui.cpp`: `lightlink_init("apo")` early in `WinMain` after `rtk_audio_init` (silent on failure), new `TIMER_LINK` (300 ms) publishes `enabled/preset/dirty/limiter/auto_clip/recording/recording_paused/recording_seconds` and polls `cmd\apo\*.cmd`; publishes after user actions (`refresh_dirty`, EQ, limiter, auto clip, record, pause) and after each command. Handlers reuse quick panel/tray actions: `preset_next/prev` -> `quick_cycle_profile`, `toggle_eq`, `toggle_limiter` -> `tray_set_limiter_enabled`, `toggle_auto_clip`, `record_toggle` (no modal prompts via `show_prompts=false` on `toggle_recording`/`finish_recording_ui`), `record_pause_toggle`; ignored until main window exists, while a modal prompt disables it, or unknown.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine.exe` and `test_com.exe` exit 0. UI-only run of `build\LightAPO.exe`; state file created with expected fields; temp harness sent `preset_next`/`preset_prev`, `toggle_eq` x2, `toggle_limiter` x2, `toggle_auto_clip` x2, `record_pause_toggle` (idle, no effect), unknown command consumed; final state and `config.txt`/`working.txt`/`active_profile.txt` hashes match baseline, cmd dir empty. `record_toggle` not exercised at runtime (no real recording started). Installed copy under Program Files left on previous build; not committed.
+
 ## 2026-12-25 - v1.2.35 release
 
 - Released `v1.2.35` from `main`: tray quick panel with TONE sliders (preamp, bass gain, bass frequency), custom LightCleaner-style setup/uninstaller (audio output check, injection target step 2, UAC auto-continue, Finish-only unelevated launch) and README/agent guide sync.

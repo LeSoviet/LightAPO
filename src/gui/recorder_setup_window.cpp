@@ -8,6 +8,7 @@
 
 #include "audio_recorder.h"
 #include "recorder_setup_window.h"
+#include "ui_text.h"
 
 static const int kWinW = 560;
 static const int kWinH = 436;
@@ -551,8 +552,14 @@ static LRESULT CALLBACK setup_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         HDC mem = CreateCompatibleDC(hdc);
         HBITMAP bmp = CreateCompatibleBitmap(hdc, client.right, client.bottom);
         HGDIOBJ old = SelectObject(mem, bmp);
+        IntersectClipRect(mem, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right,
+                          ps.rcPaint.bottom);
+        ui_text_set_clip(&ps.rcPaint);
         paint_setup_window(mem);
-        BitBlt(hdc, 0, 0, client.right, client.bottom, mem, 0, 0, SRCCOPY);
+        ui_text_set_clip(nullptr);
+        BitBlt(hdc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right - ps.rcPaint.left,
+               ps.rcPaint.bottom - ps.rcPaint.top, mem, ps.rcPaint.left, ps.rcPaint.top,
+               SRCCOPY);
         SelectObject(mem, old);
         DeleteObject(bmp);
         DeleteDC(mem);

@@ -38,6 +38,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "recordings_window.h"
 #include "recorder_setup_window.h"
 #include "ui_text.h"
+#include "lightlink.h"
 
 #ifdef _MSC_VER
 #pragma comment(lib, "gdiplus.lib")
@@ -55,6 +56,7 @@ enum {
     TIMER_UPDATE_START = 5,
     TIMER_UPDATE_POLL = 6,
     TIMER_CONFIG_WATCH = 7,
+    TIMER_LINK = 8,
     WM_UPDATE_RESULT = WM_APP + 11,
     WM_SHOW_EXISTING = WM_APP + 12,
     PROFILE_ID_SAVE = 9001,
@@ -444,6 +446,7 @@ static UINT g_msg_taskbar_created = 0;
 static DWORD g_last_tray_dblclick = 0;
 static POINT g_tray_click_pt = {};
 static bool g_really_quit = false;
+static bool g_lightlink_ready = false;
 
 // Min/max limits live in config_format.h, shared with the audio engine.
 static const double kPreampStep = 0.25;
@@ -751,6 +754,7 @@ static bool write_engine_config();
 static bool save_working_state();
 static void open_mixer(HWND hwnd);
 static RecordingsHost recordings_host();
+static void lightlink_publish_state();
 static void maybe_auto_update_check(HWND hwnd);
 static void log_line(const char* fmt, ...);
 static std::string wide_to_utf8(const std::wstring& w);
@@ -1179,6 +1183,7 @@ static void refresh_dirty(HWND hwnd)
     g_unsaved = dirty;
     if (hwnd)
         InvalidateRect(hwnd, nullptr, FALSE);
+    lightlink_publish_state();
 }
 
 static void merge_baseline_mixer(const PresetMixerState* loaded_mixer)
@@ -2423,7 +2428,8 @@ static DiagnosticsSnapshot collect_diagnostics_snapshot()
     return s;
 }
 
-static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify)
+static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify,
+                                bool show_prompts = true)
 {
     set_status("Saving recording...");
     InvalidateRect(hwnd, nullptr, FALSE);
@@ -2435,7 +2441,8 @@ static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify)
     const std::string err = recorder_last_error();
     if (!err.empty()) {
         log_line("recording save failed: %s", err.c_str());
-        prompt_alert(hwnd, "Recorder", err.c_str());
+        if (show_prompts)
+            prompt_alert(hwnd, "Recorder", err.c_str());
         set_status("Could not save the recording");
         return;
     }
@@ -2465,10 +2472,10 @@ static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify)
     update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
 }
 
-static void toggle_recording(HWND hwnd)
+static void toggle_recording(HWND hwnd, bool show_prompts = true)
 {
     if (recorder_is_recording()) {
-        finish_recording_ui(hwnd, true, true);
+        finish_recording_ui(hwnd, true, true, show_prompts);
     } else {
         g_rec_meter_l = 0.0f;
         g_rec_meter_r = 0.0f;
@@ -2477,8 +2484,9 @@ static void toggle_recording(HWND hwnd)
             const std::string err = recorder_last_error();
             log_line("recorder start failed: %s",
                      err.empty() ? "unknown error" : err.c_str());
-            prompt_alert(hwnd, "Recorder",
-                         err.empty() ? "Could not start recording." : err.c_str());
+            if (show_prompts)
+                prompt_alert(hwnd, "Recorder",
+                             err.empty() ? "Could not start recording." : err.c_str());
             set_status("Could not start recording");
         } else {
             g_rec_ui_active = true;
@@ -2487,6 +2495,7 @@ static void toggle_recording(HWND hwnd)
     }
     update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
     InvalidateRect(hwnd, nullptr, FALSE);
+    lightlink_publish_state();
 }
 
 static void toggle_recorder_stereo_eq(HWND hwnd)
@@ -2555,6 +2564,7 @@ static void toggle_recording_pause(HWND hwnd)
         set_status("Recording paused");
     }
     InvalidateRect(hwnd, nullptr, FALSE);
+    lightlink_publish_state();
 }
 
 static void update_rec_slider_from_x(HWND hwnd, int x, int which)
@@ -2750,6 +2760,7 @@ static void toggle_eq(HWND hwnd)
     }
     update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
     InvalidateRect(hwnd, nullptr, FALSE);
+    lightlink_publish_state();
 }
 
 static void toggle_clip_guard(HWND hwnd)
@@ -2770,6 +2781,7 @@ static void toggle_clip_guard(HWND hwnd)
     save_working_state();
     set_status(g_clip_guard ? "Auto clip enabled" : "Auto clip disabled");
     InvalidateRect(hwnd, nullptr, FALSE);
+    lightlink_publish_state();
 }
 
 static void apply_auto_clip(bool enabled)
@@ -2806,6 +2818,7 @@ static void tray_set_limiter_enabled(HWND hwnd, bool enabled)
     set_status(ok ? (g_cfg.limiter_enabled ? "Output limiter enabled" : "Output limiter disabled")
                   : "Could not write config.txt");
     InvalidateRect(hwnd, nullptr, FALSE);
+    lightlink_publish_state();
 }
 
 static void tray_set_limiter_ceiling(HWND hwnd, double ceiling)
@@ -3076,9 +3089,15 @@ static void invalidate_meter(HWND hwnd)
 
 static void update_from_mouse(HWND hwnd, int x, int y)
 {
+    // Bail out when the snapped value did not change: high-rate mice emit
+    // many moves inside one snap step, and each used to full-invalidate,
+    // re-arm the save timer and refresh dirty config.
     if (g_drag_kind == DRAG_PREAMP) {
         double t = clamp_d((double)(x - kTrackX) / (double)kTrackW, 0.0, 1.0);
-        g_cfg.preamp_db = snap_d(kPreampMin + t * (kPreampMax - kPreampMin), kPreampStep);
+        const double value = snap_d(kPreampMin + t * (kPreampMax - kPreampMin), kPreampStep);
+        if (value == g_cfg.preamp_db)
+            return;
+        g_cfg.preamp_db = value;
         g_manual_preamp_db = g_cfg.preamp_db;
         char buf[96];
         snprintf(buf, sizeof(buf), "Preamp: %.2f dB", g_cfg.preamp_db);
@@ -3087,7 +3106,11 @@ static void update_from_mouse(HWND hwnd, int x, int y)
         schedule_save(hwnd);
     } else if (g_drag_kind == DRAG_BASS_GAIN) {
         double t = clamp_d((double)(x - kTrackX) / (double)kTrackW, 0.0, 1.0);
-        g_cfg.lowshelf_gain_db = snap_d(kBassGainMin + t * (kBassGainMax - kBassGainMin), kBassGainStep);
+        const double value =
+            snap_d(kBassGainMin + t * (kBassGainMax - kBassGainMin), kBassGainStep);
+        if (value == g_cfg.lowshelf_gain_db)
+            return;
+        g_cfg.lowshelf_gain_db = value;
         char buf[96];
         snprintf(buf, sizeof(buf), "Bass gain: %.2f dB", g_cfg.lowshelf_gain_db);
         set_status(buf);
@@ -3095,7 +3118,11 @@ static void update_from_mouse(HWND hwnd, int x, int y)
         schedule_save(hwnd);
     } else if (g_drag_kind == DRAG_BASS_FREQ) {
         double t = clamp_d((double)(x - kTrackX) / (double)kTrackW, 0.0, 1.0);
-        g_cfg.lowshelf_fc = snap_d(kBassFreqMin + t * (kBassFreqMax - kBassFreqMin), kBassFreqStep);
+        const double value =
+            snap_d(kBassFreqMin + t * (kBassFreqMax - kBassFreqMin), kBassFreqStep);
+        if (value == g_cfg.lowshelf_fc)
+            return;
+        g_cfg.lowshelf_fc = value;
         char buf[96];
         snprintf(buf, sizeof(buf), "Bass freq: %.0f Hz", g_cfg.lowshelf_fc);
         set_status(buf);
@@ -3104,6 +3131,8 @@ static void update_from_mouse(HWND hwnd, int x, int y)
     } else if (g_drag_kind == DRAG_BAND && g_drag_band >= 0 &&
                g_drag_band < (int)g_cfg.bands.size()) {
         double gain = band_gain_for_y(y);
+        if (gain == g_cfg.bands[g_drag_band].gain)
+            return;
         g_cfg.bands[g_drag_band].gain = gain;
         char buf[128];
         snprintf(buf, sizeof(buf), "%.0f Hz: %.1f dB", g_cfg.bands[g_drag_band].freq, gain);
@@ -3135,15 +3164,41 @@ static void rounded_path(Gdiplus::GraphicsPath& path, float x, float y, float w,
     path.CloseFigure();
 }
 
+// One reused Gdiplus::Graphics per (DC, clip, scale) instead of constructing
+// one per rounded rect (~170 per paint). Validated against the DC's current
+// clip box so a recycled DC handle with a different clip never reuses stale
+// state; transform is reset on every reuse.
+static Gdiplus::Graphics* cached_graphics(HDC dc)
+{
+    thread_local Gdiplus::Graphics* g = nullptr;
+    thread_local HDC g_dc = nullptr;
+    thread_local RECT g_clip{};
+    thread_local float g_scale_cached = 0.0f;
+    RECT clip{};
+    const int clip_kind = GetClipBox(dc, &clip);
+    if (g && g_dc == dc && g_scale_cached == g_scale && clip_kind != ERROR &&
+        clip.left == g_clip.left && clip.top == g_clip.top && clip.right == g_clip.right &&
+        clip.bottom == g_clip.bottom) {
+        g->ResetTransform();
+        return g;
+    }
+    delete g;
+    g = new Gdiplus::Graphics(dc);
+    g->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g->SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    g_dc = dc;
+    g_clip = clip;
+    g_scale_cached = g_scale;
+    return g;
+}
+
 // Anti-aliased rounded rectangle in logical coordinates.
 static void fill_round(HDC dc, float l, float t, float r, float b, float radius,
                        COLORREF fill, const COLORREF* border = nullptr)
 {
     if (r <= l || b <= t)
         return;
-    Gdiplus::Graphics g(dc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    Gdiplus::Graphics& g = *cached_graphics(dc);
     g.ScaleTransform(g_scale, g_scale);
 
     Gdiplus::GraphicsPath path;
@@ -5164,6 +5219,60 @@ static void quick_refresh()
     scan_profile_dir();
 }
 
+// LightLink bus: publishes the GUI state and runs hub commands with the same
+// actions as the tray quick panel and main window controls.
+static void lightlink_publish_state()
+{
+    if (!g_lightlink_ready)
+        return;
+    LightLinkState state;
+    lightlink_state_clear(&state);
+    const bool recording = recorder_is_recording();
+    double elapsed = recording ? recorder_elapsed_seconds() : 0.0;
+    if (elapsed < 0.0)
+        elapsed = 0.0;
+    lightlink_state_set(&state, "enabled", g_cfg.enabled ? "1" : "0");
+    lightlink_state_set(&state, "preset", g_profile.c_str());
+    lightlink_state_set(&state, "dirty", g_unsaved ? "1" : "0");
+    lightlink_state_set(&state, "limiter", g_cfg.limiter_enabled ? "1" : "0");
+    lightlink_state_set(&state, "auto_clip", g_clip_guard ? "1" : "0");
+    lightlink_state_set(&state, "recording", recording ? "1" : "0");
+    lightlink_state_set(&state, "recording_paused", (recording && recorder_is_paused()) ? "1" : "0");
+    lightlink_state_set_int(&state, "recording_seconds", (long long)elapsed);
+    lightlink_publish("apo", &state);
+}
+
+static void lightlink_handle_command(const char* cmd, const char* arg, void* user)
+{
+    (void)arg;
+    (void)user;
+    // Ignore commands until the main window exists or while a modal prompt disables it.
+    if (!cmd || !g_main_hwnd || !IsWindow(g_main_hwnd) || !IsWindowEnabled(g_main_hwnd))
+        return;
+    HWND hwnd = g_main_hwnd;
+    if (strcmp(cmd, "preset_next") == 0 || strcmp(cmd, "preset_prev") == 0) {
+        if (g_profiles.size() < 2)
+            return;
+        quick_cycle_profile(strcmp(cmd, "preset_next") == 0 ? 1 : -1);
+    } else if (strcmp(cmd, "toggle_eq") == 0) {
+        toggle_eq(hwnd);
+    } else if (strcmp(cmd, "toggle_limiter") == 0) {
+        tray_set_limiter_enabled(hwnd, !g_cfg.limiter_enabled);
+    } else if (strcmp(cmd, "toggle_auto_clip") == 0) {
+        toggle_clip_guard(hwnd);
+    } else if (strcmp(cmd, "record_toggle") == 0) {
+        if (recorder_is_recording())
+            finish_recording_ui(hwnd, true, true, false);
+        else
+            toggle_recording(hwnd, false);
+    } else if (strcmp(cmd, "record_pause_toggle") == 0) {
+        toggle_recording_pause(hwnd);
+    } else {
+        return;
+    }
+    lightlink_publish_state();
+}
+
 static LRESULT CALLBACK quick_panel_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     QuickPanelState* f = (QuickPanelState*)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
@@ -5595,6 +5704,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetTimer(hwnd, TIMER_UPDATE_START, 4500, nullptr);
         SetTimer(hwnd, TIMER_UPDATE_POLL, 1800000, nullptr);
         SetTimer(hwnd, TIMER_CONFIG_WATCH, 500, nullptr);
+        SetTimer(hwnd, TIMER_LINK, 300, nullptr);
+        lightlink_publish_state();
         if (!RegisterHotKey(hwnd, kRecHotkeyId, kRecHotkeyMods, kRecHotkeyVk))
             log_line("recorder hotkey Ctrl+Alt+R is already in use");
         return 0;
@@ -5682,7 +5793,9 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         HBITMAP bmp = CreateCompatibleBitmap(hdc, client.right, client.bottom);
         HGDIOBJ old = SelectObject(mem, bmp);
         IntersectClipRect(mem, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
+        ui_text_set_clip(&ps.rcPaint);
         paint_all(mem);
+        ui_text_set_clip(nullptr);
         BitBlt(hdc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right - ps.rcPaint.left,
                ps.rcPaint.bottom - ps.rcPaint.top, mem, ps.rcPaint.left, ps.rcPaint.top, SRCCOPY);
         SelectObject(mem, old);
@@ -6490,8 +6603,30 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     InvalidateRect(hwnd, nullptr, FALSE);
                 }
             }
-            if (!embedded_child_hwnd())
-                invalidate_meter(hwnd);
+            if (!embedded_child_hwnd()) {
+                // Gate: repaint the meter only when the quantized display
+                // actually changes (0.1 dB steps, matching the numeric
+                // readout). With silence the smoothed peaks decay to zero
+                // and stay there, so the 30 fps tick stops generating full
+                // paint_all work for an unchanged meter.
+                static int last_ql = INT_MIN;
+                static int last_qr = INT_MIN;
+                static int last_qgr = INT_MIN;
+                auto quant_db = [](float v) {
+                    return v <= 0.0005f
+                               ? -1200
+                               : static_cast<int>(std::lround(200.0 * std::log10(static_cast<double>(v))));
+                };
+                const int ql = quant_db(g_disp_l);
+                const int qr = quant_db(g_disp_r);
+                const int qgr = static_cast<int>(std::lround(g_limiter_gr_db * 10.0f));
+                if (ql != last_ql || qr != last_qr || qgr != last_qgr) {
+                    last_ql = ql;
+                    last_qr = qr;
+                    last_qgr = qgr;
+                    invalidate_meter(hwnd);
+                }
+            }
             return 0;
         }
         if (wp == TIMER_UPDATE_START || wp == TIMER_UPDATE_POLL) {
@@ -6505,6 +6640,13 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             static int mixer_ticks = 0;
             if (++mixer_ticks % 4 == 0)
                 mixer_service();
+            return 0;
+        }
+        if (wp == TIMER_LINK) {
+            if (g_lightlink_ready) {
+                lightlink_poll_commands("apo", lightlink_handle_command, nullptr);
+                lightlink_publish_state();
+            }
             return 0;
         }
         if (wp == TIMER_RECORDER) {
@@ -6543,9 +6685,31 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_rec_num_r = g_rec_meter_r;
             }
             if (g_view == 0 && !embedded_child_hwnd() &&
-                (recording || g_rec_meter_l > 0.0f || g_rec_meter_r > 0.0f))
-                invalidate_logical(hwnd, kCardX, kRecCardY, kCardX + kCardW,
-                                   kRecCardY + kRecCardH + 2);
+                (recording || g_rec_meter_l > 0.0f || g_rec_meter_r > 0.0f)) {
+                // Gate like TIMER_METER: repaint only when the quantized
+                // recorder display (0.1 dB steps, numeric text every 4th
+                // tick, recording second) actually changes.
+                static int last_ql = INT_MIN;
+                static int last_qr = INT_MIN;
+                static int last_qrec_sec = INT_MIN;
+                auto quant_db = [](float v) {
+                    return v <= 0.0005f
+                               ? -1200
+                               : static_cast<int>(std::lround(200.0 * std::log10(static_cast<double>(v))));
+                };
+                const int ql = quant_db(g_rec_meter_l);
+                const int qr = quant_db(g_rec_meter_r);
+                const int qsec = recording ? static_cast<int>(recorder_elapsed_seconds()) : -1;
+                const bool text_updated = g_rec_text_div == 0;
+                if (ql != last_ql || qr != last_qr || qsec != last_qrec_sec ||
+                    (recording && text_updated)) {
+                    last_ql = ql;
+                    last_qr = qr;
+                    last_qrec_sec = qsec;
+                    invalidate_logical(hwnd, kCardX, kRecCardY, kCardX + kCardW,
+                                       kRecCardY + kRecCardH + 2);
+                }
+            }
             return 0;
         }
         return 0;
@@ -6580,6 +6744,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         KillTimer(hwnd, TIMER_UPDATE_START);
         KillTimer(hwnd, TIMER_UPDATE_POLL);
         KillTimer(hwnd, TIMER_CONFIG_WATCH);
+        KillTimer(hwnd, TIMER_LINK);
         close_meter_shared();
         destroy_gdi_objects();
         PostQuitMessage(0);
@@ -6671,6 +6836,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
         return 0;
     load_settings();
     rtk_audio_init();
+    g_lightlink_ready = lightlink_init("apo") != 0;
     load_audio_driver_info();
     refresh_settings_cache();
     if (g_start_minimized)

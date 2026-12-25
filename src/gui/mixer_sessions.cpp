@@ -320,31 +320,6 @@ void MixerSessions::rebuild_tracks()
     }
 }
 
-void MixerSessions::update_levels()
-{
-    for (MixerTrack& t : tracks_) {
-        float l = 0.0f, r = 0.0f;
-        if (t.audible) {
-            for (const Session& s : sessions_) {
-                if (s.key != t.key || !s.meter)
-                    continue;
-                UINT n = 0;
-                float peaks[16] = {};
-                if (FAILED(s.meter->GetMeteringChannelCount(&n)) || n == 0 || n > 16 ||
-                    FAILED(s.meter->GetChannelsPeakValues(n, peaks)))
-                    continue;
-                l = std::max(l, peaks[0]);
-                r = std::max(r, peaks[n > 1 ? 1 : 0]);
-            }
-        }
-        // Windows meters the app before its volume and pan.
-        float gl = 1.0f, gr = 1.0f;
-        pan_to_gains(t.pan, &gl, &gr);
-        t.level_l = std::max(l * t.volume * gl, t.level_l * 0.86f);
-        t.level_r = std::max(r * t.volume * gr, t.level_r * 0.86f);
-    }
-}
-
 void MixerSessions::set_volume(size_t index, float volume)
 {
     if (index >= tracks_.size())

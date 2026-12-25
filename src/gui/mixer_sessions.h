@@ -23,9 +23,7 @@ struct MixerTrack {
     bool can_pan = false;
     bool muted = false;   // muted by the user
     bool soloed = false;
-    bool audible = true;  // false when muted or silenced by another app's solo
-    float level_l = 0.0f; // after volume, pan and mute
-    float level_r = 0.0f;
+    bool audible = true; // false when muted or silenced by another app's solo
 };
 
 // Uses the Windows session APIs on the UI thread. No admin rights needed.
@@ -35,7 +33,6 @@ public:
 
     // Reads the current apps and applies mute/solo to new ones.
     void refresh();
-    void update_levels();
     const std::vector<MixerTrack>& tracks() const { return tracks_; }
 
     void set_volume(size_t index, float volume);

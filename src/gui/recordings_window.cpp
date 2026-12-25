@@ -13,6 +13,7 @@
 #include "recording_player.h"
 #include "recordings_window.h"
 #include "recordings_window_logic.h"
+#include "ui_text.h"
 
 struct RecordingsWindowState {
     HWND hwnd = nullptr;
@@ -333,10 +334,16 @@ static LRESULT CALLBACK recordings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             SetViewportOrgEx(mem, recwin_px((float)kRecEmbedOffX),
                              recwin_px((float)kRecEmbedOffY), nullptr);
         }
+        IntersectClipRect(mem, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right,
+                          ps.rcPaint.bottom);
+        ui_text_set_clip(&ps.rcPaint);
         paint_recordings_window(mem);
+        ui_text_set_clip(nullptr);
         if (g_recwin.embedded)
             SetViewportOrgEx(mem, 0, 0, nullptr);
-        BitBlt(hdc, 0, 0, client.right, client.bottom, mem, 0, 0, SRCCOPY);
+        BitBlt(hdc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right - ps.rcPaint.left,
+               ps.rcPaint.bottom - ps.rcPaint.top, mem, ps.rcPaint.left, ps.rcPaint.top,
+               SRCCOPY);
         SelectObject(mem, old);
         DeleteObject(bmp);
         DeleteDC(mem);

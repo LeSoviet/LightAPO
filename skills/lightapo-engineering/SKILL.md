@@ -14,6 +14,41 @@ description: Work safely on LightAPO's APO DSP, Win32 GUI, recorder pipeline, Re
    - `LightEqMeterShared` / `LightEqFlatShared` layout in `src/common/meter_shared.h`.
    - `recorder_save_folder_wide()` and `audio_recorder.h` API.
 
+## Context Zoom (hard method)
+
+- **Zoom in**: smallest repro, exact call site, verify locally. For
+  well-localized defects only.
+- **Zoom out**: before editing shared infrastructure (GUI text/gfx caches,
+  format registry, `LightEqConfig`/shared-memory layouts, APO<->GUI state),
+  enumerate every consumer and writer of the shared state and re-check
+  invariants: never hold a pointer into a container across nested calls that
+  can mutate it (swap/realloc — copy the value or re-fetch); cache keys must
+  include every dimension that changes the artifact unless provably
+  compensated at use; cached rasterized text must composite in the
+  renderer's blending space (DirectWrite ClearType = linear light, sRGB
+  transfer; gamma-space compositing produces rainbow fringes).
+- Symptom in several surfaces at once ⇒ shared layer (zoom out); in exactly
+  one place ⇒ zoom in. Full definition in the global rules and in
+  `windows_tools\AGENTS.md`.
+- Levels: N0 sample/line · N1 DSP block/GUI component · N2 pipeline
+  (APO→GUI→config) · N3 global state/config/shared memory · N4 OS, audio
+  driver, endpoint, hardware. Declare the level; one hypothesis + prediction
+  at a time, cheapest refuting test first.
+- Mandatory zoom-out triggers: 2 failed attempts at one level; a measurement
+  contradicts the local code; the fix needs magic numbers/sleeps/special
+  cases; works isolated, fails integrated; same symptom elsewhere; previous
+  fix moved the problem. After 3 zoom-outs without progress, stop and hand
+  over the log (discarded hypotheses + missing datum).
+- APO profile: record OS build, endpoint, driver version, sample rate/bit
+  depth/channels, buffer size and other installed APOs before theorizing.
+  "No effect" ⇒ verify APO registration on the endpoint first (driver/Windows
+  updates unregister it; exclusive/ASIO paths bypass it). Clicks/dropouts ⇒
+  measure process time vs buffer duration and DPC latency at N4 before
+  touching DSP math. Crashes ⇒ analyze the `audiodg.exe` dump, not the GUI.
+  Group field failures by (OS + driver + device) to find the common factor;
+  ship a consent-based diagnostic package without personal data. Every
+  install change must be reversible without leaving the user silent.
+
 ## Common Tasks
 
 ### APO / EQ / meter
