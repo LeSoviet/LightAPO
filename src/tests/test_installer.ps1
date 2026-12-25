@@ -37,6 +37,9 @@ try {
     $refused = $false
     try { Assert-AdminOwnedDirectory "$legacy\profiles" "test" } catch { $refused = $true }
     Check $refused "a link is refused as a data directory"
+    Check (Test-GuidText "{72D75DD8-0525-4776-9C46-BE8567140FF2}") "valid output endpoint guid is accepted"
+    Check (-not (Test-GuidText "not-a-guid")) "invalid output endpoint guid is rejected"
+    Check (-not (Test-GuidText "{72D75DD8-0525-4776-9C46-BE8567140FF2};calc")) "trailing text in endpoint guid is rejected"
 } finally {
     & cmd /c rmdir "$legacy\profiles" | Out-Null
     & cmd /c rmdir "$legacy\history\Jazz" | Out-Null

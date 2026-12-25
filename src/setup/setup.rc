@@ -2,6 +2,7 @@
 #include "src\\common\\app_version.h"
 
 1 ICON "resources\\lightapo.ico"
+1 24 "src\\setup\\setup.manifest"
 
 101 RCDATA "build\\LightAPO.exe"
 102 RCDATA "build\\LightAPO.dll"

@@ -1,3 +1,10 @@
+param(
+    [string]$Target = "all",
+    [string]$TargetEndpoint = "",
+    [switch]$NoDesktop,
+    [switch]$NoStartMenu
+)
+
 $ErrorActionPreference = "Stop"
 
 $SourceDir = Split-Path $PSScriptRoot -Parent
@@ -14,6 +21,20 @@ $EfxName = "$FxBase,7"
 $DisableSysFxName = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5"
 $EfxModesName = "{d3993a3f-99c2-4402-b5ec-a92a0367664b},7"
 $DefaultMode = "{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}"
+
+function Test-GuidText($text) {
+    return [string]$text -match '^\{[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$'
+}
+
+$SelectedTargetGuid = ""
+if ($Target -ieq "selected") {
+    if (-not (Test-GuidText $TargetEndpoint)) {
+        throw "Invalid target output device."
+    }
+    $SelectedTargetGuid = $TargetEndpoint
+} elseif ($Target -ine "all") {
+    throw "Invalid injection target: $Target"
+}
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
@@ -225,11 +246,40 @@ function Remove-RegistryValue([string]$subKey, [string]$name) {
     }
 }
 
+function Restore-EndpointFromBackup([string]$guid, $entry) {
+    if (-not (Test-GuidText $guid)) { return }
+    $fxSubKey = "SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$guid\FxProperties"
+    $restore5 = if ($entry.value5 -ieq $EqPreClsid) { $FallbackChild } else { $entry.value5 }
+    $restore7 = if (($entry.value7 -ieq $EqPostClsid) -or ($entry.value7 -ieq $ApoClsid)) { $null } else { $entry.value7 }
+    if (Test-GuidText $restore5) {
+        Set-RegistryValue $fxSubKey $SfxName ([string]$restore5) ([Microsoft.Win32.RegistryValueKind]::String)
+    }
+    if (Test-GuidText $restore7) {
+        Set-RegistryValue $fxSubKey $EfxName ([string]$restore7) ([Microsoft.Win32.RegistryValueKind]::String)
+    } else {
+        Remove-RegistryValue $fxSubKey $EfxName
+    }
+    if ($entry.PSObject.Properties.Name -contains "efxModesHad") {
+        if ($entry.efxModesHad) {
+            $modesKind = [Microsoft.Win32.RegistryValueKind]$entry.efxModesKind
+            $modesValue = [string]@($entry.efxModes)[0]
+            if ($modesKind -eq "MultiString") { $modesValue = [string[]]@($entry.efxModes) }
+            Set-RegistryValue $fxSubKey $EfxModesName $modesValue $modesKind
+        } else {
+            Remove-RegistryValue $fxSubKey $EfxModesName
+        }
+    }
+    if ($entry.disableSysFxHad) {
+        Set-RegistryValue $fxSubKey $DisableSysFxName ([int]$entry.disableSysFx) ([Microsoft.Win32.RegistryValueKind]::DWord)
+    }
+}
+
 $renderRoot = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render"
 $endpoints = @(Get-ChildItem $renderRoot | Where-Object {
     Test-Path (Join-Path $_.PSPath "FxProperties")
 })
 $changed = 0
+$foundSelected = $false
 foreach ($ep in $endpoints) {
     $guid = $ep.PSChildName
     $fxPath = Join-Path $ep.PSPath "FxProperties"
@@ -246,7 +296,28 @@ foreach ($ep in $endpoints) {
     # re-running Setup after connecting new headphones/HDMI attaches the APO to them.
     $state = (Get-ItemProperty $ep.PSPath -ErrorAction SilentlyContinue).DeviceState
     $isActive = ($state -eq 1)
-    if (-not $isEqualizer -and -not $isOurs -and -not $isActive) { continue }
+
+    if ($SelectedTargetGuid) {
+        if ($guid -ieq $SelectedTargetGuid) {
+            $foundSelected = $true
+        } else {
+            # Selected-output mode owns only the chosen endpoint: restore/detach
+            # endpoints that an earlier all-devices install had configured.
+            if ($isOurs) {
+                if ($backup.ContainsKey($guid)) {
+                    Restore-EndpointFromBackup $guid $backup[$guid]
+                    $backup.Remove($guid)
+                } else {
+                    $fxSubKey = "SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$guid\FxProperties"
+                    Remove-RegistryValue $fxSubKey $EfxName
+                }
+                Write-Output "Detached endpoint $guid (not in selected target)"
+            }
+            continue
+        }
+    } elseif (-not $isEqualizer -and -not $isOurs -and -not $isActive) {
+        continue
+    }
 
     $modesHad = $names -contains $EfxModesName
     $modes = @()
@@ -313,9 +384,18 @@ foreach ($ep in $endpoints) {
     Write-Output "Configured endpoint $guid"
 }
 
+if ($SelectedTargetGuid -and -not $foundSelected) {
+    throw "Selected output device was not found."
+}
 if ($changed -eq 0) {
     Write-Output "No EqualizerAPO-enabled endpoints found; APO registered only."
 }
+
+New-Item -ItemType Directory -Force -Path "HKLM:\SOFTWARE\LightAPO" | Out-Null
+$targetMode = if ($SelectedTargetGuid) { "selected" } else { "all" }
+Set-RegistryValue "SOFTWARE\LightAPO" "InjectionTarget" $targetMode ([Microsoft.Win32.RegistryValueKind]::String)
+Set-RegistryValue "SOFTWARE\LightAPO" "InjectionTargetGuid" $SelectedTargetGuid ([Microsoft.Win32.RegistryValueKind]::String)
+Write-Output "Injection target: $targetMode $SelectedTargetGuid"
 
 $json = $backup | ConvertTo-Json -Depth 5
 Set-Content -Path $backupPath -Value $json -Encoding UTF8
@@ -333,8 +413,12 @@ function New-LightApoShortcut([string]$folder, [string]$label) {
     $sc.Save()
     Write-Output "$label shortcut: $linkPath"
 }
-New-LightApoShortcut ([Environment]::GetFolderPath("Desktop")) "Desktop"
-New-LightApoShortcut ([Environment]::GetFolderPath("Programs")) "Start menu"
+if (-not $NoDesktop) {
+    New-LightApoShortcut ([Environment]::GetFolderPath("Desktop")) "Desktop"
+}
+if (-not $NoStartMenu) {
+    New-LightApoShortcut ([Environment]::GetFolderPath("Programs")) "Start menu"
+}
 
 Start-Service -Name Audiosrv
 Write-Output "Installed. Audio service restarted. Backup: $backupPath"

@@ -207,5 +207,6 @@ if ($RemoveData) {
 Remove-Tree (Join-Path $env:SystemRoot "Logs\LightAPO-install.log")
 $uninstallKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LightAPO"
 if (Test-Path $uninstallKey) { Remove-Item $uninstallKey -Recurse -Force }
+if (Test-Path "HKLM:\SOFTWARE\LightAPO") { Remove-Item "HKLM:\SOFTWARE\LightAPO" -Recurse -Force }
 if ($audioWasRunning) { Start-Service -Name Audiosrv }
 Write-Output "Uninstalled LightAPO APO. Audio service restarted."

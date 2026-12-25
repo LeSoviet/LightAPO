@@ -38,6 +38,7 @@ description: 'Prepare and publish a LightAPO release - bump version, build, test
 ## Pitfalls
 
 - Rebuilding without reinstalling leaves the previous version on the user's machine; always use `release-local.ps1` or rerun the setup.
-- Setup embeds `scripts\install.ps1`, `scripts\uninstall.ps1`, all bundled profiles and version resources at build time; edit/recompile in the right order.
+- Setup embeds `scripts\install.ps1`, `scripts\uninstall.ps1`, all bundled profiles and version resources at build time; edit/recompile in the right order. `scripts\build.bat setup` compiles `src\setup\setup.cpp` with `src\gui\ui_text.cpp` and `src\setup\setup.manifest`; keep `setup.manifest` version in sync with `app_version.h`.
+- Installer UI must stay asInvoker and auto-continue after UAC via internal `--auto-install` / `--auto-uninstall` (elevated process runs and shows Done directly; no second Install click). The app launches unelevated only on the Finish click of a successful Done page (not from `perform_install`, not on Done X-close, never in `--quiet`/unattended). Injection target (`-Target all|selected`) is persisted in `HKLM\SOFTWARE\LightAPO`; do not make it decorative.
 - Do not add personal presets to `resources\profiles`.
 - Do not put local user paths, backup drive paths or machine-specific directories in repo files or release notes.
