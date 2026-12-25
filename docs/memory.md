@@ -2,6 +2,26 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-25 - LightLink TONE mirror: preamp_x100/bass_gain_x100/bass_freq + *_set/discard_changes/refresh (GUI only)
+
+- `src/gui/eq_gui.cpp`: `lightlink_publish_state()` also publishes `preamp_x100`/`bass_gain_x100` (x100 of the quick panel's `g_cfg` preamp/lowshelf gain) and `bass_freq` (Hz). New commands reuse panel actions exactly: `preamp_set`/`bass_gain_set`/`bass_freq_set` parse the int arg (dB*100 / Hz), clamp/snap via new `tray_slider_clamp_value` in `src/gui/tray_logic.h` (shared with `tray_slider_value`), then `quick_apply_tone_value` (extracted from `quick_apply_slider`; the wheel path reuses it too) marks dirty and saves via the normal debounce; invalid args ignored. `discard_changes` = panel Discard after Yes (`select_profile` on the active preset, only while unsaved); `refresh` = panel Refresh row (`quick_refresh`). APO DLL/setup untouched; installer not run.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine.exe`/`test_com.exe` exit 0 (new clamp/snap checks pass). Mailbox commands against `build\LightAPO.exe`: `preamp_set -350`/`bass_gain_set 450`/`bass_freq_set 120` reflected in `apo.state` and `config.txt`; `preamp_set -513` snapped to -525, invalid `abc` ignored, `bass_freq_set 9999` clamped to 200, `bass_gain_set 113` snapped to 125; `discard_changes` reverted to baseline with dirty=0, also with the main window hidden; `refresh` republished unchanged state. A +30 dB clamp probe was immediately lowered by the auto-clip guard (-1 dB/300 ms while clipping), so clamp evidence was re-run guard-safe. User tone values restored (preamp -5 dB, bass gain 8 dB, bass freq 70 Hz); fresh build left running. Not committed.
+
+## 2026-12-25 - quick panel row order: Open LightAPO last (GUI only)
+
+- `src/gui/eq_gui.cpp`: tray quick panel rows swapped so Refresh is first and "Open LightAPO" is the bottom row (suite-wide rule: bottom row = Open Light<app>); ids/glyphs/actions unchanged, layout/paint/hit-test stay index-consistent. `AGENTS.md` quick-panel description updated to match.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine.exe` and `test_com.exe` exit 0. Not committed; nothing launched.
+
+## 2026-12-25 - LightLink gr_db / preset_index / preset_count / preset_set (GUI only)
+
+- `src/gui/eq_gui.cpp`: `lightlink_publish_state()` also publishes `gr_db` (limiter gain reduction in tenths of dB, `lround(g_limiter_gr_db*10)` clamped to <=0, forced 0 when the limiter is disabled; `g_limiter_gr_db` is already 0 while the meter is inactive), `preset_index` (case-insensitive match of `g_profile` in `g_profiles`, -1 when none/custom) and `preset_count`. New `preset_set` command parses the zero-based index arg and calls `select_profile` with a copy of `g_profiles[idx]` (same path as preset menu rows / `quick_cycle_profile`); invalid or out-of-range args are ignored. Added `<cstdlib>` for `std::strtol`. APO DLL/setup/tests untouched; installer not run.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine.exe` and `test_com.exe` exit 0. Not committed; relaunch left to the parent session.
+
+## 2026-12-25 - --silent startup mode (GUI only)
+
+- `src/gui/eq_gui.cpp`: `--silent` parses next to `--minimized` in `WinMain` (`g_silent` global): starts hidden via the existing `start_hidden` path, skips `add_tray_icon` in `WM_CREATE` and on `TaskbarCreated` (update/notification paths already no-op without a tray icon), and `claim_single_instance` forwards no show for a silent second launch. LightLink now publishes `visible=0` while silent (`visible=1` otherwise); new `show_window` command routes to `tray_show_window`, whose `unsilence()` clears the flag, re-adds the tray icon and republishes. `WM_SHOW_EXISTING` (second-instance forward) also routes through `tray_show_window`. Normal startup unchanged when the flag is absent; closing afterwards follows the normal minimize-on-close/tray behavior. APO DLL/setup/tests untouched; installer not run.
+- Verified: `scripts\build.bat` BUILD_OK, `test_engine.exe` and `test_com.exe` exit 0. GUI relaunch left to the parent session; installed copy under Program Files left on the previous build. Not committed.
+
 ## 2026-12-25 - LightLink bus in the GUI
 
 - Vendored `LightSuite` `lightlink.h`/`lightlink.c` (unchanged) as `src/gui/lightlink.h`/`lightlink.cpp` and added the cpp to the GUI exe target in `scripts/build.bat` only (APO DLL/setup/tests untouched).

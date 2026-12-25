@@ -111,6 +111,18 @@ inline double tray_limiter_release_ms(int index)
     return (index >= 0 && index < kTrayLimiterReleaseCount) ? values[index] : 0.0;
 }
 
+// Clamps a value to [lo, hi] and snaps it to step: the same clamp/snap rules
+// tray_slider_value applies to a position mapped onto [lo, hi].
+inline double tray_slider_clamp_value(double v, double lo, double hi, double step)
+{
+    if (hi <= lo || step <= 0.0)
+        return lo;
+    double snapped = std::round(v / step) * step;
+    if (snapped < lo) snapped = lo;
+    if (snapped > hi) snapped = hi;
+    return snapped;
+}
+
 // Maps a horizontal slider position (logical px) to a snapped value.
 inline double tray_slider_value(double x, double left, double width, double lo, double hi,
                                 double step)
@@ -120,10 +132,7 @@ inline double tray_slider_value(double x, double left, double width, double lo, 
     double t = (x - left) / width;
     if (t < 0.0) t = 0.0;
     if (t > 1.0) t = 1.0;
-    double v = std::round((lo + t * (hi - lo)) / step) * step;
-    if (v < lo) v = lo;
-    if (v > hi) v = hi;
-    return v;
+    return tray_slider_clamp_value(lo + t * (hi - lo), lo, hi, step);
 }
 
 enum TrayCommandAction {

@@ -15,6 +15,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include <gdiplus.h>
 
 #include <cmath>
+#include <cstdlib>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -447,6 +448,7 @@ static DWORD g_last_tray_dblclick = 0;
 static POINT g_tray_click_pt = {};
 static bool g_really_quit = false;
 static bool g_lightlink_ready = false;
+static bool g_silent = false; // --silent startup: no window, no tray until show_window
 
 // Min/max limits live in config_format.h, shared with the audio engine.
 static const double kPreampStep = 0.25;
@@ -2798,8 +2800,19 @@ static void apply_auto_clip(bool enabled)
         InvalidateRect(g_main_hwnd, nullptr, FALSE);
 }
 
+static void unsilence(HWND hwnd)
+{
+    if (!g_silent)
+        return;
+    // Leaving --silent startup: restore the tray icon (visible=1).
+    g_silent = false;
+    add_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
+    lightlink_publish_state();
+}
+
 static void tray_show_window(HWND hwnd)
 {
+    unsilence(hwnd);
     ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
     SetForegroundWindow(hwnd);
 }
@@ -4966,26 +4979,39 @@ static void quick_slider_commit(const char* status)
     schedule_save(g_main_hwnd);
 }
 
-static void quick_apply_slider(QuickPanelState* f, int hit, int x)
+// Applies an already mapped tone value exactly like a panel slider drag:
+// sets the live config (and the manual preamp) and commits dirty/save.
+static void quick_apply_tone_value(int hit, double value)
 {
     char buf[96];
     if (hit == QUICK_HIT_PREAMP) {
-        g_cfg.preamp_db = quick_slider_value_at(&f->rc_preamp, x, kPreampMin, kPreampMax,
-                                                kPreampStep);
+        g_cfg.preamp_db = value;
         g_manual_preamp_db = g_cfg.preamp_db;
         snprintf(buf, sizeof(buf), "Preamp: %.2f dB", g_cfg.preamp_db);
     } else if (hit == QUICK_HIT_BASS_GAIN) {
-        g_cfg.lowshelf_gain_db = quick_slider_value_at(&f->rc_bass_gain, x, kBassGainMin,
-                                                       kBassGainMax, kBassGainStep);
+        g_cfg.lowshelf_gain_db = value;
         snprintf(buf, sizeof(buf), "Bass gain: %.2f dB", g_cfg.lowshelf_gain_db);
     } else if (hit == QUICK_HIT_BASS_FREQ) {
-        g_cfg.lowshelf_fc = quick_slider_value_at(&f->rc_bass_freq, x, kBassFreqMin,
-                                                  kBassFreqMax, kBassFreqStep);
+        g_cfg.lowshelf_fc = value;
         snprintf(buf, sizeof(buf), "Bass freq: %.0f Hz", g_cfg.lowshelf_fc);
     } else {
         return;
     }
     quick_slider_commit(buf);
+}
+
+static void quick_apply_slider(QuickPanelState* f, int hit, int x)
+{
+    if (hit == QUICK_HIT_PREAMP) {
+        quick_apply_tone_value(hit, quick_slider_value_at(&f->rc_preamp, x, kPreampMin,
+                                                          kPreampMax, kPreampStep));
+    } else if (hit == QUICK_HIT_BASS_GAIN) {
+        quick_apply_tone_value(hit, quick_slider_value_at(&f->rc_bass_gain, x, kBassGainMin,
+                                                          kBassGainMax, kBassGainStep));
+    } else if (hit == QUICK_HIT_BASS_FREQ) {
+        quick_apply_tone_value(hit, quick_slider_value_at(&f->rc_bass_freq, x, kBassFreqMin,
+                                                          kBassFreqMax, kBassFreqStep));
+    }
 }
 
 static void quick_panel_paint(QuickPanelState* f, HDC dc, int w, int h)
@@ -5235,25 +5261,79 @@ static void lightlink_publish_state()
     lightlink_state_set(&state, "preset", g_profile.c_str());
     lightlink_state_set(&state, "dirty", g_unsaved ? "1" : "0");
     lightlink_state_set(&state, "limiter", g_cfg.limiter_enabled ? "1" : "0");
+    int gr_tenths = static_cast<int>(std::lround(g_limiter_gr_db * 10.0f));
+    if (!g_cfg.limiter_enabled || gr_tenths > 0)
+        gr_tenths = 0;
+    lightlink_state_set_int(&state, "gr_db", gr_tenths);
+    int preset_index = -1;
+    for (int i = 0; i < (int)g_profiles.size(); i++) {
+        if (_stricmp(g_profiles[i].c_str(), g_profile.c_str()) == 0) {
+            preset_index = i;
+            break;
+        }
+    }
+    lightlink_state_set_int(&state, "preset_index", preset_index);
+    lightlink_state_set_int(&state, "preset_count", (long long)g_profiles.size());
+    lightlink_state_set_int(&state, "preamp_x100",
+                            (long long)std::lround(g_cfg.preamp_db * 100.0));
+    lightlink_state_set_int(&state, "bass_gain_x100",
+                            (long long)std::lround(g_cfg.lowshelf_gain_db * 100.0));
+    lightlink_state_set_int(&state, "bass_freq",
+                            (long long)std::lround(g_cfg.lowshelf_fc));
     lightlink_state_set(&state, "auto_clip", g_clip_guard ? "1" : "0");
     lightlink_state_set(&state, "recording", recording ? "1" : "0");
     lightlink_state_set(&state, "recording_paused", (recording && recorder_is_paused()) ? "1" : "0");
     lightlink_state_set_int(&state, "recording_seconds", (long long)elapsed);
+    lightlink_state_set(&state, "visible", g_silent ? "0" : "1");
     lightlink_publish("apo", &state);
 }
 
 static void lightlink_handle_command(const char* cmd, const char* arg, void* user)
 {
-    (void)arg;
     (void)user;
     // Ignore commands until the main window exists or while a modal prompt disables it.
     if (!cmd || !g_main_hwnd || !IsWindow(g_main_hwnd) || !IsWindowEnabled(g_main_hwnd))
         return;
     HWND hwnd = g_main_hwnd;
-    if (strcmp(cmd, "preset_next") == 0 || strcmp(cmd, "preset_prev") == 0) {
+    if (strcmp(cmd, "preset_set") == 0) {
+        const char* text = arg ? arg : "";
+        char* end = nullptr;
+        const long value = std::strtol(text, &end, 10);
+        if (end == text || value < 0 || value >= (long)g_profiles.size())
+            return;
+        std::string name = g_profiles[(size_t)value];
+        select_profile(hwnd, name);
+    } else if (strcmp(cmd, "preset_next") == 0 || strcmp(cmd, "preset_prev") == 0) {
         if (g_profiles.size() < 2)
             return;
         quick_cycle_profile(strcmp(cmd, "preset_next") == 0 ? 1 : -1);
+    } else if (strcmp(cmd, "preamp_set") == 0 || strcmp(cmd, "bass_gain_set") == 0 ||
+               strcmp(cmd, "bass_freq_set") == 0) {
+        const char* text = arg ? arg : "";
+        char* end = nullptr;
+        const long value = std::strtol(text, &end, 10);
+        if (end == text)
+            return;
+        if (strcmp(cmd, "preamp_set") == 0) {
+            quick_apply_tone_value(QUICK_HIT_PREAMP,
+                tray_slider_clamp_value((double)value / 100.0, kPreampMin, kPreampMax,
+                                        kPreampStep));
+        } else if (strcmp(cmd, "bass_gain_set") == 0) {
+            quick_apply_tone_value(QUICK_HIT_BASS_GAIN,
+                tray_slider_clamp_value((double)value / 100.0, kBassGainMin, kBassGainMax,
+                                        kBassGainStep));
+        } else {
+            quick_apply_tone_value(QUICK_HIT_BASS_FREQ,
+                tray_slider_clamp_value((double)value, kBassFreqMin, kBassFreqMax,
+                                        kBassFreqStep));
+        }
+    } else if (strcmp(cmd, "discard_changes") == 0) {
+        if (g_unsaved) {
+            std::string name = g_profile;
+            select_profile(hwnd, name);
+        }
+    } else if (strcmp(cmd, "refresh") == 0) {
+        quick_refresh();
     } else if (strcmp(cmd, "toggle_eq") == 0) {
         toggle_eq(hwnd);
     } else if (strcmp(cmd, "toggle_limiter") == 0) {
@@ -5267,6 +5347,8 @@ static void lightlink_handle_command(const char* cmd, const char* arg, void* use
             toggle_recording(hwnd, false);
     } else if (strcmp(cmd, "record_pause_toggle") == 0) {
         toggle_recording_pause(hwnd);
+    } else if (strcmp(cmd, "show_window") == 0) {
+        tray_show_window(hwnd);
     } else {
         return;
     }
@@ -5473,22 +5555,16 @@ static LRESULT CALLBACK quick_panel_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
         const int hit = quick_panel_hit(f, pt);
         if (hit == QUICK_HIT_PREAMP || hit == QUICK_HIT_BASS_GAIN ||
             hit == QUICK_HIT_BASS_FREQ) {
-            char buf[96];
             if (hit == QUICK_HIT_PREAMP) {
-                g_cfg.preamp_db = clamp_d(g_cfg.preamp_db + steps * kPreampStep,
-                                          kPreampMin, kPreampMax);
-                g_manual_preamp_db = g_cfg.preamp_db;
-                snprintf(buf, sizeof(buf), "Preamp: %.2f dB", g_cfg.preamp_db);
+                quick_apply_tone_value(hit, clamp_d(g_cfg.preamp_db + steps * kPreampStep,
+                                                    kPreampMin, kPreampMax));
             } else if (hit == QUICK_HIT_BASS_GAIN) {
-                g_cfg.lowshelf_gain_db = clamp_d(g_cfg.lowshelf_gain_db + steps * kBassGainStep,
-                                                 kBassGainMin, kBassGainMax);
-                snprintf(buf, sizeof(buf), "Bass gain: %.2f dB", g_cfg.lowshelf_gain_db);
+                quick_apply_tone_value(hit, clamp_d(g_cfg.lowshelf_gain_db + steps * kBassGainStep,
+                                                    kBassGainMin, kBassGainMax));
             } else {
-                g_cfg.lowshelf_fc = clamp_d(g_cfg.lowshelf_fc + steps * kBassFreqStep,
-                                            kBassFreqMin, kBassFreqMax);
-                snprintf(buf, sizeof(buf), "Bass freq: %.0f Hz", g_cfg.lowshelf_fc);
+                quick_apply_tone_value(hit, clamp_d(g_cfg.lowshelf_fc + steps * kBassFreqStep,
+                                                    kBassFreqMin, kBassFreqMax));
             }
-            quick_slider_commit(buf);
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
@@ -5571,12 +5647,13 @@ static int show_tray_quick_panel(POINT anchor)
     f.hover = -1;
     f.pressed = -1;
     f.dragging = -1;
-    f.row_id[0] = QUICK_ROW_OPEN;
-    f.row_label[0] = "Open LightAPO";
-    f.row_glyph[0] = L"\uE8A7";
-    f.row_id[1] = QUICK_ROW_REFRESH;
-    f.row_label[1] = "Refresh";
-    f.row_glyph[1] = L"\uE72C";
+    // Suite-wide rule: the bottom row of every Light tray quick panel is "Open Light<app>".
+    f.row_id[0] = QUICK_ROW_REFRESH;
+    f.row_label[0] = "Refresh";
+    f.row_glyph[0] = L"\uE72C";
+    f.row_id[1] = QUICK_ROW_OPEN;
+    f.row_label[1] = "Open LightAPO";
+    f.row_glyph[1] = L"\uE8A7";
     f.row_count = 2;
     quick_panel_layout(&f);
 
@@ -5683,7 +5760,8 @@ static void set_ui_timers(HWND hwnd, bool visible)
 static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (g_msg_taskbar_created && msg == g_msg_taskbar_created) {
-        add_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
+        if (!g_silent)
+            add_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
         return 0;
     }
 
@@ -5699,7 +5777,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CREATE:
         g_main_hwnd = hwnd;
         open_meter_shared();
-        add_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
+        if (!g_silent)
+            add_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
         set_ui_timers(hwnd, false);
         SetTimer(hwnd, TIMER_UPDATE_START, 4500, nullptr);
         SetTimer(hwnd, TIMER_UPDATE_POLL, 1800000, nullptr);
@@ -5730,8 +5809,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     case WM_SHOW_EXISTING:
-        ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
-        SetForegroundWindow(hwnd);
+        tray_show_window(hwnd);
         return 0;
 
     case WM_SHOWWINDOW:
@@ -6832,6 +6910,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
 {
     (void)prev;
     bool start_hidden = (cmdline && strstr(cmdline, "--minimized") != nullptr);
+    g_silent = (cmdline && strstr(cmdline, "--silent") != nullptr);
+    if (g_silent)
+        start_hidden = true;
     if (!claim_single_instance(!start_hidden))
         return 0;
     load_settings();

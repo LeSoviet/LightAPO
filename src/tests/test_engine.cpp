@@ -975,6 +975,15 @@ static void run_tray_checks()
     check(std::fabs(tray_slider_value(26.0 + 272.0 * 0.5, 26.0, 272.0, 20.0, 250.0, 1.0) - 135.0) < 1e-9 &&
           std::fabs(tray_slider_value(26.0 + 272.0 * 0.3333, 26.0, 272.0, 20.0, 250.0, 1.0) - 97.0) < 1e-9,
           "tray slider snaps to the configured step", 0.0);
+    check(std::fabs(tray_slider_clamp_value(-5.0, kPreampMin, kPreampMax, 0.25) - (-5.0)) < 1e-9 &&
+          std::fabs(tray_slider_clamp_value(-5.13, kPreampMin, kPreampMax, 0.25) - (-5.25)) < 1e-9 &&
+          std::fabs(tray_slider_clamp_value(999.0, kPreampMin, kPreampMax, 0.25) - kPreampMax) < 1e-9 &&
+          std::fabs(tray_slider_clamp_value(-999.0, kPreampMin, kPreampMax, 0.25) - kPreampMin) < 1e-9,
+          "tray slider clamp snaps and bounds preamp values", 0.0);
+    check(std::fabs(tray_slider_clamp_value(97.4, kBassFreqMin, kBassFreqMax, 1.0) - 97.0) < 1e-9 &&
+          std::fabs(tray_slider_clamp_value(10.0, kBassFreqMin, kBassFreqMax, 1.0) - kBassFreqMin) < 1e-9 &&
+          std::fabs(tray_slider_clamp_value(500.0, kBassFreqMin, kBassFreqMax, 1.0) - kBassFreqMax) < 1e-9,
+          "tray slider clamp snaps and bounds bass freq values", 0.0);
 
     char summary[128] = "";
     tray_status_summary(true, "Rock", summary, sizeof(summary));
