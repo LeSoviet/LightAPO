@@ -2,6 +2,11 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-25 - v1.4.0 release
+
+- Released `v1.4.0` from `main`: LightSuite hub integration — `--silent` startup mode (hidden, no tray icon until `show_window`), LightLink `gr_db`/`preset_index`/`preset_count` state, `preset_set` command, TONE mirror (`preamp_x100`/`bass_gain_x100`/`bass_freq` state, `preamp_set`/`bass_gain_set`/`bass_freq_set` commands with clamp/snap via `tray_slider_clamp_value`), `discard_changes`/`refresh` commands, and quick panel row order with "Open LightAPO" last. GUI only; APO DLL/setup logic untouched.
+- Verified: `scripts\build.bat` BUILD_OK (setup VERSIONINFO 1.4.0), `test_engine.exe` exit 0, `test_com.exe` exit 0. No local install, installer run or live UI check during release (user working on the machine; parent session handles live testing). Release assets published by the Release workflow on tag push.
+
 ## 2026-12-25 - LightLink TONE mirror: preamp_x100/bass_gain_x100/bass_freq + *_set/discard_changes/refresh (GUI only)
 
 - `src/gui/eq_gui.cpp`: `lightlink_publish_state()` also publishes `preamp_x100`/`bass_gain_x100` (x100 of the quick panel's `g_cfg` preamp/lowshelf gain) and `bass_freq` (Hz). New commands reuse panel actions exactly: `preamp_set`/`bass_gain_set`/`bass_freq_set` parse the int arg (dB*100 / Hz), clamp/snap via new `tray_slider_clamp_value` in `src/gui/tray_logic.h` (shared with `tray_slider_value`), then `quick_apply_tone_value` (extracted from `quick_apply_slider`; the wheel path reuses it too) marks dirty and saves via the normal debounce; invalid args ignored. `discard_changes` = panel Discard after Yes (`select_profile` on the active preset, only while unsaved); `refresh` = panel Refresh row (`quick_refresh`). APO DLL/setup untouched; installer not run.
