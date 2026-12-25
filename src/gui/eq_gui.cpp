@@ -442,6 +442,7 @@ static HICON g_icon_big = nullptr;
 static HICON g_icon_small = nullptr;
 static UINT g_msg_taskbar_created = 0;
 static DWORD g_last_tray_dblclick = 0;
+static POINT g_tray_click_pt = {};
 static bool g_really_quit = false;
 
 // Min/max limits live in config_format.h, shared with the audio engine.
@@ -1611,6 +1612,16 @@ static void reg_set_dword(const wchar_t* name, DWORD value)
     RegCloseKey(key);
 }
 
+static bool quick_panel_enabled()
+{
+    return reg_get_dword(L"TrayMiniLayout", 1) != 0;
+}
+
+static void set_quick_panel_enabled(bool enabled)
+{
+    reg_set_dword(L"TrayMiniLayout", enabled ? 1 : 0);
+}
+
 static std::wstring reg_get_string(const wchar_t* name)
 {
     HKEY key = nullptr;
@@ -2176,13 +2187,6 @@ static void show_native_notification(HWND hwnd, const char* title, const char* b
 {
     (void)hwnd;
     show_tray_notification(title, body);
-}
-
-static void show_tray_status_summary()
-{
-    char body[256];
-    tray_status_summary(g_cfg.enabled, g_profile.c_str(), body, sizeof(body));
-    show_native_notification(nullptr, "LightAPO", body);
 }
 
 struct UpdateResult {
@@ -2902,6 +2906,12 @@ static void tray_quit(HWND hwnd)
     DestroyWindow(hwnd);
 }
 
+static void tray_toggle_quick_panel(HWND hwnd)
+{
+    (void)hwnd;
+    set_quick_panel_enabled(!quick_panel_enabled());
+}
+
 static void present_tray_menu(HWND hwnd)
 {
     TrayMenuHost host = {};
@@ -2917,6 +2927,7 @@ static void present_tray_menu(HWND hwnd)
     host.flags.paused = recorder_is_paused();
     host.flags.auto_level = g_rec_auto_level;
     host.flags.rec_source = g_rec_source;
+    host.flags.show_quick_panel = quick_panel_enabled();
     host.profiles = &g_profiles;
     host.profile = &g_profile;
     host.show_window = tray_show_window;
@@ -2935,6 +2946,7 @@ static void present_tray_menu(HWND hwnd)
     host.set_auto_level = tray_set_auto_level;
     host.set_rec_source = tray_set_rec_source;
     host.select_profile = select_profile;
+    host.toggle_show_quick_panel = tray_toggle_quick_panel;
     host.quit = tray_quit;
     show_tray_menu(host);
 }
@@ -4651,6 +4663,905 @@ static void hit_test_and_begin_drag(HWND hwnd, int x, int y)
     }
 }
 
+// ---------------- custom tray quick panel ----------------
+
+enum {
+    QUICK_ROW_OPEN = 1,
+    QUICK_ROW_REFRESH,
+    QUICK_HIT_EQ = 20,
+    QUICK_HIT_PRESET_PREV,
+    QUICK_HIT_PRESET_NEXT,
+    QUICK_HIT_PREAMP,
+    QUICK_HIT_BASS_GAIN,
+    QUICK_HIT_BASS_FREQ,
+    QUICK_HIT_CLIP,
+    QUICK_HIT_RECORD,
+    QUICK_HIT_PAUSE,
+    QUICK_HIT_DISCARD,
+    QUICK_HIT_CONFIRM_YES,
+    QUICK_HIT_CONFIRM_NO,
+    QUICK_HIT_SCROLLBAR = 90
+};
+#define QUICK_ROW_MAX 2
+#define QUICK_TIMER_SYNC 1
+#define QUICK_TIMER_WATCH 2
+
+struct QuickPanelState {
+    HWND hwnd = nullptr;
+    int width = 0;
+    int height = 0;
+    int content_h = 0;
+    int scroll_y = 0;
+    int scroll_max = 0;
+    int hover = -1;
+    int pressed = -1;
+    int dragging = -1;
+    int scroll_drag_off = 0;
+    int chosen = 0;
+    bool done = false;
+    bool armed = false;
+    bool confirm_discard = false;
+    int row_id[QUICK_ROW_MAX] = {};
+    const char* row_label[QUICK_ROW_MAX] = {};
+    const wchar_t* row_glyph[QUICK_ROW_MAX] = {};
+    RECT rc_rows[QUICK_ROW_MAX] = {};
+    int row_count = 0;
+    RECT rc_card = {};
+    RECT rc_eq = {};
+    RECT rc_preset = {};
+    RECT rc_preset_prev = {};
+    RECT rc_preset_next = {};
+    RECT rc_tone_label = {};
+    RECT rc_preamp = {};
+    RECT rc_bass_gain = {};
+    RECT rc_bass_freq = {};
+    RECT rc_clip = {};
+    RECT rc_record = {};
+    RECT rc_pause = {};
+    RECT rc_discard = {};
+    RECT rc_confirm_yes = {};
+    RECT rc_confirm_no = {};
+};
+
+static bool quick_pt_in_rect(const RECT* r, POINT p)
+{
+    return p.x >= r->left && p.x < r->right && p.y >= r->top && p.y < r->bottom;
+}
+
+static RECT quick_shift_rect(const QuickPanelState* f, RECT r)
+{
+    r.top -= f->scroll_y;
+    r.bottom -= f->scroll_y;
+    return r;
+}
+
+static void quick_panel_layout(QuickPanelState* f)
+{
+    const int pad = 14;
+    const int cpad = 12;
+    f->width = 324;
+    const int cx0 = pad + cpad, cx1 = f->width - pad - cpad;
+    const int top = pad + 40 + 12;
+    int cy = top + cpad;
+    f->rc_eq = { cx0, cy, cx1, cy + 36 };
+    cy += 36 + 8;
+    f->rc_preset = { cx0, cy, cx1, cy + 32 };
+    f->rc_preset_next = { cx1 - 28, cy, cx1, cy + 32 };
+    f->rc_preset_prev = { cx1 - 28 - 8 - 28, cy, cx1 - 28 - 8, cy + 32 };
+    cy += 32 + 8;
+    f->rc_tone_label = { cx0, cy, cx1, cy + 14 };
+    cy += 14 + 4;
+    f->rc_preamp = { cx0, cy, cx1, cy + 34 };
+    cy += 34 + 8;
+    f->rc_bass_gain = { cx0, cy, cx1, cy + 34 };
+    cy += 34 + 8;
+    f->rc_bass_freq = { cx0, cy, cx1, cy + 34 };
+    cy += 34 + 8;
+    f->rc_clip = { cx0, cy, cx1, cy + 32 };
+    cy += 32 + 8;
+    const int half = (cx1 - cx0 - 8) / 2;
+    f->rc_record = { cx0, cy, cx0 + half, cy + 34 };
+    f->rc_pause = { cx0 + half + 8, cy, cx1, cy + 34 };
+    cy += 34 + 8;
+    f->rc_discard = { cx0, cy, cx1, cy + 32 };
+    f->rc_confirm_yes = { f->rc_discard.right - 116, f->rc_discard.top + 4,
+                          f->rc_discard.right - 62, f->rc_discard.bottom - 4 };
+    f->rc_confirm_no = { f->rc_discard.right - 58, f->rc_discard.top + 4,
+                         f->rc_discard.right - 4, f->rc_discard.bottom - 4 };
+    cy += 32 + cpad;
+    f->rc_card = { pad, top, f->width - pad, cy };
+    int y = f->rc_card.bottom + 10;
+    for (int i = 0; i < f->row_count; i++) {
+        f->rc_rows[i] = { pad - 4, y, f->width - pad + 4, y + 38 };
+        y += 38;
+    }
+    f->content_h = y + 10;
+    f->height = f->content_h;
+    f->scroll_max = 0;
+    f->scroll_y = 0;
+}
+
+static RECT quick_scroll_thumb(const QuickPanelState* f)
+{
+    const int top = 4, bottom = f->height - 4;
+    int th = (int)((long long)(bottom - top) * f->height / (f->content_h > 0 ? f->content_h : 1));
+    if (th < 28)
+        th = 28;
+    if (th > bottom - top)
+        th = bottom - top;
+    const int travel = (bottom - top) - th;
+    const int ty = top + (f->scroll_max > 0 ? (int)((long long)travel * f->scroll_y / f->scroll_max) : 0);
+    return { f->width - 7, ty, f->width - 3, ty + th };
+}
+
+static bool quick_can_cycle_preset()
+{
+    return g_profiles.size() > 1;
+}
+
+static int quick_panel_hit(const QuickPanelState* f, POINT pt)
+{
+    if (f->scroll_max > 0 && pt.x >= f->width - 10)
+        return QUICK_HIT_SCROLLBAR;
+    POINT cp = { pt.x, pt.y + f->scroll_y };
+    if (f->confirm_discard) {
+        if (quick_pt_in_rect(&f->rc_confirm_yes, cp))
+            return QUICK_HIT_CONFIRM_YES;
+        if (quick_pt_in_rect(&f->rc_confirm_no, cp))
+            return QUICK_HIT_CONFIRM_NO;
+        return -1;
+    }
+    if (g_unsaved && quick_pt_in_rect(&f->rc_discard, cp))
+        return QUICK_HIT_DISCARD;
+    if (quick_pt_in_rect(&f->rc_eq, cp))
+        return QUICK_HIT_EQ;
+    if (quick_pt_in_rect(&f->rc_preamp, cp))
+        return QUICK_HIT_PREAMP;
+    if (quick_pt_in_rect(&f->rc_bass_gain, cp))
+        return QUICK_HIT_BASS_GAIN;
+    if (quick_pt_in_rect(&f->rc_bass_freq, cp))
+        return QUICK_HIT_BASS_FREQ;
+    if (quick_can_cycle_preset()) {
+        if (quick_pt_in_rect(&f->rc_preset_prev, cp))
+            return QUICK_HIT_PRESET_PREV;
+        if (quick_pt_in_rect(&f->rc_preset_next, cp))
+            return QUICK_HIT_PRESET_NEXT;
+    }
+    if (quick_pt_in_rect(&f->rc_clip, cp))
+        return QUICK_HIT_CLIP;
+    if (quick_pt_in_rect(&f->rc_record, cp))
+        return QUICK_HIT_RECORD;
+    if (recorder_is_recording() && quick_pt_in_rect(&f->rc_pause, cp))
+        return QUICK_HIT_PAUSE;
+    for (int i = 0; i < f->row_count; i++) {
+        if (f->row_id[i] > 0 && quick_pt_in_rect(&f->rc_rows[i], cp))
+            return f->row_id[i];
+    }
+    return -1;
+}
+
+static void quick_draw_glyph(HDC dc, const wchar_t* glyph, int l, int t, int r, int b,
+                             COLORREF color)
+{
+    if (!glyph || !*glyph)
+        return;
+    draw_text(dc, wide_to_utf8(glyph), l, t, r - l, b - t,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_icon_font, color);
+}
+
+static void quick_draw_button(HDC dc, RECT r, const char* label, bool accent,
+                              bool hover, bool pressed, bool disabled)
+{
+    COLORREF fill, border, text_color;
+    if (disabled) {
+        fill = g_theme.control;
+        border = g_theme.control_border;
+        text_color = g_theme.text2;
+    } else if (accent) {
+        fill = pressed && hover ? shade_color(g_theme.accent, 0.82f)
+               : hover ? shade_color(g_theme.accent, 1.10f) : g_theme.accent;
+        border = shade_color(g_theme.accent, 0.78f);
+        text_color = g_theme.on_accent;
+    } else {
+        fill = pressed && hover ? g_theme.control_pressed
+               : hover ? g_theme.control_hover : g_theme.control;
+        border = g_theme.control_border;
+        text_color = g_theme.text;
+    }
+    fill_round(dc, (float)r.left, (float)r.top, (float)r.right, (float)r.bottom, 4,
+               fill, &border);
+    draw_text(dc, label, r.left, r.top, r.right - r.left, r.bottom - r.top,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_button_font, text_color);
+}
+
+static void quick_draw_slider(HDC dc, RECT r, const char* label, const char* value,
+                              double lo, double hi, int hit, const QuickPanelState* f)
+{
+    const int track_x = r.left;
+    const int track_w = r.right - r.left;
+    draw_text(dc, label, r.left, r.top, track_w / 2, 16,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+    draw_text(dc, value, r.left + track_w / 2, r.top, track_w - track_w / 2, 16,
+              DT_RIGHT | DT_VCENTER | DT_SINGLELINE, g_font, g_theme.text);
+    const float cy = (float)(r.top + 24);
+    fill_round(dc, (float)track_x, cy - 2, (float)(track_x + track_w), cy + 2, 2,
+               g_theme.track);
+    const double current = hit == QUICK_HIT_PREAMP ? g_cfg.preamp_db
+                         : hit == QUICK_HIT_BASS_GAIN ? g_cfg.lowshelf_gain_db
+                         : g_cfg.lowshelf_fc;
+    const double frac = hi > lo ? (current - lo) / (hi - lo) : 0.0;
+    const float hx = (float)(track_x + clamp_d(frac, 0.0, 1.0) * track_w);
+    fill_round(dc, (float)track_x, cy - 2, hx, cy + 2, 2, g_theme.accent);
+    draw_thumb(dc, hx, cy, 8.0f, f->hover == hit, f->dragging == hit);
+}
+
+static double quick_slider_value_at(const RECT* r, int x, double lo, double hi, double step)
+{
+    return tray_slider_value((double)x, (double)r->left, (double)(r->right - r->left),
+                             lo, hi, step);
+}
+
+static void quick_slider_commit(const char* status)
+{
+    set_status(status);
+    if (!g_main_hwnd)
+        return;
+    refresh_dirty(g_main_hwnd);
+    InvalidateRect(g_main_hwnd, nullptr, FALSE);
+    schedule_save(g_main_hwnd);
+}
+
+static void quick_apply_slider(QuickPanelState* f, int hit, int x)
+{
+    char buf[96];
+    if (hit == QUICK_HIT_PREAMP) {
+        g_cfg.preamp_db = quick_slider_value_at(&f->rc_preamp, x, kPreampMin, kPreampMax,
+                                                kPreampStep);
+        g_manual_preamp_db = g_cfg.preamp_db;
+        snprintf(buf, sizeof(buf), "Preamp: %.2f dB", g_cfg.preamp_db);
+    } else if (hit == QUICK_HIT_BASS_GAIN) {
+        g_cfg.lowshelf_gain_db = quick_slider_value_at(&f->rc_bass_gain, x, kBassGainMin,
+                                                       kBassGainMax, kBassGainStep);
+        snprintf(buf, sizeof(buf), "Bass gain: %.2f dB", g_cfg.lowshelf_gain_db);
+    } else if (hit == QUICK_HIT_BASS_FREQ) {
+        g_cfg.lowshelf_fc = quick_slider_value_at(&f->rc_bass_freq, x, kBassFreqMin,
+                                                  kBassFreqMax, kBassFreqStep);
+        snprintf(buf, sizeof(buf), "Bass freq: %.0f Hz", g_cfg.lowshelf_fc);
+    } else {
+        return;
+    }
+    quick_slider_commit(buf);
+}
+
+static void quick_panel_paint(QuickPanelState* f, HDC dc, int w, int h)
+{
+    (void)w;
+    (void)h;
+    fill_round(dc, 0, 0, (float)f->width, (float)f->height, 12, g_theme.card,
+               &g_theme.card_border);
+    const int saved = SaveDC(dc);
+    IntersectClipRect(dc, px(1), px(1), px((float)f->width - 1),
+                      px((float)f->height - 1));
+
+    const int pad = 14;
+    const int tile = 32;
+    RECT rTile = quick_shift_rect(f, { pad, pad, pad + tile, pad + tile });
+    fill_round(dc, (float)rTile.left, (float)rTile.top, (float)rTile.right,
+               (float)rTile.bottom, 8, g_theme.accent);
+    quick_draw_glyph(dc, L"\uE767", rTile.left, rTile.top, rTile.right, rTile.bottom,
+                     g_theme.on_accent);
+    const int tx = pad + tile + 10;
+    const bool recording = recorder_is_recording();
+    const bool paused = recorder_is_paused();
+    char status[32];
+    COLORREF status_color = g_theme.text2;
+    if (recording) {
+        if (paused) {
+            snprintf(status, sizeof(status), "Paused");
+            status_color = g_theme.yellow;
+        } else {
+            int secs = (int)recorder_elapsed_seconds();
+            snprintf(status, sizeof(status), "REC %02d:%02d", secs / 60, secs % 60);
+            status_color = g_theme.red;
+        }
+    } else if (g_cfg.enabled) {
+        snprintf(status, sizeof(status), "EQ on");
+        status_color = g_theme.accent;
+    } else {
+        snprintf(status, sizeof(status), "Bypassed");
+        status_color = g_theme.text2;
+    }
+    const int status_w = 96;
+    RECT rTitle = quick_shift_rect(f, { tx, pad + 1, f->width - pad - status_w, pad + 19 });
+    draw_text(dc, "LightAPO", rTitle.left, rTitle.top, rTitle.right - rTitle.left,
+              rTitle.bottom - rTitle.top, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+              g_title_font, g_theme.text);
+    RECT rVersion = quick_shift_rect(f, { tx, pad + 19, f->width - pad, pad + 34 });
+    draw_text(dc, "v" LIGHTAPO_VERSION_ANSI, rVersion.left, rVersion.top,
+              rVersion.right - rVersion.left, rVersion.bottom - rVersion.top,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    RECT rStatus = quick_shift_rect(f, { f->width - pad - status_w, pad + 2,
+                                         f->width - pad, pad + 18 });
+    draw_text(dc, status, rStatus.left, rStatus.top, rStatus.right - rStatus.left,
+              rStatus.bottom - rStatus.top, DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+              g_small_bold_font, status_color);
+
+    const RECT card = quick_shift_rect(f, f->rc_card);
+    fill_round(dc, (float)card.left, (float)card.top, (float)card.right,
+               (float)card.bottom, 8, g_theme.bg, &g_theme.card_border);
+
+    RECT rEq = quick_shift_rect(f, f->rc_eq);
+    quick_draw_button(dc, rEq, g_cfg.enabled ? "EQ On" : "Bypassed", g_cfg.enabled,
+                      f->hover == QUICK_HIT_EQ, f->pressed == QUICK_HIT_EQ, false);
+
+    RECT rPreset = quick_shift_rect(f, f->rc_preset);
+    draw_text(dc, "Preset", rPreset.left, rPreset.top, 54, rPreset.bottom - rPreset.top,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_small_font, g_theme.text2);
+    const int value_l = rPreset.left + 56;
+    const int value_r = quick_shift_rect(f, f->rc_preset_prev).left - 8;
+    std::string preset_label = (g_profile.empty() ? std::string("Default") : g_profile) +
+                               (g_unsaved ? " *" : "");
+    draw_text(dc, preset_label, value_l, rPreset.top, value_r - value_l,
+              rPreset.bottom - rPreset.top,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font, g_theme.text);
+    const bool can_cycle = quick_can_cycle_preset();
+    for (int i = 0; i < 2; i++) {
+        const int hit = i == 0 ? QUICK_HIT_PRESET_PREV : QUICK_HIT_PRESET_NEXT;
+        RECT rb = quick_shift_rect(f, i == 0 ? f->rc_preset_prev : f->rc_preset_next);
+        const bool hot = can_cycle && f->hover == hit;
+        const bool down = can_cycle && f->pressed == hit && hot;
+        COLORREF fill = !can_cycle ? g_theme.control
+                        : down ? g_theme.control_pressed
+                        : hot ? g_theme.control_hover : g_theme.control;
+        fill_round(dc, (float)rb.left, (float)rb.top, (float)rb.right, (float)rb.bottom,
+                   4, fill, &g_theme.control_border);
+        quick_draw_glyph(dc, i == 0 ? L"\uE76B" : L"\uE76C", rb.left, rb.top, rb.right,
+                         rb.bottom, can_cycle ? g_theme.text : g_theme.text2);
+    }
+
+    const RECT rTone = quick_shift_rect(f, f->rc_tone_label);
+    draw_text(dc, "TONE", rTone.left, rTone.top, rTone.right - rTone.left,
+              rTone.bottom - rTone.top, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+              g_small_bold_font, g_theme.text2);
+    char value_buf[32];
+    snprintf(value_buf, sizeof(value_buf), "%.2f dB", g_cfg.preamp_db);
+    quick_draw_slider(dc, quick_shift_rect(f, f->rc_preamp), "Preamp", value_buf,
+                      kPreampMin, kPreampMax, QUICK_HIT_PREAMP, f);
+    snprintf(value_buf, sizeof(value_buf), "%.2f dB", g_cfg.lowshelf_gain_db);
+    quick_draw_slider(dc, quick_shift_rect(f, f->rc_bass_gain), "Bass gain", value_buf,
+                      kBassGainMin, kBassGainMax, QUICK_HIT_BASS_GAIN, f);
+    snprintf(value_buf, sizeof(value_buf), "%.0f Hz", g_cfg.lowshelf_fc);
+    quick_draw_slider(dc, quick_shift_rect(f, f->rc_bass_freq), "Bass freq", value_buf,
+                      kBassFreqMin, kBassFreqMax, QUICK_HIT_BASS_FREQ, f);
+
+    RECT rClip = quick_shift_rect(f, f->rc_clip);
+    if (f->hover == QUICK_HIT_CLIP)
+        fill_round(dc, (float)rClip.left, (float)rClip.top, (float)rClip.right,
+                   (float)rClip.bottom, 6,
+                   blend_color(g_theme.bg, g_theme.text, g_dark ? 0.08f : 0.04f));
+    draw_text(dc, "Auto clip", rClip.left + 8, rClip.top, rClip.right - 56 - (rClip.left + 8),
+              rClip.bottom - rClip.top, DT_LEFT | DT_VCENTER | DT_SINGLELINE, g_font,
+              g_theme.text);
+    draw_switch(dc, rClip.right - 48, rClip.top + 6, g_clip_guard, false);
+
+    RECT rRec = quick_shift_rect(f, f->rc_record);
+    RECT rPause = quick_shift_rect(f, f->rc_pause);
+    quick_draw_button(dc, rRec, recording ? "Stop" : "Record", !recording,
+                      f->hover == QUICK_HIT_RECORD, f->pressed == QUICK_HIT_RECORD, false);
+    quick_draw_button(dc, rPause, paused ? "Resume" : "Pause", false,
+                      recording && f->hover == QUICK_HIT_PAUSE,
+                      recording && f->pressed == QUICK_HIT_PAUSE, !recording);
+
+    RECT rDiscard = quick_shift_rect(f, f->rc_discard);
+    if (f->confirm_discard && g_unsaved) {
+        fill_round(dc, (float)rDiscard.left, (float)rDiscard.top, (float)rDiscard.right,
+                   (float)rDiscard.bottom, 4, g_theme.control, &g_theme.control_border);
+        RECT yes = quick_shift_rect(f, f->rc_confirm_yes);
+        RECT no = quick_shift_rect(f, f->rc_confirm_no);
+        draw_text(dc, "Are you sure?", rDiscard.left + 10, rDiscard.top,
+                  yes.left - 4 - (rDiscard.left + 10), rDiscard.bottom - rDiscard.top,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font,
+                  g_theme.text);
+        COLORREF yfill = f->hover == QUICK_HIT_CONFIRM_YES
+                             ? shade_color(g_theme.accent, 1.10f) : g_theme.accent;
+        fill_round(dc, (float)yes.left, (float)yes.top, (float)yes.right, (float)yes.bottom,
+                   4, yfill, &g_theme.accent);
+        draw_text(dc, "Yes", yes.left, yes.top, yes.right - yes.left, yes.bottom - yes.top,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_button_font, g_theme.on_accent);
+        const bool no_hot = f->hover == QUICK_HIT_CONFIRM_NO;
+        fill_round(dc, (float)no.left, (float)no.top, (float)no.right, (float)no.bottom, 4,
+                   no_hot ? g_theme.control_hover : g_theme.bg,
+                   no_hot ? &g_theme.accent : &g_theme.control_border);
+        draw_text(dc, "No", no.left, no.top, no.right - no.left, no.bottom - no.top,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE, g_button_font, g_theme.text);
+    } else {
+        draw_plain_button(dc, rDiscard.left, rDiscard.top, rDiscard.right, rDiscard.bottom,
+                          "Discard changes", g_unsaved && f->hover == QUICK_HIT_DISCARD,
+                          g_unsaved && f->pressed == QUICK_HIT_DISCARD, !g_unsaved);
+    }
+
+    for (int i = 0; i < f->row_count; i++) {
+        const int id = f->row_id[i];
+        const RECT r = quick_shift_rect(f, f->rc_rows[i]);
+        if (f->hover == id)
+            fill_round(dc, (float)r.left, (float)r.top + 1, (float)r.right,
+                       (float)r.bottom - 1, 6,
+                       blend_color(g_theme.card, g_theme.text, g_dark ? 0.10f : 0.05f));
+        quick_draw_glyph(dc, f->row_glyph[i], r.left + 10, r.top, r.left + 34, r.bottom,
+                         g_theme.text2);
+        draw_text(dc, f->row_label[i], r.left + 40, r.top, r.right - 10 - (r.left + 40),
+                  r.bottom - r.top,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_font,
+                  g_theme.text);
+    }
+
+    RestoreDC(dc, saved);
+    if (f->scroll_max > 0) {
+        fill_round(dc, (float)(f->width - 6), 4.0f, (float)(f->width - 2),
+                   (float)(f->height - 4), 2,
+                   blend_color(g_theme.card, g_theme.card_border, 0.6f));
+        RECT th = quick_scroll_thumb(f);
+        fill_round(dc, (float)th.left, (float)th.top, (float)th.right, (float)th.bottom, 2,
+                   blend_color(g_theme.text2, g_theme.card, 0.25f));
+    }
+}
+
+static void quick_panel_scroll_set(QuickPanelState* f, int y)
+{
+    if (y < 0) y = 0;
+    if (y > f->scroll_max) y = f->scroll_max;
+    f->scroll_y = y;
+}
+
+static void quick_panel_scroll_drag(QuickPanelState* f, int mouse_y)
+{
+    const int top = 4, bottom = f->height - 4;
+    RECT th = quick_scroll_thumb(f);
+    const int th_h = th.bottom - th.top;
+    const int travel = (bottom - top) - th_h;
+    if (travel <= 0 || f->scroll_max <= 0) {
+        f->scroll_y = 0;
+        return;
+    }
+    int ny = mouse_y - f->scroll_drag_off - top;
+    if (ny < 0) ny = 0;
+    if (ny > travel) ny = travel;
+    f->scroll_y = (int)((long long)ny * f->scroll_max / travel);
+}
+
+static void quick_panel_request_close(QuickPanelState* f, HWND hwnd)
+{
+    if (f->done)
+        return;
+    f->done = true;
+    PostMessageA(hwnd, WM_CLOSE, 0, 0);
+}
+
+static void quick_cycle_profile(int direction)
+{
+    const int n = (int)g_profiles.size();
+    if (n < 2 || !g_main_hwnd)
+        return;
+    int idx = -1;
+    for (int i = 0; i < n; i++) {
+        if (_stricmp(g_profiles[i].c_str(), g_profile.c_str()) == 0) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx < 0)
+        idx = direction > 0 ? -1 : 0;
+    idx = (idx + direction + n) % n;
+    select_profile(g_main_hwnd, g_profiles[idx]);
+}
+
+static void quick_refresh()
+{
+    if (g_main_hwnd) {
+        check_external_config_change(g_main_hwnd);
+        InvalidateRect(g_main_hwnd, nullptr, FALSE);
+    }
+    scan_profile_dir();
+}
+
+static LRESULT CALLBACK quick_panel_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    QuickPanelState* f = (QuickPanelState*)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
+    if (msg == WM_NCCREATE) {
+        CREATESTRUCTA* cs = (CREATESTRUCTA*)lp;
+        f = (QuickPanelState*)cs->lpCreateParams;
+        f->hwnd = hwnd;
+        SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)f);
+        return TRUE;
+    }
+    if (!f)
+        return DefWindowProcA(hwnd, msg, wp, lp);
+    switch (msg) {
+    case WM_NCHITTEST:
+        return HTCLIENT;
+    case WM_SETCURSOR:
+        SetCursor(LoadCursorA(nullptr, IDC_ARROW));
+        return TRUE;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_ACTIVATE:
+        if (f->armed && LOWORD(wp) == WA_INACTIVE && !f->done)
+            quick_panel_request_close(f, hwnd);
+        return 0;
+    case WM_CAPTURECHANGED:
+        if (f->armed && !f->done && (HWND)lp != hwnd)
+            quick_panel_request_close(f, hwnd);
+        return 0;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        RECT rc;
+        HDC dc = BeginPaint(hwnd, &ps);
+        GetClientRect(hwnd, &rc);
+        const int w = rc.right - rc.left;
+        const int h = rc.bottom - rc.top;
+        HDC mem = CreateCompatibleDC(dc);
+        HBITMAP bmp = CreateCompatibleBitmap(dc, w > 0 ? w : 1, h > 0 ? h : 1);
+        HGDIOBJ old = SelectObject(mem, bmp);
+        quick_panel_paint(f, mem, w, h);
+        BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_MOUSEMOVE: {
+        SetCursor(LoadCursorA(nullptr, IDC_ARROW));
+        POINT pt = { (LONG)std::lround((short)LOWORD(lp) / g_scale),
+                     (LONG)std::lround((short)HIWORD(lp) / g_scale) };
+        if (f->dragging == QUICK_HIT_SCROLLBAR) {
+            quick_panel_scroll_drag(f, pt.y);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        if (f->dragging == QUICK_HIT_PREAMP || f->dragging == QUICK_HIT_BASS_GAIN ||
+            f->dragging == QUICK_HIT_BASS_FREQ) {
+            quick_apply_slider(f, f->dragging, pt.x);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        RECT cr = { 0, 0, f->width, f->height };
+        const int hit = quick_pt_in_rect(&cr, pt) ? quick_panel_hit(f, pt) : -1;
+        if (hit != f->hover) {
+            f->hover = hit;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    }
+    case WM_LBUTTONDOWN: {
+        POINT pt = { (LONG)std::lround((short)LOWORD(lp) / g_scale),
+                     (LONG)std::lround((short)HIWORD(lp) / g_scale) };
+        RECT cr = { 0, 0, f->width, f->height };
+        if (!quick_pt_in_rect(&cr, pt)) {
+            quick_panel_request_close(f, hwnd);
+            return 0;
+        }
+        const int hit = quick_panel_hit(f, pt);
+        if (hit == QUICK_HIT_SCROLLBAR) {
+            RECT th = quick_scroll_thumb(f);
+            if (quick_pt_in_rect(&th, pt))
+                f->scroll_drag_off = pt.y - th.top;
+            else {
+                f->scroll_drag_off = (th.bottom - th.top) / 2;
+                quick_panel_scroll_drag(f, pt.y);
+            }
+            f->dragging = QUICK_HIT_SCROLLBAR;
+            SetCapture(hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        if (hit == QUICK_HIT_PREAMP || hit == QUICK_HIT_BASS_GAIN ||
+            hit == QUICK_HIT_BASS_FREQ) {
+            f->pressed = hit;
+            f->dragging = hit;
+            f->hover = hit;
+            SetCapture(hwnd);
+            quick_apply_slider(f, hit, pt.x);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        f->pressed = hit;
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    }
+    case WM_RBUTTONDOWN:
+    case WM_MBUTTONDOWN:
+    case WM_XBUTTONDOWN: {
+        POINT pt = { (LONG)std::lround((short)LOWORD(lp) / g_scale),
+                     (LONG)std::lround((short)HIWORD(lp) / g_scale) };
+        RECT cr = { 0, 0, f->width, f->height };
+        if (!quick_pt_in_rect(&cr, pt))
+            quick_panel_request_close(f, hwnd);
+        return 0;
+    }
+    case WM_RBUTTONUP:
+    case WM_MBUTTONUP:
+    case WM_XBUTTONUP: {
+        POINT pt = { (LONG)std::lround((short)LOWORD(lp) / g_scale),
+                     (LONG)std::lround((short)HIWORD(lp) / g_scale) };
+        RECT cr = { 0, 0, f->width, f->height };
+        if (!quick_pt_in_rect(&cr, pt))
+            quick_panel_request_close(f, hwnd);
+        return 0;
+    }
+    case WM_LBUTTONUP: {
+        POINT pt = { (LONG)std::lround((short)LOWORD(lp) / g_scale),
+                     (LONG)std::lround((short)HIWORD(lp) / g_scale) };
+        RECT cr = { 0, 0, f->width, f->height };
+        if (f->dragging == QUICK_HIT_SCROLLBAR) {
+            f->dragging = -1;
+            return 0;
+        }
+        if (f->dragging == QUICK_HIT_PREAMP || f->dragging == QUICK_HIT_BASS_GAIN ||
+            f->dragging == QUICK_HIT_BASS_FREQ) {
+            const int dragging = f->dragging;
+            f->dragging = -1;
+            f->pressed = -1;
+            quick_apply_slider(f, dragging, pt.x);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        if (!quick_pt_in_rect(&cr, pt)) {
+            quick_panel_request_close(f, hwnd);
+            return 0;
+        }
+        const int hit = quick_panel_hit(f, pt);
+        f->pressed = -1;
+        if (f->confirm_discard) {
+            if (hit == QUICK_HIT_CONFIRM_YES && g_main_hwnd)
+                select_profile(g_main_hwnd, g_profile);
+            f->confirm_discard = false;
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        if (hit == QUICK_HIT_DISCARD && g_unsaved) {
+            f->confirm_discard = true;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (hit == QUICK_HIT_EQ && g_main_hwnd) {
+            toggle_eq(g_main_hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (hit == QUICK_HIT_PRESET_PREV) {
+            quick_cycle_profile(-1);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (hit == QUICK_HIT_PRESET_NEXT) {
+            quick_cycle_profile(1);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (hit == QUICK_HIT_CLIP && g_main_hwnd) {
+            toggle_clip_guard(g_main_hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (hit == QUICK_HIT_RECORD && g_main_hwnd) {
+            tray_toggle_record(g_main_hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (hit == QUICK_HIT_PAUSE && g_main_hwnd) {
+            toggle_recording_pause(g_main_hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (hit == QUICK_ROW_REFRESH) {
+            quick_refresh();
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (hit == QUICK_ROW_OPEN) {
+            f->chosen = hit;
+            f->done = true;
+            PostMessageA(hwnd, WM_CLOSE, 0, 0);
+        } else {
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    }
+    case WM_MOUSEWHEEL: {
+        POINT sp = { (short)LOWORD(lp), (short)HIWORD(lp) };
+        ScreenToClient(hwnd, &sp);
+        POINT pt = { (LONG)std::lround(sp.x / g_scale), (LONG)std::lround(sp.y / g_scale) };
+        g_wheel_accum += GET_WHEEL_DELTA_WPARAM(wp);
+        const int steps = g_wheel_accum / WHEEL_DELTA;
+        g_wheel_accum -= steps * WHEEL_DELTA;
+        if (steps == 0)
+            return 0;
+        const int hit = quick_panel_hit(f, pt);
+        if (hit == QUICK_HIT_PREAMP || hit == QUICK_HIT_BASS_GAIN ||
+            hit == QUICK_HIT_BASS_FREQ) {
+            char buf[96];
+            if (hit == QUICK_HIT_PREAMP) {
+                g_cfg.preamp_db = clamp_d(g_cfg.preamp_db + steps * kPreampStep,
+                                          kPreampMin, kPreampMax);
+                g_manual_preamp_db = g_cfg.preamp_db;
+                snprintf(buf, sizeof(buf), "Preamp: %.2f dB", g_cfg.preamp_db);
+            } else if (hit == QUICK_HIT_BASS_GAIN) {
+                g_cfg.lowshelf_gain_db = clamp_d(g_cfg.lowshelf_gain_db + steps * kBassGainStep,
+                                                 kBassGainMin, kBassGainMax);
+                snprintf(buf, sizeof(buf), "Bass gain: %.2f dB", g_cfg.lowshelf_gain_db);
+            } else {
+                g_cfg.lowshelf_fc = clamp_d(g_cfg.lowshelf_fc + steps * kBassFreqStep,
+                                            kBassFreqMin, kBassFreqMax);
+                snprintf(buf, sizeof(buf), "Bass freq: %.0f Hz", g_cfg.lowshelf_fc);
+            }
+            quick_slider_commit(buf);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        if (f->scroll_max <= 0)
+            return 0;
+        quick_panel_scroll_set(f, f->scroll_y + (steps > 0 ? -48 : 48) * (steps > 0 ? steps : -steps));
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    }
+    case WM_TIMER:
+        if (wp == QUICK_TIMER_WATCH) {
+            if (f->armed && !f->done && GetForegroundWindow() != hwnd &&
+                GetCapture() != hwnd)
+                quick_panel_request_close(f, hwnd);
+        } else if (wp == QUICK_TIMER_SYNC) {
+            if (!f->done) {
+                if (f->confirm_discard && !g_unsaved)
+                    f->confirm_discard = false;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+        }
+        return 0;
+    case WM_KEYDOWN:
+        if (wp == VK_ESCAPE) {
+            if (f->confirm_discard) {
+                f->confirm_discard = false;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            } else {
+                quick_panel_request_close(f, hwnd);
+            }
+        } else if (wp == VK_UP || wp == VK_PRIOR) {
+            quick_panel_scroll_set(f, f->scroll_y - (wp == VK_PRIOR ? 200 : 48));
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (wp == VK_DOWN || wp == VK_NEXT) {
+            quick_panel_scroll_set(f, f->scroll_y + (wp == VK_NEXT ? 200 : 48));
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (wp == VK_HOME) {
+            quick_panel_scroll_set(f, 0);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (wp == VK_END) {
+            quick_panel_scroll_set(f, f->scroll_max);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    case WM_CLOSE:
+        f->done = true;
+        ReleaseCapture();
+        DestroyWindow(hwnd);
+        return 0;
+    case WM_DESTROY:
+        KillTimer(hwnd, QUICK_TIMER_SYNC);
+        KillTimer(hwnd, QUICK_TIMER_WATCH);
+        f->done = true;
+        return 0;
+    }
+    return DefWindowProcA(hwnd, msg, wp, lp);
+}
+
+static int show_tray_quick_panel(POINT anchor)
+{
+    static bool registered = false;
+    static bool open = false;
+    if (open)
+        return 0;
+    const char* cls = "LightAPOTrayFlyout";
+    if (!registered) {
+        WNDCLASSA wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.style = CS_HREDRAW | CS_VREDRAW;
+        wc.lpfnWndProc = quick_panel_proc;
+        wc.hInstance = GetModuleHandleA(nullptr);
+        wc.hCursor = LoadCursorA(nullptr, IDC_ARROW);
+        wc.lpszClassName = cls;
+        if (!RegisterClassA(&wc))
+            return 0;
+        registered = true;
+    }
+
+    QuickPanelState f;
+    f.hover = -1;
+    f.pressed = -1;
+    f.dragging = -1;
+    f.row_id[0] = QUICK_ROW_OPEN;
+    f.row_label[0] = "Open LightAPO";
+    f.row_glyph[0] = L"\uE8A7";
+    f.row_id[1] = QUICK_ROW_REFRESH;
+    f.row_label[1] = "Refresh";
+    f.row_glyph[1] = L"\uE72C";
+    f.row_count = 2;
+    quick_panel_layout(&f);
+
+    RECT work;
+    HMONITOR mon = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi;
+    mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoA(mon, &mi)) {
+        work = mi.rcWork;
+    } else if (!SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0)) {
+        work.left = 0;
+        work.top = 0;
+        work.right = GetSystemMetrics(SM_CXSCREEN);
+        work.bottom = GetSystemMetrics(SM_CYSCREEN);
+    }
+    const int margin = px(8.0f);
+    int max_h = (work.bottom - work.top) - margin * 2;
+    if (max_h < px(200.0f))
+        max_h = work.bottom - work.top;
+    int phys_w = px((float)f.width);
+    int phys_h = px((float)f.height);
+    if (phys_h > max_h) {
+        f.height = (int)std::lround((double)max_h / g_scale);
+        if (f.height < 1)
+            f.height = 1;
+        f.scroll_max = f.content_h - f.height;
+        if (f.scroll_max < 0)
+            f.scroll_max = 0;
+        f.scroll_y = 0;
+        phys_h = px((float)f.height);
+    }
+
+    HWND hwnd = CreateWindowExA(WS_EX_TOOLWINDOW, cls, "LightAPO", WS_POPUP | WS_CLIPCHILDREN,
+                                0, 0, phys_w, phys_h, nullptr, nullptr,
+                                GetModuleHandleA(nullptr), &f);
+    if (!hwnd)
+        return 0;
+    open = true;
+    HRGN rgn = CreateRoundRectRgn(0, 0, phys_w + 1, phys_h + 1, px(24.0f), px(24.0f));
+    if (rgn)
+        SetWindowRgn(hwnd, rgn, TRUE);
+
+    int x = work.right - phys_w - margin;
+    int y = work.bottom - phys_h - margin;
+    if (x < work.left)
+        x = work.left;
+    if (x + phys_w > work.right)
+        x = work.right - phys_w;
+    if (y < work.top)
+        y = work.top;
+    if (y + phys_h > work.bottom)
+        y = work.bottom - phys_h;
+
+    SetWindowPos(hwnd, HWND_TOPMOST, x, y, phys_w, phys_h, SWP_SHOWWINDOW);
+    SetForegroundWindow(hwnd);
+    SetFocus(hwnd);
+    SetCapture(hwnd);
+    f.armed = true;
+    SetTimer(hwnd, QUICK_TIMER_WATCH, 200, nullptr);
+    SetTimer(hwnd, QUICK_TIMER_SYNC, 500, nullptr);
+    InvalidateRect(hwnd, nullptr, FALSE);
+    UpdateWindow(hwnd);
+
+    MSG msg;
+    bool saw_quit = false;
+    UINT quit_code = 0;
+    while (!f.done) {
+        const BOOL got = GetMessageA(&msg, nullptr, 0, 0);
+        if (got <= 0) {
+            if (got == 0) {
+                saw_quit = true;
+                quit_code = (UINT)msg.wParam;
+            }
+            break;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+    ReleaseCapture();
+    if (IsWindow(hwnd))
+        DestroyWindow(hwnd);
+    open = false;
+    if (saw_quit)
+        PostQuitMessage((int)quit_code);
+    return f.chosen;
+}
+
+static void show_tray_quick_panel_choice(HWND hwnd, POINT anchor)
+{
+    const int chosen = show_tray_quick_panel(anchor);
+    if (chosen == QUICK_ROW_OPEN)
+        tray_show_window(hwnd);
+}
+
 // Hidden or minimized, nothing is drawn: Auto clip and the tray icon only need a slow check.
 // Auto clip ignores clips older than 250 ms, so the slow interval must stay below that.
 static void set_ui_timers(HWND hwnd, bool visible)
@@ -4723,8 +5634,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TRAY_CALLBACK:
         switch (LOWORD(lp)) {
         case WM_LBUTTONUP:
-            if (GetTickCount() - g_last_tray_dblclick > GetDoubleClickTime())
+            if (GetTickCount() - g_last_tray_dblclick > GetDoubleClickTime()) {
+                GetCursorPos(&g_tray_click_pt);
                 SetTimer(hwnd, TIMER_TRAY_CLICK, GetDoubleClickTime(), nullptr);
+            }
             break;
         case WM_LBUTTONDBLCLK:
             KillTimer(hwnd, TIMER_TRAY_CLICK);
@@ -5493,7 +6406,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp == TIMER_TRAY_CLICK) {
             KillTimer(hwnd, TIMER_TRAY_CLICK);
-            show_tray_status_summary();
+            if (quick_panel_enabled())
+                show_tray_quick_panel_choice(hwnd, g_tray_click_pt);
             return 0;
         }
         if (wp == TIMER_SAVE) {

@@ -21,6 +21,7 @@ enum {
     TRAY_ID_SETTINGS = 2014,
     TRAY_ID_UPDATE = 2015,
     TRAY_ID_MIXER = 2016,
+    TRAY_ID_SHOW_MINI = 2017,
     LIMITER_ID_TOGGLE = 2100,
     LIMITER_ID_CEILING_BASE = 2110,
     LIMITER_ID_RELEASE_BASE = 2120,
@@ -110,6 +111,21 @@ inline double tray_limiter_release_ms(int index)
     return (index >= 0 && index < kTrayLimiterReleaseCount) ? values[index] : 0.0;
 }
 
+// Maps a horizontal slider position (logical px) to a snapped value.
+inline double tray_slider_value(double x, double left, double width, double lo, double hi,
+                                double step)
+{
+    if (width <= 0.0 || hi <= lo || step <= 0.0)
+        return lo;
+    double t = (x - left) / width;
+    if (t < 0.0) t = 0.0;
+    if (t > 1.0) t = 1.0;
+    double v = std::round((lo + t * (hi - lo)) / step) * step;
+    if (v < lo) v = lo;
+    if (v > hi) v = hi;
+    return v;
+}
+
 enum TrayCommandAction {
     TRAY_CMD_NONE = 0,
     TRAY_CMD_SHOW,
@@ -128,7 +144,8 @@ enum TrayCommandAction {
     TRAY_CMD_AUTOLEVEL,
     TRAY_CMD_SOURCE,
     TRAY_CMD_QUIT,
-    TRAY_CMD_PROFILE
+    TRAY_CMD_PROFILE,
+    TRAY_CMD_SHOW_MINI
 };
 
 struct TrayCommand {
@@ -152,6 +169,7 @@ inline TrayCommand tray_decode_command(int cmd, int profile_count)
     case TRAY_ID_PAUSE: return { TRAY_CMD_PAUSE, 0 };
     case TRAY_ID_AUTOLEVEL: return { TRAY_CMD_AUTOLEVEL, 0 };
     case TRAY_ID_QUIT: return { TRAY_CMD_QUIT, 0 };
+    case TRAY_ID_SHOW_MINI: return { TRAY_CMD_SHOW_MINI, 0 };
     default: break;
     }
     if (cmd >= LIMITER_ID_CEILING_BASE && cmd < LIMITER_ID_CEILING_BASE + kTrayLimiterCeilingCount)
@@ -177,6 +195,7 @@ struct TrayMenuFlags {
     bool paused;
     bool auto_level;
     int rec_source;
+    bool show_quick_panel;
 };
 
 struct TrayMenuItemState {
@@ -243,6 +262,10 @@ inline TrayMenuItemState tray_menu_item_state(TrayCommandAction action, const Tr
         break;
     case TRAY_CMD_QUIT:
         item.label = "Quit";
+        break;
+    case TRAY_CMD_SHOW_MINI:
+        item.label = "Show quick panel";
+        item.checked = flags.show_quick_panel;
         break;
     default:
         break;

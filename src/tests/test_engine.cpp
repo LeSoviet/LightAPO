@@ -953,6 +953,28 @@ static void run_tray_checks()
           strcmp(tray_menu_item_state(TRAY_CMD_SETTINGS, flags, 0).label, "Settings...") == 0 &&
           strcmp(tray_menu_item_state(TRAY_CMD_QUIT, flags, 0).label, "Quit") == 0,
           "tray menu static labels", 0.0);
+    flags.show_quick_panel = true;
+    item = tray_menu_item_state(TRAY_CMD_SHOW_MINI, flags, 0);
+    check(strcmp(item.label, "Show quick panel") == 0 && item.checked && item.enabled,
+          "tray menu show quick panel checked", 0.0);
+    flags.show_quick_panel = false;
+    item = tray_menu_item_state(TRAY_CMD_SHOW_MINI, flags, 0);
+    check(strcmp(item.label, "Show quick panel") == 0 && !item.checked && item.enabled,
+          "tray menu show quick panel unchecked", 0.0);
+    cmd = tray_decode_command(TRAY_ID_SHOW_MINI, 0);
+    check(cmd.action == TRAY_CMD_SHOW_MINI, "tray command maps show quick panel", 0.0);
+
+    // Quick panel sliders: click/drag position maps to a snapped value inside bounds.
+    check(std::fabs(tray_slider_value(26.0, 26.0, 272.0, -12.0, 12.0, 0.25) - (-12.0)) < 1e-9 &&
+          std::fabs(tray_slider_value(298.0, 26.0, 272.0, -12.0, 12.0, 0.25) - 12.0) < 1e-9 &&
+          std::fabs(tray_slider_value(162.0, 26.0, 272.0, -12.0, 12.0, 0.25)) < 1e-9,
+          "tray slider maps ends and center", 0.0);
+    check(std::fabs(tray_slider_value(0.0, 26.0, 272.0, 20.0, 200.0, 1.0) - 20.0) < 1e-9 &&
+          std::fabs(tray_slider_value(999.0, 26.0, 272.0, 20.0, 200.0, 1.0) - 200.0) < 1e-9,
+          "tray slider clamps outside the track", 0.0);
+    check(std::fabs(tray_slider_value(26.0 + 272.0 * 0.5, 26.0, 272.0, 20.0, 250.0, 1.0) - 135.0) < 1e-9 &&
+          std::fabs(tray_slider_value(26.0 + 272.0 * 0.3333, 26.0, 272.0, 20.0, 250.0, 1.0) - 97.0) < 1e-9,
+          "tray slider snaps to the configured step", 0.0);
 
     char summary[128] = "";
     tray_status_summary(true, "Rock", summary, sizeof(summary));

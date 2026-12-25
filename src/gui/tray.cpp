@@ -129,6 +129,10 @@ static void dispatch_tray_command(const TrayMenuHost& host, int cmd)
         if (host.quit)
             host.quit(host.hwnd);
         break;
+    case TRAY_CMD_SHOW_MINI:
+        if (host.toggle_show_quick_panel)
+            host.toggle_show_quick_panel(host.hwnd);
+        break;
     case TRAY_CMD_PROFILE:
         if (host.select_profile && host.profiles && c.value >= 0 &&
             c.value < (int)host.profiles->size())
@@ -147,6 +151,9 @@ void show_tray_menu(const TrayMenuHost& host)
     const TrayMenuFlags& flags = host.flags;
     TrayMenuItemState item;
 
+    item = tray_menu_item_state(TRAY_CMD_SHOW_MINI, flags, 0);
+    AppendMenuA(menu, tray_item_flags(item), TRAY_ID_SHOW_MINI, item.label);
+    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
     item = tray_menu_item_state(TRAY_CMD_SHOW, flags, 0);
     AppendMenuA(menu, tray_item_flags(item), TRAY_ID_SHOW, item.label);
     if (flags.update_available) {
