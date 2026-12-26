@@ -2,6 +2,12 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-25 - v1.4.1 release
+
+- Released `v1.4.1` from `main`: idle-cost optimization — LightLink publishes only on serialized-state change with a 2 s heartbeat (stack buffer, no `WRITE_THROUGH`), GUI timers gated while hidden/not recording, mixer icon cache pruned for gone apps, APO meter publish throttled to 16 ms (~60 Hz) with stale GR publishing 0, and the main paint-cache experiment reverted (per-paint DC+bitmap; a long-lived DC broke fresh GDI+ curve/meter drawing).
+- Files: `src/apo/LightAPO.cpp`, `src/gui/eq_gui.cpp`, `src/gui/lightlink.cpp`, `src/gui/mixer_window.cpp`, `AGENTS.md`, `src/common/app_version.h`, `src/setup/setup.manifest`, this file.
+- Verified: `scripts\build.bat` BUILD_OK (setup VERSIONINFO 1.4.1), `build\test_engine.exe` exit 0, `build\test_com.exe` exit 0. Packaged locally without installing (no GUI launched, no UAC, installed copy untouched): `dist\LightAPO-v1.4.1-win64.zip` (3892448 bytes, SHA256 45e97342b3e4bba366f2536ea29526a3264ce0ba1e36e71aa19574a7ce5ffd8c) and `LightAPO-Setup.exe` (6340096 bytes, SHA256 426947706c3eb4ce434a047c5526bd2511a1a00408cb567cb06f24aa3feda7a8`) with `.sha256` files. Release assets published by the Release workflow on tag push (may be rebuilt/replaced by the workflow). Open follow-up: live check of paint/timers/meter and hub GR by the parent session; local install left on the previous build.
+
 ## 2026-12-25 - local release package prepared (not published): v1.4.0
 
 - Files: `docs/memory.md` (this entry); artifacts under `build\qa-rel\LightAPO-1.4.0-local-20261225\`. Not committed, not published, no version bump.
