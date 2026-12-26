@@ -1,5 +1,6 @@
 build/
 dist/
+*.o
 *.obj
 *.pdb
 *.ilk
@@ -8,4 +9,11 @@ dist/
 *.exp
 *.exe
 *.dll
+*.zip
+*.sha256
+*.log
 *.raw
+.vs/
+*.user
+Thumbs.db
+Desktop.ini

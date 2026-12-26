@@ -14,40 +14,24 @@ description: Work safely on LightAPO's APO DSP, Win32 GUI, recorder pipeline, Re
    - `LightEqMeterShared` / `LightEqFlatShared` layout in `src/common/meter_shared.h`.
    - `recorder_save_folder_wide()` and `audio_recorder.h` API.
 
-## Context Zoom (hard method)
+## Context Zoom
 
-- **Zoom in**: smallest repro, exact call site, verify locally. For
-  well-localized defects only.
-- **Zoom out**: before editing shared infrastructure (GUI text/gfx caches,
-  format registry, `LightEqConfig`/shared-memory layouts, APO<->GUI state),
-  enumerate every consumer and writer of the shared state and re-check
-  invariants: never hold a pointer into a container across nested calls that
-  can mutate it (swap/realloc — copy the value or re-fetch); cache keys must
-  include every dimension that changes the artifact unless provably
-  compensated at use; cached rasterized text must composite in the
-  renderer's blending space (DirectWrite ClearType = linear light, sRGB
-  transfer; gamma-space compositing produces rainbow fringes).
-- Symptom in several surfaces at once ⇒ shared layer (zoom out); in exactly
-  one place ⇒ zoom in. Full definition in the global rules and in
-  `windows_tools\AGENTS.md`.
-- Levels: N0 sample/line · N1 DSP block/GUI component · N2 pipeline
-  (APO→GUI→config) · N3 global state/config/shared memory · N4 OS, audio
-  driver, endpoint, hardware. Declare the level; one hypothesis + prediction
-  at a time, cheapest refuting test first.
-- Mandatory zoom-out triggers: 2 failed attempts at one level; a measurement
-  contradicts the local code; the fix needs magic numbers/sleeps/special
-  cases; works isolated, fails integrated; same symptom elsewhere; previous
-  fix moved the problem. After 3 zoom-outs without progress, stop and hand
-  over the log (discarded hypotheses + missing datum).
-- APO profile: record OS build, endpoint, driver version, sample rate/bit
-  depth/channels, buffer size and other installed APOs before theorizing.
-  "No effect" ⇒ verify APO registration on the endpoint first (driver/Windows
-  updates unregister it; exclusive/ASIO paths bypass it). Clicks/dropouts ⇒
-  measure process time vs buffer duration and DPC latency at N4 before
-  touching DSP math. Crashes ⇒ analyze the `audiodg.exe` dump, not the GUI.
-  Group field failures by (OS + driver + device) to find the common factor;
-  ship a consent-based diagnostic package without personal data. Every
-  install change must be reversible without leaving the user silent.
+Method: condensed Context zoom in this repo's `AGENTS.md` (Portable agent rules) governs; an optional user-level fuller method may expand it when present. Do not fork the method here.
+LightAPO delta only — shared state to enumerate before editing shared
+infrastructure: GUI text/gfx caches, format registry, `LightEqConfig` and
+shared-memory layouts (`meter.bin`/`flat.bin`), APO<->GUI/LightLink state.
+Local levels: N0 sample/line · N1 DSP block/GUI component · N2 pipeline
+(APO→GUI→config) · N3 global state/config/shared memory · N4 OS, audio
+driver, endpoint, hardware.
+APO profile: record OS build, endpoint, driver version, sample rate/bit
+depth/channels, buffer size and other installed APOs before theorizing.
+"No effect" ⇒ verify APO registration on the endpoint first (driver/Windows
+updates unregister it; exclusive/ASIO paths bypass it). Clicks/dropouts ⇒
+measure process time vs buffer duration and DPC latency at N4 before
+touching DSP math. Crashes ⇒ analyze the `audiodg.exe` dump, not the GUI.
+Group field failures by (OS + driver + device) to find the common factor;
+ship a consent-based diagnostic package without personal data. Every
+install change must be reversible without leaving the user silent.
 
 ## Common Tasks
 
@@ -64,6 +48,7 @@ description: Work safely on LightAPO's APO DSP, Win32 GUI, recorder pipeline, Re
 - Use existing helpers and theme fields; never hardcode colors unless matching an existing state pattern.
 - When adding a clickable area, update all five places: paint/hover, `hit_test_and_begin_drag` or view mouse-down, `WM_MOUSEMOVE`, `WM_LBUTTONUP`, `WM_MOUSELEAVE`/`WM_CAPTURECHANGED` resets.
 - Keep text labels short and English; avoid literal tutorial text in footers.
+- UI rules below are a summary only: the canonical, normative UI rules (spacing, typography, colors, popups, prompts, mixer geometry) live in `skills\lightapo-ui\SKILL.md` and win on any conflict. Read that skill before any UI change.
 - Spacing: use the 4/8/12/16 px scale; >= 8 px between controls/buttons; scrollable lists keep a standardized 12 px between content and scrollbar (center scrollbars in their gutter; volume/EQ sliders are exempt); never crowd card edges.
 - Text hierarchy: title (semibold largest, primary) > subtitle (small regular, secondary) > column/section headers (semibold, secondary/uppercase) > body/values (regular body, primary) > hints/metadata (small regular, secondary) > status feedback (small semibold, accent). Never render title, description, section header and status in the same style/color.
 - Always inspect a screenshot of the changed window for spacing and text hierarchy before finishing.
@@ -71,7 +56,7 @@ description: Work safely on LightAPO's APO DSP, Win32 GUI, recorder pipeline, Re
 - Strict colors and theme: no hardcoded button colors and no fixed green/red for actions. Positive/confirm/active controls (Save/OK, Play, Record, Bypass global on-off, auto-clip, selected toggles, active state labels) use `g_theme.accent` + `g_theme.on_accent`. Cancel/discard/negative controls (Ignore/discard, Pause, Stop) use the neutral `control`/`control_hover`/`control_pressed`/`control_border`/`text` pair. Green/red are only for meters, clipping/recording indicators and non-button marks; the meter palette (`Theme::green`/`yellow`/`red`) is derived in `load_theme()` by tinting the semantic colors with the current Windows accent, never hardcoded per window. Route theme changes through `Theme`/`g_theme` (mixer via `mixer_set_theme`) so light/dark and user accent stay consistent.
 - Strict typography and icons: use only shared fonts (`g_font`, `g_small_font`, `g_small_bold_font`, `g_title_font`, `g_header_font`, `g_button_font`, `g_icon_font`) and the defined text hierarchy. Every button label in main, presets, recordings, prompts and mixer uses the same 13 px semibold button font (`g_button_font` / mixer `button_font`); fields/selectors keep body font. Use `g_icon_font` native glyphs (Segoe Fluent Icons, fallback Segoe MDL2 Assets; chevron down U+E70D, up U+E70E) drawn through `draw_text`/DirectWrite for chevrons, arrows and similar controls. No hand-drawn 1 px GDI chevrons or pixelated lines.
 - Strict popup placement: dropdown/popup menus must anchor to the trigger control: `px()` the logical trigger rect, `ClientToScreen()`, left-align below with the standard 8 px logical gap, flip above only when the monitor work area is too small, and clamp horizontally to the work area. Never open at the cursor or at an unrelated/stale coordinate.
-- Strict prompts and preset flow: prompt text uses the full inner width, centered horizontally and vertically, and the button group is centered; never keep off-center hard-coded rects. Selecting a preset or history snapshot in Presets closes that window and returns to main (Save/Discard are on main); preset rows only carry a `Delete` text button for user presets (hover/pressed fill with accent + on_accent; neutral when disabled), not Save/Rename. Header buttons (`Back`/`History`) copy the exact `draw_plain_button` style of `Source`/`Recordings`, text-only and centered (no custom icon buttons); do not duplicate Close when the native title bar closes the window. Mixer is a sub-window: author on the 960x824 canvas and scale uniformly via `kLayoutScale` into an 880x720 client so its close button is clearly separated from main's close button and cannot be misclicked.
+- Strict prompts and preset flow: prompt text uses the full inner width, centered horizontally and vertically, and the button group is centered; never keep off-center hard-coded rects. Selecting a preset or history snapshot in Presets closes that window and returns to main (Save/Discard are on main); preset rows only carry a `Delete` text button for user presets (hover/pressed fill with accent + on_accent; neutral when disabled), not Save/Rename. Header buttons (`Back`/`Snapshots`) copy the exact `draw_plain_button` style of `Source`/`Recordings`, text-only and centered (no custom icon buttons); do not duplicate Close when the native title bar closes the window. Mixer is a sub-window: author on the 960x824 canvas and scale uniformly via `kLayoutScale` into an 880x756 client so its close button is clearly separated from main's close button and cannot be misclicked.
 - Presets window reads `g_profiles`/`g_profile`, reloads history via `list_history_files`, and reuses existing `action_*` functions.
 - Recordings window uses per-row action hit-testing (Copy then Play/Stop), draggable scrollbar, wheel scrolling and playback through `recording_player.*` (Media Foundation `IMFSourceReader` PCM decode + `waveOut`); timer `1` resets Play/Stop when playback ends. Never use MCI `mpegvideo` for playback: it creates a visible video window for MP4 and hiding it causes a blink.
 
@@ -83,7 +68,7 @@ description: Work safely on LightAPO's APO DSP, Win32 GUI, recorder pipeline, Re
 - Recorder output is MP3 by default or MP4 (AAC + H.264 black frame) via the `Output` toggle; both use the Media Foundation SinkWriter audio path.
 - Manual gains: `recorder_set_manual_gains(mic_db, stereo_db)`; moving either slider calls it and disables auto-level.
 - Auto-level: reference is stereo envelope; mic only, clamped 0.2..8.0 gain, fast down/slow up, instantaneous RMS limiter.
-- Stop saves MP3 automatically; tray stop additionally copies the file to clipboard and sends a native `Shell_NotifyIcon` notification.
+- Every user stop (GUI Stop button, tray, hotkey) saves and calls `finish_recording_ui(hwnd, true, true)`: copies the file to the clipboard and sends a native notification.
 
 ### Installer / portable paths
 
@@ -94,12 +79,12 @@ description: Work safely on LightAPO's APO DSP, Win32 GUI, recorder pipeline, Re
 
 ## Verification Checklist
 
-- **UI/style-only delivery:** build + tests, then launch `build\LightAPO.exe` (stop the previous GUI process first) and leave it open for inspection. Do **not** run setup/installer, APO driver reinjection or COM/endpoint registration for UI-only changes. Optionally replace only `%ProgramFiles%\LightAPO\LightAPO.exe` without reinstalling.
-- **Real logic/runtime delivery:** when touching APO/DSP, COM/endpoint registration, installer/uninstaller/setup payload, audio paths/service behavior, run `scripts\release-local.ps1 -BackupDir <dir>` (accept UAC), verify installed `LightAPO.exe` and `LightAPO.dll` hashes match `build\`, and leave installed `LightAPO.exe` open. Releases/explicit requests always use this path.
+- **UI/style-only delivery (phase 2, parent session only):** build + tests, then launch `build\LightAPO.exe` (stop the previous GUI process first) and leave it open for inspection. Do **not** run setup/installer, APO driver reinjection or COM/endpoint registration for UI-only changes. Optionally replace only `%ProgramFiles%\LightAPO\LightAPO.exe` without reinstalling.
+- **Real logic/runtime delivery (phase 2, parent session only):** when touching APO/DSP, COM/endpoint registration, installer/uninstaller/setup payload, audio paths/service behavior, run `scripts\release-local.ps1 -BackupDir <dir>` (accept UAC), verify installed `LightAPO.exe` and `LightAPO.dll` hashes match `build\`, and leave installed `LightAPO.exe` open. Releases/explicit requests always use this path.
 - If UAC is declined, install fails or a check was skipped, report it plainly with the actual output and which build/version is running.
 - `scripts\build.bat` → ends with `BUILD_OK`.
 - `build\test_engine.exe` → exit 0.
-- For COM/APO work: `build\test_com.exe` (offline processing and flat capture check; uses a temporary data folder).
+- `build\test_com.exe` -> exit 0 (canonical test set for every code change: `test_engine` + `test_com`; offline processing and flat capture check, uses a temporary data folder).
 - GUI smoke test: capture (`PrintWindow`) and inspect main, More, Microphone, Connectors, Presets, history view, Mixer and Recordings after UI changes; verify title, buttons, presets list, bypass/clip states, recorder order/status and pause/resume. For UI rules always read `skills\lightapo-ui\SKILL.md`.
 - Installer smoke test: run `scripts\release-local.ps1 -BackupDir <dir>`; verify installed executable hash matches build and window title shows the expected version.
 - Do not leave test recordings, test presets or test registry values behind.

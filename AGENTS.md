@@ -2,11 +2,24 @@
 
 LightAPO is a standalone Windows audio toolkit that replaces Equalizer APO, Peace, Realtek Audio Console controls and Free PC Audio Recorder in one native C++/Win32 app.
 
+## Portable agent rules (self-contained)
+
+This repo is self-contained: these rules apply in any clone, on any machine, with any agent tool or none. Optional user-level or workspace-level rules may add to — never replace — this block; identical wording across layers is intentional (loaders merge texts, they do not enforce precedence), so a rule needed everywhere is repeated verbatim instead of referenced.
+
+- Precedence: explicit user request > safety/Safe testing > this file > active repo skill > memory/history (never normative).
+- Safe by default (phase 1): investigation, tests, subagents, audits and docs-only work do not launch/close/kill/elevate/install/schedule apps, send synthetic input, trigger UAC, or touch the user's live session. Pure tests, static review, sandbox runs and attach-only measurement only; report what was not verified live.
+- Delivery (phase 2): only the parent session, only for code changes, only with the user present or on explicit request in this session. Subagents never deliver; they hand back build + checks + what was not verified live. A phase-2 code edit ends with the local rebuild installed/running (the copy this machine actually runs) left open for the user to test, with checks reported. Docs/rules-only and audit tasks end at phase 1 with a plain report.
+- Context zoom in debugging, fixes and edits (micro/macro): zoom in (micro) = smallest repro and exact call site before changing code; zoom out (macro) = who contains/controls it, who consumes the result, and shared state (caches, registries, handles, config) before editing shared infrastructure. A symptom in several surfaces ⇒ shared layer, zoom out; in exactly one place ⇒ zoom in. Enumerate every consumer/writer and re-check aliasing, cache-key completeness and cross-context reuse. Declare the level when diagnosing (not for trivial edits). This condensed form is the portable method; a fuller method in optional user-level rules may expand it when present, never contradict it.
+- Git/language: never commit/push/tag/publish unless explicitly asked; Conventional Commits in English. Chat in Spanish; code, docs and artifacts in English.
+- Verification/tests by phase: while iterating, compile only (use the repo's fast/skip-tests build path when one exists) and run only the pure test exe when pure logic changed. The full gate — complete build, full test set, installer/sandbox and visual checks — runs at phase-2 delivery, pre-release or release only; never run slow or invasive suites per iteration. Report actual output; if a check was not run or failed, say so plainly.
+
+Canonical homes: invariants here, UI rules in `skills\lightapo-ui\SKILL.md`, task detail in `skills\lightapo-engineering\SKILL.md`. `docs\memory.md` is a non-normative handoff log.
+
 ## Commands
 
 | Command | Purpose |
 |---|---|
-| `scripts\build.bat` | Build APO DLL, GUI, setup executable and test binaries |
+| `scripts\build.bat` | Build APO DLL, GUI, setup executable and test binaries. `scripts\build.bat skip-tests` = DLL+GUI only, no test/setup binaries (iteration fast path) |
 | `build\test_engine.exe` | Verify DSP engine/config loading |
 | `build\test_com.exe` | Verify APO COM exports and offline processing pipeline |
 | `scripts\release-local.ps1 -BackupDir <dir>` | Build, test, package, optionally update backup and install the same build locally (verifies installed hash) |
@@ -64,7 +77,7 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 
 - All layout is logical at 96 DPI and scaled by `g_scale`; use existing helpers (`px`, `draw_text`, `fill_round`, `draw_thumb`, `draw_plain_button`, `draw_action_button`).
 - Preserve theme colors, hover/pressed states and live-state reads (never cache toggle state without reading system state).
-- Header order: profile button, Save icon, Ignore icon, Settings, power-icon Bypass. Bypass/EQ: green = on, neutral = off. CLIP: green = auto-clip on, neutral = off, red only while clipping.
+- Header order: profile button, Save icon, Ignore icon, Settings, power-icon Bypass. Bypass/EQ and CLIP are controls: active state uses `g_theme.accent` + `g_theme.on_accent`, neutral = off; CLIP turns red only while clipping.
 - Tray icon states: green = EQ on, grayscale = EQ off, red dot overlay = recording (combined states supported).
 - Tray menu: Show quick panel (checked, `HKCU\Software\LightAPO\TrayMiniLayout`, default on), Open LightAPO, EQ Enabled, Auto clip, Presets submenu, Recorder submenu (Record/Stop, Pause/Resume, Auto-level, Source, Recent recordings), Settings, Quit. Tray left click opens the custom quick panel (class `LightAPOTrayFlyout`, 324 logical px wide, anchored bottom-right of the anchor monitor work area with an 8 px scaled margin, scrolls when short): header with icon/name/version/status, EQ On/Bypassed, preset prev/next, TONE sliders for Preamp (`preamp_db`), Bass gain (`lowshelf_gain_db`) and Bass freq (`lowshelf_fc`) with drag/click/wheel editing that marks the preset unsaved and saves through the normal debounce, Auto clip switch, Record/Stop and Pause/Resume, Discard changes with inline Are you sure? Yes/No confirmation, plus Refresh and Open LightAPO rows (Open LightAPO last, at the bottom); Quit is never inside the panel. Opening the panel never shows the main window. Double click opens the main window; when Show quick panel is off left click does nothing (no notification). Closes on outside click (any mouse button), deactivation, capture loss, Escape and WM_CLOSE; 200 ms watchdog when neither foreground nor capture; guard against double open; arm close handlers after show/focus.
 - Do not add literal tutorial text where concise labels suffice; keep status feedback contextual.
@@ -109,8 +122,8 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 - Keep changes focused; match existing naming/style; no broad refactors unless requested.
 - Never commit, push, tag or publish releases unless the user explicitly asks.
 - Never expose local user paths, personal data or machine-specific configuration in docs, tests, comments or code.
-- After code changes run `scripts\build.bat` and `build\test_engine.exe`; for UI/recorder changes also verify the affected flows manually or with controlled smoke tests and inspect real window captures (PrintWindow) across the affected windows.
-- **Delivery by change type (optimal workflow):**
+- After code changes run `scripts\build.bat`, `build\test_engine.exe` and `build\test_com.exe` (canonical test set for every code change); for UI/recorder changes also verify the affected flows manually or with controlled smoke tests and inspect real window captures (PrintWindow) across the affected windows, on an instance launched by the parent in phase 2, or by the user live (there is no same-session GUI sandbox: the single-instance mutex forwards to the live instance).
+- **Delivery by change type (phase 2 only, parent session; Portable agent rules above govern):**
   - **UI/style-only changes** (layout, fonts, colors, icons, spacing, chrome, wording, hover/focus states): do **not** rerun the setup installer, APO driver reinstall or COM/endpoint registration. Build, run tests, stop the previous GUI process, launch `build\LightAPO.exe` and leave it open so the user can inspect the result; optionally replace only `%ProgramFiles%\LightAPO\LightAPO.exe` if already elevated.
   - **Real logic/runtime changes** (APO/DSP, COM/endpoint registration, installer/uninstaller/setup payload, paths/config affecting audio runtime, service behavior): full local install via `scripts\release-local.ps1 -BackupDir <backup-dir>` (accept UAC), verify installed `LightAPO.exe`/`LightAPO.dll` hashes match `build\`, and leave the installed `LightAPO.exe` open.
   - Releases or explicit user requests always use the full release workflow. If UAC/install is blocked or a check was skipped, report it plainly with the running build/version.
@@ -120,9 +133,9 @@ Add `-NoInstall` to `release-local.ps1` to build/package without installing loca
 
 `docs\memory.md` is the shared floating memory for this repository, used as a short internal handoff between models, chats and sessions.
 
-- Read `docs\memory.md` at the start of every task, after this file.
+- Read the newest/current handoff entries at the top of `docs\memory.md` at the start of every task, after this file. Older entries are historical log: informative, never normative; an invariant learned there must be promoted into this file or a skill.
 - After any meaningful change, merge, release, investigation or design decision, update `docs\memory.md` (newest entry first) with date, commit/tag, files touched, summary of the change, how it was verified and open follow-ups.
-- Keep entries concise bullets; prune details that are no longer useful so the file stays short.
+- Keep entries concise bullets; when the log grows long, archive superseded entries instead of silently leaving contradictions: current-state truth lives in this file/skills/code, memory records what happened.
 - Never put secrets, tokens, personal paths or machine-specific configuration in it.
 
 ## Skills

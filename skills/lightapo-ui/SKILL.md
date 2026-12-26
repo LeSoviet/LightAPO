@@ -9,11 +9,11 @@ description: Mandatory LightAPO UI/style rules and the UI-only build, visual ver
 
 1. **UI/style-only changes** (layout, fonts, colors, icons, spacing, wording, chrome, hover/focus states, window polish): do **not** run the setup installer, APO driver reinstall, COM/endpoint registration or `release-local.ps1`. Do:
    - `cmd /c scripts\build.bat` -> `BUILD_OK`.
-   - `build\test_engine.exe` and `build\test_com.exe` -> exit 0 (when built).
-   - Stop the previous `LightAPO` GUI process and launch `build\LightAPO.exe`; leave it open for the user to inspect. It uses the already installed APO/DLL runtime.
+   - `build\test_engine.exe` and `build\test_com.exe` -> exit 0. If a test binary was not built, build first or report plainly that it was not run; never skip silently.
+   - Phase 2 only (parent session; Portable agent rules in `AGENTS.md` govern): stop the previous `LightAPO` GUI process and launch `build\LightAPO.exe`; leave it open for the user to inspect. It uses the already installed APO/DLL runtime. Subagents stop after build/tests and static capture review; visual interaction happens only in phase 2 or by the user live (there is no same-session GUI sandbox: the single-instance mutex forwards to the live instance).
    - Optionally replace only `%ProgramFiles%\LightAPO\LightAPO.exe` if already elevated; never reinstall the driver for UI-only work.
 2. **Real logic/runtime changes** (APO/DSP, COM registration, endpoints, installer/uninstaller/setup payload, paths/config affecting audio runtime, service behavior): full local install with `scripts\release-local.ps1 -BackupDir <dir>` (accept UAC), verify installed `LightAPO.exe`/`LightAPO.dll` hashes match `build\`, leave installed app open. Releases or explicit user requests always use the full workflow.
-3. **Always inspect with your eyes:** capture real windows with `PrintWindow` (not only the main window) and review main, More, Microphone, Connectors, Presets, inline history, Mixer and Recordings when relevant. Navigate with `SendMessage` clicks on client coordinates, wait for repaint, capture each window, inspect spacing, alignment, fonts, icons, colors and text hierarchy. Do not claim visual verification without a capture.
+3. **Always inspect with your eyes:** capture real windows with `PrintWindow` (not only the main window) and review main, More, Microphone, Connectors, Presets, inline history, Mixer and Recordings when relevant. Navigate with `SendMessage` clicks on client coordinates only on an instance you launched yourself in phase 2 or in a sandbox (never synthetic input on the user's live instance), wait for repaint, capture each window, inspect spacing, alignment, fonts, icons, colors and text hierarchy. Do not claim visual verification without a capture.
 4. If UAC is blocked, install fails or a check was skipped, say so plainly with actual output and which build/version is running.
 
 ## Typography (single source of truth)
@@ -28,7 +28,7 @@ description: Mandatory LightAPO UI/style rules and the UI-only build, visual ver
   - `g_icon_font`: 12 px Segoe Fluent Icons with Segoe MDL2 Assets fallback.
 - Mixer fonts use `client_px` (DPI only), **never** `kLayoutScale`; scaling the layout must not shrink text. Mixer body font is 14 px like main.
 - Text hierarchy: title (largest semibold primary) > subtitle (small secondary) > column/section headers (semibold secondary, uppercase eyebrow for lists) > body/values (body primary) > hints/meta (small secondary) > feedback/status (small semibold accent). Never flat.
-- Prompt/button labels are centered in their rects; Back/History header buttons are text-only plain buttons, never custom icon buttons.
+- Prompt/button labels are centered in their rects; Back/Snapshots header buttons are text-only plain buttons, never custom icon buttons.
 
 ## Colors and theme
 
@@ -45,7 +45,7 @@ description: Mandatory LightAPO UI/style rules and the UI-only build, visual ver
 - Presets header carries only its nav button (`Snapshots`, or `Back` in the snapshots view) at 592..696, y=23..53 — no `Close` button in Presets/Snapshots (native title bar closes it); Recordings keeps its header `Close`. Button labels are drawn with plain `DT_VCENTER` in `ui_text_draw` (no vertical nudge: an earlier +10% nudge made button texts sit slightly low everywhere and was reverted).
 - Settings toggle `EmbeddedWindows` (default off): Presets/Recordings/Mixer/Recorder setup open as child windows inside the main window instead of top-level windows; while one is embedded the main page paints only its background and ignores mouse input, and the meter timer repaints when it closes. Embedded Presets additionally shows `Close` next to `Snapshots`/`Back` (no title bar to close it with); top-level Presets never shows it.
 - Custom windows use the same pattern: `theme.bg` background, header card (`16,6..70`, radius 8, `card` + `card_border`), title at `32,8` (26 semibold), subtitle `32,42` (11 secondary), content card below (`y=78`, radius 8). Header action button at `592..696`/`464..528`, `y=18..48`.
-- Presets window: `728x568`; two cards side by side (`340` wide, 16 left / 372 right), 9 visible rows, flat list rows with separators/hover/accent current bar, independent scrollbars centered in their gutters (>= 8 px). Header buttons Back/History text-only plain button.
+- Presets window: `728x568`; two cards side by side (`340` wide, 16 left / 372 right), 9 visible rows, flat list rows with separators/hover/accent current bar, independent scrollbars centered in their gutters (>= 8 px). Header buttons Back/Snapshots text-only plain button.
 - Presets rows: star icon + label + only a `Delete` text button on user presets (disabled/neutral on Default); no Save/Rename row actions. Selecting a preset or snapshot closes Presets and returns to main, where Save/Discard live.
 - Snapshots is an inline view inside the same Presets window (never a third window): full-width content card, group headers as tinted strips with an accent bar, entries with star icon, title count = snapshot entries only; `Back` top-right returns to preset view; Esc behaves like Back. Mixer header follows the same pattern as other windows: title on top, subtitle directly below it on the left.
 - Recordings window: `560x572`; header card + content card; flat rows with separators, per-row `Copy` then `Play/Stop`, scrollbar with the standardized 12 px gutter from the rows inside the card; footer shows status (small semibold accent) or count hint.

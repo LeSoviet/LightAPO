@@ -22,6 +22,9 @@ if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 & (Join-Path $Root "build\test_engine.exe")
 if ($LASTEXITCODE -ne 0) { throw "test_engine failed" }
 
+& (Join-Path $Root "build\test_com.exe")
+if ($LASTEXITCODE -ne 0) { throw "test_com failed" }
+
 $Stage = Join-Path $env:TEMP "LightAPO-release-$Version"
 if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }
 foreach ($Dir in @("build", "scripts", "resources", "docs\screenshots", "src")) {

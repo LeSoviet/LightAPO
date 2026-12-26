@@ -1,6 +1,6 @@
 ---
 name: lightapo-release
-description: 'Prepare and publish a LightAPO release - bump version, build, test, package, update backup, install locally, commit, tag, push and publish GitHub release assets. Use when the user asks to compile, release or push LightAPO.'
+description: 'Prepare and publish a LightAPO release - bump version, build, test, package, update backup, install locally, commit, tag, push and publish GitHub release assets. Use when the user asks to prepare/publish a release or push a release tag. Plain compilation is not a release; use the engineering/UI workflow instead.'
 ---
 
 # LightAPO Release
@@ -16,7 +16,7 @@ description: 'Prepare and publish a LightAPO release - bump version, build, test
    ```powershell
    .\scripts\release-local.ps1 -BackupDir <backup-directory>
    ```
-   This runs `scripts\build.bat`, `build\test_engine.exe`, creates `LightAPO-v<version>-win64.zip`, `LightAPO-Setup.exe` and their `.sha256` files in the backup directory, syncs source/docs/build into it, and installs the exact build locally (accept UAC). The script verifies the installed executable hash matches the build.
+   This runs `scripts\build.bat`, `build\test_engine.exe` and `build\test_com.exe`, creates `LightAPO-v<version>-win64.zip`, `LightAPO-Setup.exe` and their `.sha256` files in the backup directory, syncs source/docs/build into it, and installs the exact build locally (accept UAC). The script verifies the installed executable hash matches the build.
    - Use `-NoInstall` if local installation is not wanted.
    - Without `-BackupDir`, package output goes to `dist/`.
 3. **Verify**:
@@ -26,10 +26,11 @@ description: 'Prepare and publish a LightAPO release - bump version, build, test
    - `git status` only contains intended release changes.
 4. **Commit, tag, publish** (only when explicitly requested):
    ```powershell
-   git add -A
-   git commit -m "feat: ..."   # Conventional Commits, English, imperative, lowercase
+   git status --porcelain   # must list ONLY the intended release paths; stop and sort out anything else first
+   git add src\common\app_version.h src\setup\setup.manifest   # plus any other intended release files, listed explicitly — never `git add -A`
+   git commit -m "chore(release): v<version>"   # Conventional Commits, English, imperative, lowercase
    git tag v<version>
-   git push origin main
+   git push origin main   # explicit release request authorizes the direct-to-main push (exception to the branch-first git rule)
    git push origin v<version>
    ```
    Pushing the tag triggers `.github/workflows/release.yml`, which builds, tests, signs (when secrets exist), attests and publishes the release assets. It is idempotent: if the release already exists (for example a local upload), it uploads the workflow-built assets with `--clobber` instead of failing. Prefer letting the workflow publish; if publishing locally before the workflow runs, use the same asset names so the workflow can replace them.

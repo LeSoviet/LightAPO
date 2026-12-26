@@ -2,6 +2,8 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+Governance: this file is a non-normative log. Only the newest/current handoff entries are operative reading; older entries are history and may describe superseded behavior. Current truth lives in `AGENTS.md`, skills and code — promote any lasting invariant learned here into those files instead of leaving it only in an entry. When entries accumulate, archive superseded ones rather than leaving contradictions in place.
+
 ## 2026-12-25 - v1.4.1 release
 
 - Released `v1.4.1` from `main`: idle-cost optimization — LightLink publishes only on serialized-state change with a 2 s heartbeat (stack buffer, no `WRITE_THROUGH`), GUI timers gated while hidden/not recording, mixer icon cache pruned for gone apps, APO meter publish throttled to 16 ms (~60 Hz) with stale GR publishing 0, and the main paint-cache experiment reverted (per-paint DC+bitmap; a long-lived DC broke fresh GDI+ curve/meter drawing).
