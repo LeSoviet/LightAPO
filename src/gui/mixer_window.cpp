@@ -418,6 +418,56 @@ static HICON track_icon(const MixerTrack& track)
     return icon;
 }
 
+struct IconCacheEntry {
+    Gdiplus::Bitmap* bitmap = nullptr; // owns pixels below
+    std::vector<BYTE> pixels;
+    bool no_alpha = false;
+    bool tried = false;
+};
+static std::map<HICON, IconCacheEntry> g_icon_cache;
+
+static void erase_icon_cache_entry(HICON icon)
+{
+    std::map<HICON, IconCacheEntry>::iterator it = g_icon_cache.find(icon);
+    if (it == g_icon_cache.end())
+        return;
+    delete it->second.bitmap;
+    g_icon_cache.erase(it);
+}
+
+static void clear_icon_cache()
+{
+    for (std::pair<const HICON, IconCacheEntry>& kv : g_icon_cache)
+        delete kv.second.bitmap;
+    g_icon_cache.clear();
+}
+
+// Drop cached HICONs (and their decoded bitmaps) for apps that are gone, so
+// the 1 s refresh does not accumulate one entry per app ever seen. Colors
+// are intentionally not pruned here: their index is the palette slot, and
+// reusing a freed slot would recolor a surviving app.
+static void prune_stale_icons()
+{
+    const std::vector<MixerTrack>& tracks = sessions().tracks();
+    for (std::map<std::wstring, HICON>::iterator it = g_win.icons.begin(); it != g_win.icons.end();) {
+        bool present = false;
+        for (const MixerTrack& track : tracks) {
+            if (track.key == it->first) {
+                present = true;
+                break;
+            }
+        }
+        if (present) {
+            ++it;
+            continue;
+        }
+        erase_icon_cache_entry(it->second);
+        if (it->second)
+            DestroyIcon(it->second);
+        it = g_win.icons.erase(it);
+    }
+}
+
 static void draw_hq_icon(HDC dc, HICON icon, float x, float y, float size)
 {
     if (!icon)
@@ -425,15 +475,8 @@ static void draw_hq_icon(HDC dc, HICON icon, float x, float y, float size)
     // Cache decoded pixels per HICON: background repaints (hover/drag/1 s
     // refresh) previously re-ran GetIconInfo+GetDIBits+alpha scan+Bitmap
     // construction for every visible row on every repaint.
-    struct IconCacheEntry {
-        Gdiplus::Bitmap* bitmap = nullptr; // owns pixels below
-        std::vector<BYTE> pixels;
-        bool no_alpha = false;
-        bool tried = false;
-    };
-    static std::map<HICON, IconCacheEntry> icon_cache;
-    auto cached_it = icon_cache.find(icon);
-    if (cached_it != icon_cache.end() && cached_it->second.tried) {
+    auto cached_it = g_icon_cache.find(icon);
+    if (cached_it != g_icon_cache.end() && cached_it->second.tried) {
         if (cached_it->second.no_alpha) {
             DrawIconEx(dc, px(x), py(y), icon, spx(size), spx(size), 0, nullptr, DI_NORMAL);
             return;
@@ -486,7 +529,7 @@ static void draw_hq_icon(HDC dc, HICON icon, float x, float y, float size)
         IconCacheEntry entry;
         entry.tried = true;
         entry.no_alpha = true;
-        icon_cache.emplace(icon, std::move(entry));
+        g_icon_cache.emplace(icon, std::move(entry));
         DrawIconEx(dc, px(x), py(y), icon, spx(size), spx(size), 0, nullptr, DI_NORMAL);
         return;
     }
@@ -497,11 +540,11 @@ static void draw_hq_icon(HDC dc, HICON icon, float x, float y, float size)
     entry.bitmap = new Gdiplus::Bitmap(w, h, w * 4, PixelFormat32bppARGB, entry.pixels.data());
     if (entry.bitmap->GetLastStatus() != Gdiplus::Ok) {
         delete entry.bitmap;
-        icon_cache.emplace(icon, std::move(entry));
+        g_icon_cache.emplace(icon, std::move(entry));
         return;
     }
     Gdiplus::Bitmap* bmp = entry.bitmap;
-    icon_cache.emplace(icon, std::move(entry));
+    g_icon_cache.emplace(icon, std::move(entry));
     Gdiplus::Graphics g(dc);
     setup(g);
     g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
@@ -1344,6 +1387,7 @@ static LRESULT CALLBACK mixer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (g_win.limiter_dirty)
                 save_limiter(); // also apply changes during a long drag
             sessions().refresh();
+            prune_stale_icons();
             redraw(); // apps and volumes can also change outside this window
         }
         return 0;
@@ -1413,10 +1457,12 @@ static LRESULT CALLBACK mixer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         sessions().clear_solo();
         if (g_win.limiter_dirty)
             save_limiter();
+        clear_icon_cache();
         for (std::pair<const std::wstring, HICON>& i : g_win.icons)
             if (i.second)
                 DestroyIcon(i.second);
         g_win.icons.clear();
+        g_win.colors.clear();
         delete_fonts();
         if (g_win.mem_dc) {
             DeleteDC(g_win.mem_dc);

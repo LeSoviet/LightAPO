@@ -130,6 +130,12 @@ private:
     float meter_max_l_;
     float meter_max_r_;
     ULONGLONG meter_last_tick_;
+    // RT publish throttle: per-block peaks/clip accumulate in these plain
+    // members and reach the shared meter at ~60 Hz instead of every block.
+    ULONGLONG meter_pub_tick_;
+    float meter_pend_l_;
+    float meter_pend_r_;
+    LONG meter_pend_clip_;
 
     HANDLE flat_file_;
     HANDLE flat_map_;
@@ -179,6 +185,10 @@ LightEqAPO::LightEqAPO(IUnknown* pUnkOuter)
       meter_max_l_(0.0f),
       meter_max_r_(0.0f),
       meter_last_tick_(0),
+      meter_pub_tick_(0),
+      meter_pend_l_(0.0f),
+      meter_pend_r_(0.0f),
+      meter_pend_clip_(0),
       flat_file_(INVALID_HANDLE_VALUE),
       flat_map_(nullptr),
       flat_(nullptr),
@@ -336,6 +346,10 @@ void LightEqAPO::open_meter()
     meter_max_l_ = 0.0f;
     meter_max_r_ = 0.0f;
     meter_last_tick_ = GetTickCount64();
+    meter_pub_tick_ = 0;
+    meter_pend_l_ = 0.0f;
+    meter_pend_r_ = 0.0f;
+    meter_pend_clip_ = 0;
 }
 
 void LightEqAPO::close_meter()
@@ -379,29 +393,51 @@ void LightEqAPO::publish_meter(const float* frames, UINT32 frame_count, UINT32 c
         }
     }
 
+    // Accumulate this block into plain members (no atomics here). Peaks and
+    // the clip tick are preserved exactly; only the shared-memory publish is
+    // throttled to ~60 Hz. The GUI polls at 33 ms (visible) or 200 ms (hidden,
+    // Auto clip only) and treats clip/update ticks older than 250 ms as
+    // stale, so a <=16 ms publish delay stays well inside every freshness window.
+    if (pk_l > meter_pend_l_) meter_pend_l_ = pk_l;
+    if (pk_r > meter_pend_r_) meter_pend_r_ = pk_r;
+    if (pk_l >= 1.0f || pk_r >= 1.0f)
+        meter_pend_clip_ = (LONG)GetTickCount();
+
+    // Silent and already decayed: publish nothing. The GUI ages the meter
+    // out on its own (update_tick goes stale), and the next non-silent block
+    // republishes through the pend peaks above.
+    if (silent && meter_pend_l_ == 0.0f && meter_pend_r_ == 0.0f && meter_pend_clip_ == 0 &&
+        meter_peak_l_ < 0.0005f && meter_peak_r_ < 0.0005f)
+        return;
+
     ULONGLONG now = GetTickCount64();
+    if (meter_pub_tick_ != 0 && now - meter_pub_tick_ < 16)
+        return;
+    meter_pub_tick_ = now;
+
     double dt = (double)(now - meter_last_tick_) / 1000.0;
     if (dt < 0.0) dt = 0.0;
     if (dt > 0.5) dt = 0.5;
     meter_last_tick_ = now;
     float decay = (float)std::exp(-dt / 0.8);
-    meter_peak_l_ = pk_l > meter_peak_l_ * decay ? pk_l : meter_peak_l_ * decay;
-    meter_peak_r_ = pk_r > meter_peak_r_ * decay ? pk_r : meter_peak_r_ * decay;
+    meter_peak_l_ = meter_pend_l_ > meter_peak_l_ * decay ? meter_pend_l_ : meter_peak_l_ * decay;
+    meter_peak_r_ = meter_pend_r_ > meter_peak_r_ * decay ? meter_pend_r_ : meter_peak_r_ * decay;
 
-    LONG clip_tick = meter_->clip_tick;
-    if (pk_l >= 1.0f || pk_r >= 1.0f)
-        clip_tick = (LONG)GetTickCount();
+    LONG clip_tick = meter_pend_clip_;
+    meter_pend_clip_ = 0;
 
-    if (pk_l > meter_max_l_)
-        meter_max_l_ = pk_l;
-    if (pk_r > meter_max_r_)
-        meter_max_r_ = pk_r;
+    if (meter_pend_l_ > meter_max_l_)
+        meter_max_l_ = meter_pend_l_;
+    if (meter_pend_r_ > meter_max_r_)
+        meter_max_r_ = meter_pend_r_;
+    meter_pend_l_ = 0.0f;
+    meter_pend_r_ = 0.0f;
 
     InterlockedExchange(&meter_->peak_l_bits, leqm_float_to_bits(meter_peak_l_));
     InterlockedExchange(&meter_->peak_r_bits, leqm_float_to_bits(meter_peak_r_));
     InterlockedExchange(&meter_->max_l_bits, leqm_float_to_bits(meter_max_l_));
     InterlockedExchange(&meter_->max_r_bits, leqm_float_to_bits(meter_max_r_));
-    if (pk_l >= 1.0f || pk_r >= 1.0f)
+    if (clip_tick != 0)
         InterlockedExchange(&meter_->clip_tick, clip_tick);
     float gr_db = 0.0f;
     if (active_)

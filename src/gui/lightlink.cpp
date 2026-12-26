@@ -228,7 +228,9 @@ int lightlink_publish(const char* app_key, const LightLinkState* state)
 {
     char path[MAX_PATH];
     char tmp[MAX_PATH];
-    char* buf;
+    /* Stack buffer: callers publish from a UI thread and the snapshot is
+       small; this avoids a heap alloc/free on every publish. */
+    char buf[LIGHTLINK_MAX_STATE_BYTES];
     size_t used = 0;
     int i, ok;
     HANDLE file;
@@ -236,9 +238,6 @@ int lightlink_publish(const char* app_key, const LightLinkState* state)
     if (!app_key || !ll_valid_key(app_key) || !state)
         return 0;
     if (!lightlink_init(app_key))
-        return 0;
-    buf = (char*)malloc(LIGHTLINK_MAX_STATE_BYTES);
-    if (!buf)
         return 0;
     used += (size_t)snprintf(buf + used, LIGHTLINK_MAX_STATE_BYTES - used,
                              "version=%d\napp=%s\npid=%lu\nupdated=%lld\n", LIGHTLINK_VERSION, app_key,
@@ -252,30 +251,28 @@ int lightlink_publish(const char* app_key, const LightLinkState* state)
     }
     if (!ll_join3(path, sizeof(path), g_state_dir, "\\", app_key) ||
         !ll_join3(path, sizeof(path), path, ".state", "")) {
-        free(buf);
         return 0;
     }
     {
         char tail[64];
         snprintf(tail, sizeof(tail), ".state.tmp%lu", (unsigned long)GetCurrentProcessId());
         if (!ll_join3(tmp, sizeof(tmp), g_state_dir, "\\", app_key) || !ll_join3(tmp, sizeof(tmp), tmp, tail, "")) {
-            free(buf);
             return 0;
         }
     }
     file = CreateFileA(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE) {
-        free(buf);
         return 0;
     }
     ok = WriteFile(file, buf, (DWORD)used, &written, NULL) && written == (DWORD)used;
     CloseHandle(file);
-    free(buf);
     if (!ok) {
         DeleteFileA(tmp);
         return 0;
     }
-    if (!MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    /* No WRITE_THROUGH: this is an ephemeral peer-state snapshot replaced
+       atomically by the rename, not data that must survive a power loss. */
+    if (!MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) {
         DeleteFileA(tmp);
         return 0;
     }

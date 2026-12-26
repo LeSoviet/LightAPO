@@ -757,6 +757,7 @@ static bool save_working_state();
 static void open_mixer(HWND hwnd);
 static RecordingsHost recordings_host();
 static void lightlink_publish_state();
+static void set_ui_timers(HWND hwnd, bool visible);
 static void maybe_auto_update_check(HWND hwnd);
 static void log_line(const char* fmt, ...);
 static std::string wide_to_utf8(const std::wstring& w);
@@ -2439,6 +2440,10 @@ static void finish_recording_ui(HWND hwnd, bool copy_to_clipboard, bool notify,
     SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_WAIT));
     recorder_stop();
     g_rec_ui_active = false;
+    // TIMER_RECORDER stops with the recording, so clear its meters here
+    // instead of letting the timer decay them.
+    g_rec_meter_l = g_rec_meter_r = g_rec_num_l = g_rec_num_r = 0.0f;
+    set_ui_timers(hwnd, IsWindowVisible(hwnd) && !IsIconic(hwnd));
     SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW));
     const std::string err = recorder_last_error();
     if (!err.empty()) {
@@ -2496,6 +2501,7 @@ static void toggle_recording(HWND hwnd, bool show_prompts = true)
         }
     }
     update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
+    set_ui_timers(hwnd, IsWindowVisible(hwnd) && !IsIconic(hwnd));
     InvalidateRect(hwnd, nullptr, FALSE);
     lightlink_publish_state();
 }
@@ -2782,22 +2788,25 @@ static void toggle_clip_guard(HWND hwnd)
     refresh_dirty(hwnd);
     save_working_state();
     set_status(g_clip_guard ? "Auto clip enabled" : "Auto clip disabled");
+    set_ui_timers(hwnd, IsWindowVisible(hwnd) && !IsIconic(hwnd));
     InvalidateRect(hwnd, nullptr, FALSE);
     lightlink_publish_state();
 }
 
 static void apply_auto_clip(bool enabled)
 {
-    if (g_clip_guard == enabled)
-        return;
-    g_clip_guard = enabled;
-    reg_set_dword(L"AutoClip", g_clip_guard ? 1 : 0);
-    if (!g_clip_guard) {
-        g_clip_last_tick = 0;
-        g_clip_last_reduce = 0;
+    if (g_clip_guard != enabled) {
+        g_clip_guard = enabled;
+        reg_set_dword(L"AutoClip", g_clip_guard ? 1 : 0);
+        if (!g_clip_guard) {
+            g_clip_last_tick = 0;
+            g_clip_last_reduce = 0;
+        }
+        if (g_main_hwnd)
+            InvalidateRect(g_main_hwnd, nullptr, FALSE);
     }
     if (g_main_hwnd)
-        InvalidateRect(g_main_hwnd, nullptr, FALSE);
+        set_ui_timers(g_main_hwnd, IsWindowVisible(g_main_hwnd) && !IsIconic(g_main_hwnd));
 }
 
 static void unsilence(HWND hwnd)
@@ -2830,6 +2839,7 @@ static void tray_set_limiter_enabled(HWND hwnd, bool enabled)
     bool ok = write_engine_config();
     set_status(ok ? (g_cfg.limiter_enabled ? "Output limiter enabled" : "Output limiter disabled")
                   : "Could not write config.txt");
+    set_ui_timers(hwnd, IsWindowVisible(hwnd) && !IsIconic(hwnd));
     InvalidateRect(hwnd, nullptr, FALSE);
     lightlink_publish_state();
 }
@@ -3068,6 +3078,7 @@ static void check_external_config_change(HWND hwnd)
         return; // External write may still be in progress.
     g_cfg = cfg;
     g_manual_preamp_db = g_cfg.preamp_db;
+    set_ui_timers(hwnd, IsWindowVisible(hwnd) && !IsIconic(hwnd));
     capture_dirty_baseline(nullptr);
     remember_config_stamp();
     save_working_state();
@@ -3318,6 +3329,8 @@ static bool mixer_set_limiter(const MixerLimiter& l)
     g_cfg.limiter_ceiling_db = l.ceiling_db;
     g_cfg.limiter_lookahead_ms = l.lookahead_ms;
     g_cfg.limiter_release_ms = l.release_ms;
+    if (g_main_hwnd)
+        set_ui_timers(g_main_hwnd, IsWindowVisible(g_main_hwnd) && !IsIconic(g_main_hwnd));
     refresh_dirty(g_main_hwnd);
     InvalidateRect(g_main_hwnd, nullptr, FALSE);
     return write_engine_config();
@@ -5261,7 +5274,18 @@ static void lightlink_publish_state()
     lightlink_state_set(&state, "preset", g_profile.c_str());
     lightlink_state_set(&state, "dirty", g_unsaved ? "1" : "0");
     lightlink_state_set(&state, "limiter", g_cfg.limiter_enabled ? "1" : "0");
-    int gr_tenths = static_cast<int>(std::lround(g_limiter_gr_db * 10.0f));
+    // TIMER_METER may be stopped while hidden (limiter on), which would freeze
+    // the cached GR; read the shared meter directly, but publish 0 when it is
+    // stale (>=250 ms, e.g. APO silent-decayed and no longer publishing)
+    // instead of the frozen fallback, which would read as perpetual GR.
+    float gr_db = 0.0f;
+    if (g_meter && g_meter->magic == LIGHTEQ_METER_MAGIC && g_meter->active) {
+        LONG tick = InterlockedCompareExchange(&g_meter->update_tick, 0, 0);
+        LONG age = (LONG)((DWORD)GetTickCount() - (DWORD)tick);
+        if (age >= 0 && age < 250)
+            gr_db = leqm_bits_to_float(InterlockedCompareExchange(&g_meter->limiter_gr_bits, 0, 0));
+    }
+    int gr_tenths = static_cast<int>(std::lround(gr_db * 10.0f));
     if (!g_cfg.limiter_enabled || gr_tenths > 0)
         gr_tenths = 0;
     lightlink_state_set_int(&state, "gr_db", gr_tenths);
@@ -5285,7 +5309,31 @@ static void lightlink_publish_state()
     lightlink_state_set(&state, "recording_paused", (recording && recorder_is_paused()) ? "1" : "0");
     lightlink_state_set_int(&state, "recording_seconds", (long long)elapsed);
     lightlink_state_set(&state, "visible", g_silent ? "0" : "1");
-    lightlink_publish("apo", &state);
+    // Publish only on a serialized-state change (fields never carry the
+    // reserved "updated" key), with a 2 s heartbeat (inside the hub's 4 s
+    // TTL) so peers can still tell a live idle app from a dead one and a
+    // deleted state file heals without flapping.
+    static LightLinkState last_state;
+    static bool last_valid = false;
+    static ULONGLONG last_tick = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (last_valid && last_state.count == state.count && now - last_tick < 2000) {
+        bool same = true;
+        for (int i = 0; i < state.count; i++) {
+            if (strcmp(last_state.fields[i].key, state.fields[i].key) != 0 ||
+                strcmp(last_state.fields[i].value, state.fields[i].value) != 0) {
+                same = false;
+                break;
+            }
+        }
+        if (same)
+            return;
+    }
+    if (lightlink_publish("apo", &state)) {
+        last_state = state;
+        last_valid = true;
+        last_tick = now;
+    }
 }
 
 static void lightlink_handle_command(const char* cmd, const char* arg, void* user)
@@ -5748,13 +5796,26 @@ static void show_tray_quick_panel_choice(HWND hwnd, POINT anchor)
         tray_show_window(hwnd);
 }
 
-// Hidden or minimized, nothing is drawn: Auto clip and the tray icon only need a slow check.
-// Auto clip ignores clips older than 250 ms, so the slow interval must stay below that.
+// Hidden or minimized, nothing is drawn. TIMER_METER then only matters for
+// Auto clip, which applies only with the guard on and the limiter off; Auto
+// clip ignores clips older than 250 ms, so that slow interval stays at 200 ms
+// and the timer is stopped entirely when Auto clip does not apply (the tray,
+// quick panel, mixer limiter, preset loads and LightLink commands re-arm it
+// through this function whenever clip/limiter state changes). TIMER_RECORDER
+// only runs while recording (it still has to notice an unexpected stop).
 static void set_ui_timers(HWND hwnd, bool visible)
 {
-    const UINT ms = visible ? 33 : 200;
-    SetTimer(hwnd, TIMER_METER, ms, nullptr);
-    SetTimer(hwnd, TIMER_RECORDER, ms, nullptr);
+    if (!hwnd)
+        return;
+    const bool auto_clip_needs_meter = g_clip_guard && !g_cfg.limiter_enabled;
+    if (visible || auto_clip_needs_meter)
+        SetTimer(hwnd, TIMER_METER, visible ? 33 : 200, nullptr);
+    else
+        KillTimer(hwnd, TIMER_METER);
+    if (recorder_is_recording())
+        SetTimer(hwnd, TIMER_RECORDER, visible ? 33 : 200, nullptr);
+    else
+        KillTimer(hwnd, TIMER_RECORDER);
 }
 
 static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -5782,8 +5843,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         set_ui_timers(hwnd, false);
         SetTimer(hwnd, TIMER_UPDATE_START, 4500, nullptr);
         SetTimer(hwnd, TIMER_UPDATE_POLL, 1800000, nullptr);
-        SetTimer(hwnd, TIMER_CONFIG_WATCH, 500, nullptr);
-        SetTimer(hwnd, TIMER_LINK, 300, nullptr);
+        SetTimer(hwnd, TIMER_CONFIG_WATCH, 1000, nullptr);
+        SetTimer(hwnd, TIMER_LINK, 1000, nullptr);
         lightlink_publish_state();
         if (!RegisterHotKey(hwnd, kRecHotkeyId, kRecHotkeyMods, kRecHotkeyVk))
             log_line("recorder hotkey Ctrl+Alt+R is already in use");
@@ -5867,6 +5928,9 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         HDC hdc = BeginPaint(hwnd, &ps);
         RECT client;
         GetClientRect(hwnd, &client);
+        // Per-paint surface on purpose: a long-lived DC breaks the fresh
+        // Gdiplus::Graphics objects used by the band curve / meters (they draw
+        // nothing while the cached-graphics DC stays alive). Do not cache.
         HDC mem = CreateCompatibleDC(hdc);
         HBITMAP bmp = CreateCompatibleBitmap(hdc, client.right, client.bottom);
         HGDIOBJ old = SelectObject(mem, bmp);
@@ -6716,7 +6780,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == TIMER_CONFIG_WATCH) {
             check_external_config_change(hwnd);
             static int mixer_ticks = 0;
-            if (++mixer_ticks % 4 == 0)
+            if (++mixer_ticks % 2 == 0)
                 mixer_service();
             return 0;
         }
@@ -6744,9 +6808,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     set_status("Recording stopped: audio device disconnected");
                 }
                 recorder_stop();
+                g_rec_meter_l = g_rec_meter_r = g_rec_num_l = g_rec_num_r = 0.0f;
                 update_tray_icon(hwnd, g_cfg.enabled, recorder_is_recording());
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
+            if (!recording)
+                set_ui_timers(hwnd, IsWindowVisible(hwnd) && !IsIconic(hwnd));
             bool active = recording && !recorder_is_paused();
             if (active) {
                 g_rec_meter_l += (rv.peak_l - g_rec_meter_l) * 0.45f;
@@ -6892,7 +6959,12 @@ static void bind_presets_host()
     host.log = log_line;
     host.write_engine_config = write_engine_config;
     host.apply_auto_clip = apply_auto_clip;
-    host.config_loaded = []() { g_manual_preamp_db = g_cfg.preamp_db; };
+    host.config_loaded = []() {
+        g_manual_preamp_db = g_cfg.preamp_db;
+        // Preset loads replace the limiter/clip state wholesale.
+        if (g_main_hwnd)
+            set_ui_timers(g_main_hwnd, IsWindowVisible(g_main_hwnd) && !IsIconic(g_main_hwnd));
+    };
     host.reset_dirty_baseline = [](const PresetMixerState* loaded_mixer) {
         capture_dirty_baseline(loaded_mixer);
     };

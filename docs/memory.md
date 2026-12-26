@@ -2,6 +2,36 @@
 
 Short internal handoff between models, chats and sessions. Newest entry first. Add date, commit/tag, files touched, summary, verification and open follow-ups. No secrets or machine-specific data.
 
+## 2026-12-25 - local release package prepared (not published): v1.4.0
+
+- Files: `docs/memory.md` (this entry); artifacts under `build\qa-rel\LightAPO-1.4.0-local-20261225\`. Not committed, not published, no version bump.
+- Packaged `LightAPO-v1.4.0-win64.zip` (3892241 bytes, SHA256 a3bae3c92251bb8dec5bf693d3fe2436009d65f19326735a3b5fee7e10f156f4) and `LightAPO-Setup.exe` (6340096 bytes, SHA256 397a48efe448a7caf03c2cb23beef296fc1f49327fdc2d45d90fb28d932d1d62) with `.sha256` files; zip entries `build\LightAPO.exe`/`build\LightAPO.dll` match the fresh build hashes/dates (2026-12-25 22:49).
+- Verified (no GUI launched, no install/UAC, installed copy under Program Files untouched): `scripts\build.bat` -> `BUILD_OK`, `build\test_engine.exe` exit 0, `build\test_com.exe` exit 0. `release-local.ps1 -NoInstall` exists but was not run verbatim: its line 16 stops running `LightAPO` processes (one was running), so only its packaging/backup steps (lines 25-64) were replicated. Open follow-up: parent session decides install, version bump and publish.
+
+## 2026-12-25 - audit fixes: meter publish 16 ms, stale GR publishes 0, LightLink heartbeat 2 s
+
+- Files: `src/apo/LightAPO.cpp`, `src/gui/eq_gui.cpp`, `AGENTS.md`, this file. Not committed.
+- Auto-clip margin: `publish_meter` throttle 33 ms (~30 Hz) -> 16 ms (~60 Hz) at `LightAPO.cpp:414`; silent-decayed early-return and plain-member peak/clip accumulation unchanged, still cheaper per block than the original every-block publish, detection delay now well inside the 250 ms stale window. No new alloc/lock/syscall in `APOProcess`.
+- GR stale: `lightlink_publish_state()` (`eq_gui.cpp:5281`) now defaults `gr_db` to 0 and only reads the shared meter when fresh (`age < 250` ms); a stale meter (hidden + limiter, APO silent-decayed) publishes `gr_db=0` instead of the frozen `g_limiter_gr_db` fallback, which read as perpetual GR at the hub.
+- Heartbeat: LightLink unchanged-state heartbeat 5000 ms -> 2000 ms (`eq_gui.cpp:5320`), inside the hub's 4000 ms TTL (was flapping in idle); `AGENTS.md` LightLink line updated to match.
+- Verified (no GUI launched, no install/UAC, per task constraints): `scripts\build.bat` -> `BUILD_OK`, `build\test_engine.exe` exit 0, `build\test_com.exe` exit 0. Open follow-up: live hub/auto-clip check by the parent session; installed copy under Program Files left on the previous build.
+
+## 2026-12-25 - paint cache reverted: long-lived DC broke fresh Gdiplus::Graphics (band curve/meters drew nothing)
+
+- Files: `src/gui/eq_gui.cpp`, this file. Not committed.
+- Regression: the entry below cached the `WM_PAINT` DC+bitmap. With a long-lived DC, the fresh `Gdiplus::Graphics` objects in `draw_band_card`/`draw_meter` drew nothing (EQ curve and meter bars flickered/vanished) while `fill_round` shapes and text rendered fine: two Graphics objects over one DC conflict. Reverted to a per-paint DC+bitmap (original code) with a do-not-cache comment; dropped `g_paint_*` globals and the `WM_DESTROY` cleanup. Do not re-cache the main paint surface without making every paint use the single `cached_graphics` object.
+- Verified live: `scripts\build.bat` -> `BUILD_OK`, `test_engine`/`test_com` exit 0; installed build launched, PrintWindow capture inspected (curve, sliders, meters all draw).
+
+## 2026-12-25 - idle optimization: LightLink on-change, gated timers, mixer icon cache, RT meter throttle
+
+- Files: `src/gui/lightlink.cpp`, `src/gui/eq_gui.cpp`, `src/gui/mixer_window.cpp`, `src/apo/LightAPO.cpp`, `AGENTS.md`, this file. Not committed.
+- LightLink (P0.1): `lightlink_publish` uses a stack buffer (no 16 KB malloc/free per publish) and drops `MOVEFILE_WRITE_THROUGH`; `lightlink_publish_state()` now publishes only when the serialized fields change, with a 5 s heartbeat while unchanged (cache updated only on publish success). `TIMER_LINK` 300 ms -> 1000 ms (poll + publish backstop; actions still publish immediately). `gr_db` is now read directly from the shared meter when fresh, since `TIMER_METER` can be stopped while hidden.
+- Timers (P0.3): `set_ui_timers()` stops `TIMER_METER` when hidden unless Auto clip applies (`g_clip_guard && !limiter_enabled`, slow 200 ms kept < 250 ms clip freshness), and `TIMER_RECORDER` runs only while recording (unexpected-stop detection still works; rec meters are zeroed on stop paths in `finish_recording_ui`/timer handler instead of decaying). Re-armed on every clip/limiter change: `toggle_clip_guard`, `apply_auto_clip`, `tray_set_limiter_enabled`, `mixer_set_limiter`, external config reload, preset loads (`config_loaded`, `apply_auto_clip`) and recording start/stop. `TIMER_CONFIG_WATCH` 500 -> 1000 ms (`mixer_service` divisor 4 -> 2 keeps ~2 s). `audio_recorder.cpp` unchanged: gating the timer removes its idle `recorder_get_visualizer` mutex calls.
+- Paint (P1.2): main `WM_PAINT` reuses a cached DC+bitmap (recreated on client-size change, freed in `WM_DESTROY`, clip wrapped in SaveDC/RestoreDC like the mixer) instead of allocating a full-client bitmap per paint. Deliberately not sized to `rcPaint`: `paint_all`/DirectWrite clip assume client coordinates, so rcPaint sizing would need a viewport-offset change that cannot be visually verified here.
+- Mixer icons (P1.4): the function-local static bitmap cache moved to file-scope `g_icon_cache` with `clear_icon_cache()`/`erase_icon_cache_entry()`/`prune_stale_icons()`; the 1 s refresh prunes icons (+cache bitmaps) for apps no longer in the track list, and `WM_DESTROY` clears the cache, destroys icons and now also clears `g_win.colors`. Colors are not pruned on refresh: the stored value is the palette slot, and reusing a freed slot would recolor a surviving app.
+- RT meter (P0.2): `publish_meter` still scans every block and detects clip per block, but accumulates peaks/clip tick in plain members and publishes the shared meter at ~30 Hz; silent-and-decayed blocks early-return with no atomics. No alloc/lock/syscall added (same `GetTickCount64` per block as before, `exp` now per publish). Safe because both GUI consumers poll at 33 ms (visible) / 200 ms (hidden Auto clip) and treat ticks older than 250 ms as stale, so the <=33 ms delay stays inside every freshness window; first publish after `open_meter` is immediate.
+- Verified (no GUI launched, no install/UAC, per task constraints): `scripts\build.bat` -> `BUILD_OK`, `build\test_engine.exe` exit 0, `build\test_com.exe` exit 0. Open follow-up: live visual check of paint/timers/meter by the parent session; installed copy under Program Files left on the previous build.
+
 ## 2026-12-25 - v1.4.0 release
 
 - Released `v1.4.0` from `main`: LightSuite hub integration — `--silent` startup mode (hidden, no tray icon until `show_window`), LightLink `gr_db`/`preset_index`/`preset_count` state, `preset_set` command, TONE mirror (`preamp_x100`/`bass_gain_x100`/`bass_freq` state, `preamp_set`/`bass_gain_set`/`bass_freq_set` commands with clamp/snap via `tray_slider_clamp_value`), `discard_changes`/`refresh` commands, and quick panel row order with "Open LightAPO" last. GUI only; APO DLL/setup logic untouched.
